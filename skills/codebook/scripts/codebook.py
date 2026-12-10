@@ -755,10 +755,16 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
 
     _block_tag_re = re.compile(r"<(?:table|ul|ol|p|div|br|pre|blockquote|h[1-6])\b", re.I)
     _strip_tag_re = re.compile(r"<[^>]+>")
+    _note_ref_re = re.compile(r"\[\[([^\[\]]+)\]\]")
     short_notes = {}
+    note_by_loc = {}
     stats["pill_notes"] = 0
 
-    def _is_short_pill(nbody: str) -> bool:
+    def _is_short_pill(nbody: str, nopts: dict) -> bool:
+        if nopts.get("display") == "float":
+            return True
+        if nopts.get("display") == "static":
+            return False
         if "\n" in nbody or _block_tag_re.search(nbody):
             return False
         return True
@@ -771,6 +777,44 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             t = t.split(": ", 1)[1].strip() or t
         return t
 
+    def _compile_note_refs(text_html: str) -> str:
+        """Replace [[file:line(:idx)(|label)(|k=v)...]] with interactive <a class="ref-pill">."""
+        if "[[" not in text_html:
+            return text_html
+
+        def repl(m):
+            raw = m.group(1).strip()
+            parts = [p.strip() for p in raw.split("|")]
+            target = parts[0]
+            if ":" not in target:
+                return m.group(0)
+            label = ""
+            opts = {}
+            for p in parts[1:]:
+                if "=" in p:
+                    k, v = p.split("=", 1)
+                    opts[k.strip().lower()] = v.strip().lower()
+                elif not label:
+                    label = p
+            nid = note_by_loc.get(target)
+            if not nid and target.count(":") == 1:
+                nid = note_by_loc.get(f"{target}:0")
+            if not nid:
+                return m.group(0)
+            if not label:
+                label = short_notes[nid][0]
+            disp = opts.get("display", "float")
+            trig = opts.get("trigger", "both")
+            clk = opts.get("click", "jump")
+            return (
+                f'<a class="ref-pill" href="javascript:void(0)" data-ref-note="{html.escape(nid)}" '
+                f'data-ref-loc="{html.escape(target)}" data-display="{html.escape(disp)}" '
+                f'data-trigger="{html.escape(trig)}" data-click="{html.escape(clk)}">'
+                f'↗ {html.escape(label)}</a>'
+            )
+
+        return _note_ref_re.sub(repl, text_html)
+
     def render_file(rel_path):
         lines = (src_root / rel_path).read_text(encoding="utf-8").splitlines()
         annots = inline_notes.get(rel_path, [])
@@ -780,12 +824,13 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         for idx, line in enumerate(lines):
             for ai, entry in enumerate(annots):
                 needle, ntitle, nbody = entry[0], entry[1], entry[2]
+                nopts = entry[3] if len(entry) > 3 and isinstance(entry[3], dict) else {}
                 if ai not in used and needle in line:
                     indent = len(line) - len(line.lstrip(" "))
-                    if _is_short_pill(nbody):
-                        pill_map.setdefault(idx, []).append((ntitle, nbody))
+                    if _is_short_pill(nbody, nopts):
+                        pill_map.setdefault(idx, []).append((ntitle, nbody, nopts))
                     else:
-                        before_map.setdefault(idx, []).append((ntitle, nbody, indent))
+                        before_map.setdefault(idx, []).append((ntitle, nbody, indent, nopts))
                     used.add(ai)
         for ai, entry in enumerate(annots):
             if ai not in used:
@@ -795,12 +840,19 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         func_cnt = 0
         rows_html = []
         for i, line in enumerate(lines, start=1):
+            loc_idx = 0
             if (i - 1) in before_map:
-                for ntitle, nbody, indent in before_map[i - 1]:
+                for ntitle, nbody, indent, nopts in before_map[i - 1]:
                     stats["notes"] += 1
+                    bnid = f"b::{rel_path}:{i}:{loc_idx}"
+                    short_notes[bnid] = [ntitle, nbody, f"{rel_path}::{i}", nopts]
+                    note_by_loc[f"{rel_path}:{i}:{loc_idx}"] = bnid
+                    if loc_idx == 0:
+                        note_by_loc[f"{rel_path}:{i}"] = bnid
+                    loc_idx += 1
                     pad_ch = min(indent, 24)
                     rows_html.append(
-                        f'<div class="nb-annot" style="margin-left: calc(58px + {pad_ch}ch);">'
+                        f'<div class="nb-annot" data-static-note="{html.escape(bnid)}" style="margin-left: calc(58px + {pad_ch}ch);">'
                         f'<span class="nb-annot-t">▸ {html.escape(ntitle)}：</span>{nbody}</div>'
                     )
             fkey = f"{rel_path}::{i}"
@@ -825,15 +877,28 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 if dsub:
                     dhtml = f'<div class="nb-annot-sub">{html.escape(dsub)}</div>' + dhtml
                 dnid = f"d::{fkey}"
-                short_notes[dnid] = [dlabel, dhtml]
+                short_notes[dnid] = [dlabel, dhtml, fkey, {}]
+                note_by_loc[f"{rel_path}:{i}:{loc_idx}"] = dnid
+                if loc_idx == 0:
+                    note_by_loc[f"{rel_path}:{i}"] = dnid
+                loc_idx += 1
                 note_pills_parts.append(f'<span class="note-pill" data-note="{html.escape(dnid)}">▸ {html.escape(dlabel)}</span>')
             if (i - 1) in pill_map:
-                for ititle, ibody in pill_map[i - 1]:
+                for ititle, ibody, iopts in pill_map[i - 1]:
                     stats["notes"] += 1
                     stats["pill_notes"] += 1
                     nid = f"n{stats['pill_notes']}"
-                    short_notes[nid] = [ititle, ibody]
-                    note_pills_parts.append(f'<span class="note-pill" data-note="{nid}">▸ {html.escape(ititle)}</span>')
+                    short_notes[nid] = [ititle, ibody, fkey, iopts]
+                    note_by_loc[f"{rel_path}:{i}:{loc_idx}"] = nid
+                    if loc_idx == 0:
+                        note_by_loc[f"{rel_path}:{i}"] = nid
+                    loc_idx += 1
+                    disp_attr = f' data-display="{html.escape(iopts["display"])}"' if iopts.get("display") else ""
+                    trig_attr = f' data-trigger="{html.escape(iopts["trigger"])}"' if iopts.get("trigger") else ""
+                    clk_attr = f' data-click="{html.escape(iopts["click"])}"' if iopts.get("click") else ""
+                    note_pills_parts.append(
+                        f'<span class="note-pill" data-note="{nid}"{disp_attr}{trig_attr}{clk_attr}>▸ {html.escape(ititle)}</span>'
+                    )
             note_pills_html = "".join(note_pills_parts)
             ask_btn = f'<span class="ask-line-btn" data-ask-line="{html.escape(rel_path)}::{i}" title="在此行插入 Copilot 问答">💬</span>'
             rows_html.append(
@@ -909,6 +974,12 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         for k, v in ovr.items():
             merged_vars[f"{rel}::{k}"] = list(v)
 
+    # Second pass: compile [[file:line(:idx)|...]] note links now that note_by_loc is complete
+    principles_block = _compile_note_refs(principles_block)
+    ch_blocks = [_compile_note_refs(cb) for cb in ch_blocks]
+    for nid, nval in short_notes.items():
+        nval[1] = _compile_note_refs(nval[1])
+
     page = HTML_TEMPLATE.replace("__TITLE__", html.escape(title)) \
         .replace("__BADGE__", html.escape(badge)) \
         .replace("__HERO_BADGE__", html.escape(hero_badge)) \
@@ -927,6 +998,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         .replace("__FUNC_DOCS_JSON__", json.dumps(func_docs, ensure_ascii=False)) \
         .replace("__FUNC_REFS_JSON__", json.dumps(func_refs, ensure_ascii=False)) \
         .replace("__SHORT_NOTES_JSON__", json.dumps(short_notes, ensure_ascii=False)) \
+        .replace("__NOTE_BY_LOC_JSON__", json.dumps(note_by_loc, ensure_ascii=False)) \
         .replace("__MOD_DOCS_JSON__", json.dumps(mod_docs, ensure_ascii=False))
 
     out_path = pathlib.Path(args.out)
@@ -1178,6 +1250,45 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   }
   .note-pill:hover, .note-pill.open { background: rgba(56, 139, 253, 0.32); border-color: #79c0ff; color: #ffffff; }
   .note-pill.pinned { background: rgba(56, 139, 253, 0.42); border-color: #9ecbff; color: #ffffff; box-shadow: 0 0 0 1px rgba(121, 192, 255, 0.35); }
+  .ref-pill {
+    display: inline-flex; align-items: center; padding: 0 6px; margin: 0 2px; border-radius: 999px;
+    background: rgba(56, 139, 253, 0.18); border: 1px solid rgba(88, 166, 255, 0.55);
+    color: #8cc8ff; font-family: var(--font-sans); font-size: 0.92em; font-weight: 600;
+    text-decoration: none; cursor: pointer; line-height: 1.45; vertical-align: baseline;
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
+  }
+  .ref-pill:hover, .ref-pill.active { background: rgba(56, 139, 253, 0.38); border-color: #79c0ff; color: #ffffff; }
+  .note-popover {
+    position: fixed; z-index: 9920; width: 460px; max-width: 90vw; max-height: 62vh;
+    display: flex; flex-direction: column; overflow: hidden;
+    background: #161b22; color: #e6edf3; border: 1px solid #388bfd; border-radius: 10px;
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.65); font-family: var(--font-sans); font-size: 12.5px; line-height: 1.56;
+  }
+  .note-popover.pinned { border-color: #79c0ff; box-shadow: 0 12px 36px rgba(56, 139, 253, 0.28), 0 0 0 1px rgba(121, 192, 255, 0.4); }
+  .np-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 9px 12px; background: #141c29; border-bottom: 1px solid #26364f;
+  }
+  .np-head-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+  .np-head-btns { display: flex; gap: 4px; flex-shrink: 0; }
+  .np-btn {
+    border: 1px solid #30415d; background: #1c2940; color: #c9d1d9;
+    font-size: 11px; padding: 1px 6px; border-radius: 5px; cursor: pointer;
+  }
+  .np-btn:hover, .np-btn.on { border-color: #58a6ff; background: #1f6feb; color: #fff; }
+  .np-body { padding: 10px 13px; overflow-y: auto; color: #d0d7de; }
+  .np-body p { margin: 4px 0; }
+  .np-body h4 { margin: 10px 0 4px; font-size: 13px; color: #79c0ff; }
+  .np-body ul, .np-body ol { margin: 4px 0 6px; padding-left: 18px; }
+  .np-body code { background: #26303d; border: 1px solid #364152; color: #a5d6ff; padding: 0 4px; border-radius: 3px; }
+  .np-body table { width: 100%; border-collapse: collapse; margin: 7px 0; font-size: 11.8px; background: #101620; border: 1px solid #2b3648; }
+  .np-body th, .np-body td { padding: 4px 8px; border: 1px solid #222c3c; text-align: left; color: #d0d7de; }
+  .np-body th { background: #182232; color: #79c0ff; }
+  .np-foot {
+    padding: 6px 12px; border-top: 1px dotted #30363d; font-size: 11px;
+    color: #8b949e; font-family: var(--font-mono); cursor: pointer; background: #12171f;
+  }
+  .np-foot:hover { color: #79c0ff; background: #172133; }
   .nb-annot.nb-annot-below { margin-top: 2px; margin-bottom: 4px; }
   body.hide-annots .note-pill { display: none; }
   .vtok { border-bottom: 1px dotted rgba(139, 148, 158, 0.50); cursor: help; border-radius: 2px; transition: background 0.12s; }
@@ -1299,6 +1410,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   const FUNC_DOCS = __FUNC_DOCS_JSON__;
   const FUNC_REFS = __FUNC_REFS_JSON__;
   const SHORT_NOTES = __SHORT_NOTES_JSON__;
+  const NOTE_BY_LOC = __NOTE_BY_LOC_JSON__;
   const MOD_DOCS = __MOD_DOCS_JSON__;
   const root = document.documentElement;
   if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) root.setAttribute("data-theme", "dark");
@@ -1496,6 +1608,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   document.addEventListener("keydown", e => {
     if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); jumpBack(); }
     if (e.key === "Escape") {
+      if (popStack.length) { closePopFrom(0, true); return; }
       if (refsPop.style.display === "block") { closeRefsPop(); return; }
       hideHoverNoteBox();
     }
@@ -1518,10 +1631,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     if (askSec) { e.preventDefault(); e.stopPropagation(); openSectionQA(askSec.dataset.askSec, askSec.closest(".sec-head-row")); return; }
     const lj = e.target.closest && e.target.closest(".line-jump[data-jump]");
     if (lj) { e.preventDefault(); e.stopPropagation(); jumpToTarget(lj.dataset.jump, null); return; }
+    const refPill = e.target.closest && e.target.closest(".ref-pill[data-ref-note]");
+    if (refPill) {
+      e.preventDefault(); e.stopPropagation();
+      handleRefPillClick(refPill);
+      return;
+    }
     const npill = e.target.closest && e.target.closest(".note-pill[data-note]");
     if (npill) {
       e.preventDefault(); e.stopPropagation();
-      togglePinNoteBox(npill);
+      handleNotePillClick(npill);
       return;
     }
     const fdefTok = e.target.closest && e.target.closest(".ftok.fdef[data-f], .fdoc-pin[data-f]");
@@ -1561,6 +1680,173 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     hiNodes = nodes;
   }
 
+  // ===== Floating Note Popover Stack (supports [[file:line:idx]] nested up to 3 levels) =====
+  const popStack = []; // [{level, triggerEl, popEl, nid, pinned, hideTimer}]
+  function compileNoteRefsJS(htmlStr) {
+    if (!htmlStr || !htmlStr.includes("[[")) return htmlStr;
+    return htmlStr.replace(/\[\[([^\[\]]+)\]\]/g, (m, inner) => {
+      const parts = inner.trim().split("|").map(s => s.trim());
+      const target = parts[0];
+      if (!target.includes(":")) return m;
+      let label = "";
+      const opts = {};
+      for (let i = 1; i < parts.length; i++) {
+        const p = parts[i];
+        const eq = p.indexOf("=");
+        if (eq > 0) opts[p.slice(0, eq).trim().toLowerCase()] = p.slice(eq + 1).trim().toLowerCase();
+        else if (!label) label = p;
+      }
+      let nid = NOTE_BY_LOC[target];
+      if (!nid && target.split(":").length === 2) nid = NOTE_BY_LOC[target + ":0"];
+      if (!nid || !SHORT_NOTES[nid]) return m;
+      if (!label) label = SHORT_NOTES[nid][0];
+      const disp = opts.display || "float";
+      const trig = opts.trigger || "both";
+      const clk = opts.click || "jump";
+      return `<a class="ref-pill" href="javascript:void(0)" data-ref-note="${escHtml(nid)}" data-ref-loc="${escHtml(target)}" data-display="${escHtml(disp)}" data-trigger="${escHtml(trig)}" data-click="${escHtml(clk)}">↗ ${escHtml(label)}</a>`;
+    });
+  }
+  function popoverLevelOf(el) {
+    const p = el && el.closest && el.closest(".note-popover");
+    return p ? (parseInt(p.dataset.level, 10) + 1) : 0;
+  }
+  function clearPopTimersUpTo(lvl) {
+    for (let i = 0; i < popStack.length && i <= lvl; i++) {
+      if (popStack[i].hideTimer) { clearTimeout(popStack[i].hideTimer); popStack[i].hideTimer = null; }
+    }
+  }
+  function closePopFrom(fromLevel, includePinned = false) {
+    for (let i = popStack.length - 1; i >= fromLevel; i--) {
+      const it = popStack[i];
+      if (!includePinned && it.pinned) continue;
+      if (it.hideTimer) clearTimeout(it.hideTimer);
+      it.popEl.remove();
+      if (it.triggerEl) it.triggerEl.classList.remove("active", "open", "pinned");
+      popStack.splice(i, 1);
+    }
+  }
+  function scheduleClosePopFrom(fromLevel) {
+    if (fromLevel >= popStack.length) return;
+    const it = popStack[fromLevel];
+    if (it.pinned) return;
+    if (it.hideTimer) clearTimeout(it.hideTimer);
+    it.hideTimer = setTimeout(() => closePopFrom(fromLevel, false), 140);
+  }
+  function openFloatPopover(triggerEl, nid, pin = false) {
+    const note = SHORT_NOTES[nid];
+    if (!note) return null;
+    const level = Math.min(2, popoverLevelOf(triggerEl));
+    clearPopTimersUpTo(level);
+    const existing = popStack[level];
+    if (existing && existing.triggerEl === triggerEl && existing.nid === nid) {
+      if (pin) {
+        existing.pinned = true;
+        existing.popEl.classList.add("pinned");
+        const pb = existing.popEl.querySelector(".np-pin");
+        if (pb) pb.classList.add("on");
+        triggerEl.classList.add("pinned");
+      }
+      return existing;
+    }
+    closePopFrom(level, false);
+    const [ntitle, nbody, nloc] = note;
+    const locDisp = nloc ? nloc.replace("::", ":L") : "";
+    const pop = document.createElement("div");
+    pop.className = "note-popover" + (pin ? " pinned" : "");
+    pop.dataset.level = String(level);
+    pop.style.zIndex = String(9920 + level * 10);
+    pop.innerHTML = `
+      <div class="np-head">
+        <div class="np-head-left">
+          <span class="vt-name">▸ ${compileNoteRefsJS(escHtml(ntitle))}</span>
+          ${locDisp ? `<span class="vt-badge vt-shape">${escHtml(locDisp)}</span>` : ""}
+        </div>
+        <div class="np-head-btns">
+          <button class="np-btn np-pin${pin ? " on" : ""}" title="固定/取消固定">📌</button>
+          <button class="np-btn np-close" title="关闭">✕</button>
+        </div>
+      </div>
+      <div class="np-body">${compileNoteRefsJS(nbody)}</div>
+      ${nloc ? `<div class="np-foot" data-jump="${escHtml(nloc)}">↵ 点击跳转到源码 · ${escHtml(locDisp)}</div>` : ""}`;
+    document.body.appendChild(pop);
+    const rect = triggerEl.getBoundingClientRect();
+    const pw = pop.offsetWidth, ph = pop.offsetHeight;
+    let x = level === 0 ? rect.left : rect.right + 10;
+    let y = level === 0 ? rect.bottom + 6 : rect.top - 8;
+    if (x + pw > window.innerWidth - 12) x = Math.max(12, window.innerWidth - pw - 12);
+    if (y + ph > window.innerHeight - 12) y = Math.max(12, rect.top - ph - 6);
+    pop.style.left = x + "px";
+    pop.style.top = y + "px";
+    triggerEl.classList.add("active");
+    if (pin) triggerEl.classList.add("pinned");
+
+    const entry = { level, triggerEl, popEl: pop, nid, pinned: !!pin, hideTimer: null };
+    popStack[level] = entry;
+
+    pop.addEventListener("mouseenter", () => clearPopTimersUpTo(level));
+    pop.addEventListener("mouseleave", e => {
+      const rt = e.relatedTarget;
+      const inChild = popStack.some((p, idx) => idx > level && p.popEl.contains(rt));
+      if (!inChild && (!rt || !triggerEl.contains(rt))) scheduleClosePopFrom(level);
+    });
+    const pinBtn = pop.querySelector(".np-pin");
+    if (pinBtn) pinBtn.onclick = ev => {
+      ev.stopPropagation();
+      entry.pinned = !entry.pinned;
+      pop.classList.toggle("pinned", entry.pinned);
+      pinBtn.classList.toggle("on", entry.pinned);
+      triggerEl.classList.toggle("pinned", entry.pinned);
+    };
+    const closeBtn = pop.querySelector(".np-close");
+    if (closeBtn) closeBtn.onclick = ev => { ev.stopPropagation(); closePopFrom(level, true); };
+    const foot = pop.querySelector(".np-foot[data-jump]");
+    if (foot) foot.onclick = ev => {
+      ev.stopPropagation();
+      const dst = foot.dataset.jump;
+      closePopFrom(0, false);
+      jumpToTarget(dst, triggerEl);
+    };
+    return entry;
+  }
+  function handleRefPillClick(refPill) {
+    const nid = refPill.dataset.refNote;
+    const note = SHORT_NOTES[nid];
+    if (!note) return;
+    const clk = refPill.dataset.click || "jump";
+    if (clk === "none") return;
+    if (clk === "pin") {
+      const level = Math.min(2, popoverLevelOf(refPill));
+      const ex = popStack[level];
+      if (ex && ex.triggerEl === refPill && ex.pinned) {
+        closePopFrom(level, true);
+      } else {
+        openFloatPopover(refPill, nid, true);
+      }
+      return;
+    }
+    if (note[2]) {
+      closePopFrom(0, false);
+      jumpToTarget(note[2], refPill);
+    }
+  }
+  function handleNotePillClick(npill) {
+    const nid = npill.dataset.note;
+    const note = SHORT_NOTES[nid];
+    if (!note) return;
+    const disp = npill.dataset.display || (note[3] && note[3].display) || "below";
+    const trig = npill.dataset.trigger || (note[3] && note[3].trigger) || "both";
+    const clk = npill.dataset.click || (note[3] && note[3].click) || "pin";
+    if (trig === "hover" || clk === "none") return;
+    if (clk === "jump" && note[2]) { jumpToTarget(note[2], npill); return; }
+    if (disp === "float") {
+      const ex = popStack[0];
+      if (ex && ex.triggerEl === npill && ex.pinned) closePopFrom(0, true);
+      else openFloatPopover(npill, nid, true);
+      return;
+    }
+    togglePinNoteBox(npill);
+  }
+
   // Unified inline note pills: hover temporarily opens, click pins open / closes
   let hoverNotePill = null, hoverNoteBox = null, noteHideTimer = null;
   function createNoteBoxEl(npill, nid, note) {
@@ -1573,7 +1859,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     div.className = "nb-annot nb-annot-below";
     div.dataset.noteBox = nid;
     div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
-    div.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(note[0])}：</span>${note[1]}`;
+    div.innerHTML = `<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(note[0]))}：</span>${compileNoteRefsJS(note[1])}`;
     let anchor = lineEl;
     while (anchor.nextElementSibling && anchor.nextElementSibling.classList.contains("nb-annot-below")) {
       anchor = anchor.nextElementSibling;
@@ -1581,13 +1867,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     anchor.insertAdjacentElement("afterend", div);
     return div;
   }
+  function setPillTitle(npill, open, title) {
+    npill.innerHTML = (open ? "▾ " : "▸ ") + compileNoteRefsJS(escHtml(title));
+  }
   function hideHoverNoteBox() {
     if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
     if (hoverNotePill && !hoverNotePill.classList.contains("pinned")) {
       if (hoverNoteBox) hoverNoteBox.remove();
       const note = SHORT_NOTES[hoverNotePill.dataset.note];
       hoverNotePill.classList.remove("open");
-      if (note) hoverNotePill.textContent = "▸ " + note[0];
+      if (note) setPillTitle(hoverNotePill, false, note[0]);
     }
     hoverNotePill = null;
     hoverNoteBox = null;
@@ -1606,7 +1895,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     const div = createNoteBoxEl(npill, nid, note);
     if (!div) return;
     npill.classList.add("open");
-    npill.textContent = "▾ " + note[0];
+    setPillTitle(npill, true, note[0]);
     hoverNotePill = npill;
     hoverNoteBox = div;
   }
@@ -1620,19 +1909,33 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     if (npill.classList.contains("pinned")) {
       if (existing) existing.remove();
       npill.classList.remove("pinned", "open");
-      npill.textContent = "▸ " + note[0];
+      setPillTitle(npill, false, note[0]);
       if (hoverNotePill === npill) { hoverNotePill = null; hoverNoteBox = null; }
     } else {
       if (!existing) createNoteBoxEl(npill, nid, note);
       npill.classList.add("pinned", "open");
-      npill.textContent = "▾ " + note[0];
+      setPillTitle(npill, true, note[0]);
       if (hoverNotePill === npill) { hoverNotePill = null; hoverNoteBox = null; }
     }
   }
 
   document.addEventListener("mouseover", e => {
+    const refPill = e.target.closest && e.target.closest(".ref-pill[data-ref-note]");
+    if (refPill) {
+      const trig = refPill.dataset.trigger || "both";
+      if (trig !== "click") openFloatPopover(refPill, refPill.dataset.refNote, false);
+      return;
+    }
     const npill = e.target.closest && e.target.closest(".note-pill[data-note]");
-    if (npill) { previewNoteBox(npill); return; }
+    if (npill) {
+      const note = SHORT_NOTES[npill.dataset.note];
+      const disp = npill.dataset.display || (note && note[3] && note[3].display) || "below";
+      const trig = npill.dataset.trigger || (note && note[3] && note[3].trigger) || "both";
+      if (trig === "click") return;
+      if (disp === "float") openFloatPopover(npill, npill.dataset.note, false);
+      else previewNoteBox(npill);
+      return;
+    }
     if (hoverNoteBox && hoverNoteBox.contains(e.target)) {
       if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
       return;
@@ -1670,9 +1973,21 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   });
   document.addEventListener("mousemove", e => { if (activeTok) moveTip(e); });
   document.addEventListener("mouseout", e => {
+    const leftRef = e.target.closest && e.target.closest(".ref-pill[data-ref-note], .note-pill[data-display='float']");
+    if (leftRef) {
+      const rt = e.relatedTarget;
+      const lvl = Math.min(2, popoverLevelOf(leftRef));
+      const entry = popStack[lvl];
+      if (entry && entry.triggerEl === leftRef && !entry.pinned) {
+        if (!rt || (!leftRef.contains(rt) && !entry.popEl.contains(rt))) {
+          scheduleClosePopFrom(lvl);
+        }
+      }
+    }
     if (hoverNotePill && (hoverNotePill.contains(e.target) || (hoverNoteBox && hoverNoteBox.contains(e.target)))) {
       const rt = e.relatedTarget;
-      if (!rt || (!hoverNotePill.contains(rt) && !(hoverNoteBox && hoverNoteBox.contains(rt)))) {
+      const inPop = popStack.some(p => p.popEl.contains(rt));
+      if (!inPop && (!rt || (!hoverNotePill.contains(rt) && !(hoverNoteBox && hoverNoteBox.contains(rt))))) {
         scheduleHideNoteBox();
       }
     }
@@ -2153,18 +2468,29 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           const lines = cell.querySelectorAll(".code-line");
           const bodyHtml = op.body || "";
           const titleTxt = op.title || "补充精注";
+          const nopts = (op.opts && typeof op.opts === "object") ? op.opts : {};
           const hasBlock = /<(?:table|ul|ol|p|div|br|pre|blockquote|h[1-6])\b/i.test(bodyHtml) || bodyHtml.includes("\\n");
-          const isShort = !hasBlock;
+          const isShort = nopts.display === "float" || (nopts.display !== "static" && !hasBlock);
           for (const lineEl of lines) {
             const lc = lineEl.querySelector(".lc");
             if (lc && lc.textContent.includes(op.needle)) {
+              const lnEl = lineEl.querySelector(".ln");
+              const lnNum = lnEl ? lnEl.textContent.trim() : "";
+              const existingPills = lineEl.querySelectorAll(".note-pill").length;
+              const locKey = lnNum ? `${op.file}:${lnNum}:${existingPills}` : "";
+              const locAlias = (lnNum && existingPills === 0) ? `${op.file}:${lnNum}` : "";
               if (isShort) {
                 const nid = "nl" + Date.now().toString(36) + "_" + count;
-                SHORT_NOTES[nid] = [titleTxt, bodyHtml];
+                SHORT_NOTES[nid] = [titleTxt, bodyHtml, lnNum ? `${op.file}::${lnNum}` : "", nopts];
+                if (locKey) NOTE_BY_LOC[locKey] = nid;
+                if (locAlias) NOTE_BY_LOC[locAlias] = nid;
                 const pill = document.createElement("span");
                 pill.className = "note-pill";
                 pill.dataset.note = nid;
-                pill.textContent = "▸ " + titleTxt;
+                if (nopts.display) pill.dataset.display = nopts.display;
+                if (nopts.trigger) pill.dataset.trigger = nopts.trigger;
+                if (nopts.click) pill.dataset.click = nopts.click;
+                setPillTitle(pill, false, titleTxt);
                 lineEl.appendChild(pill);
                 flashLine(lineEl);
                 undoFns.push(() => {
@@ -2172,6 +2498,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                   if (box) box.remove();
                   pill.remove();
                   delete SHORT_NOTES[nid];
+                  if (locKey) delete NOTE_BY_LOC[locKey];
+                  if (locAlias) delete NOTE_BY_LOC[locAlias];
                 });
               } else {
                 const rawTxt = lc.textContent;
@@ -2179,7 +2507,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 const div = document.createElement("div");
                 div.className = "nb-annot";
                 div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
-                div.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(titleTxt)}：</span>${bodyHtml}`;
+                div.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(titleTxt)}：</span>${compileNoteRefsJS(bodyHtml)}`;
                 lineEl.insertAdjacentElement("beforebegin", div);
                 flashLine(lineEl);
                 undoFns.push(() => div.remove());
@@ -2318,10 +2646,12 @@ def apply_spec_ops(spec: dict, ops: list) -> int:
         kind = op.get("op")
         if kind == "add_inline_note":
             rel, needle, title, body = op.get("file"), op.get("needle"), op.get("title", "精注"), op.get("body", "")
+            opts = op.get("opts") if isinstance(op.get("opts"), dict) else None
             if rel and needle and body:
                 notes = spec.setdefault("inline_notes", {}).setdefault(rel, [])
                 if not any(n[0] == needle and n[1] == title for n in notes):
-                    notes.append([needle, title, body])
+                    entry = [needle, title, body, opts] if opts else [needle, title, body]
+                    notes.append(entry)
                     applied += 1
         elif kind == "set_var_meta":
             name, entry = op.get("name"), op.get("entry")
@@ -2444,10 +2774,10 @@ def cmd_serve(args):
 
     def build_edit_prompt(location: str, context: str, messages: list, instruction: str, spec_meta: dict) -> str:
         parts = [
-            "你是一个极速电子书 Patch 生成器。**不要调用任何写文件或 shell 工具**，直接只输出一个合法 JSON 对象（不要输出多余解释）：",
+            "你是一个极速 codebook Patch 生成器。**不要调用任何写文件或 shell 工具**，直接只输出一个合法 JSON 对象（不要输出多余解释）：",
             '格式：{"ops": [...], "summary": "简短中文总结修改了什么"}',
             "支持的 op 类型（可组合多个）：",
-            '1. {"op":"add_inline_note","file":"相对.py路径","needle":"目标行上的精确唯一子串","title":"短标题","body":"简短HTML中文精注"}',
+            '1. {"op":"add_inline_note","file":"相对.py路径","needle":"目标行上的精确唯一子串","title":"短标题","body":"简短HTML中文精注（可用 [[文件名:行号:序号]] 或 [[文件名:行号:序号|显示文字|click=pin]] 链接到任意精注，悬浮弹出浮窗）","opts":{"display":"below或float","trigger":"both或hover或click","click":"pin或jump或none"}(可选)}',
             '2. {"op":"set_var_meta","name":"变量名","file":null,"entry":["类型","形状/范围","中文含义",null]}',
             '3. {"op":"set_func_doc","key":"相对.py路径::定义行号","summary":"中文功能说明","ret":"返回值(可选)"}',
             '4. {"op":"set_deep_dive","key":"相对.py路径::定义行号","title":"标题","subtitle":"副标题","html":"HTML内容","mode":"append或replace"}',
