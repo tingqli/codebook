@@ -1845,11 +1845,22 @@ def cmd_serve(args):
     edit_lock = threading.Lock()
     script_path = pathlib.Path(__file__).resolve()
 
+    # If --src is not provided, extract embedded .py sources from book_path into a temp dir
+    # so Copilot CLI always has clean read-only access to the full source tree (e.g. small_m.py).
+    tmp_src_ctx = None
+    if src_dir and src_dir.exists():
+        effective_src = src_dir if src_dir.is_dir() else src_dir.parent
+        src_origin = str(effective_src)
+    else:
+        tmp_src_ctx = tempfile.TemporaryDirectory(prefix="codebook_serve_src_")
+        effective_src = pathlib.Path(tmp_src_ctx.name)
+        extracted = extract_sources_from_html(book_path, effective_src)
+        src_origin = f"extracted {len(extracted)} files from {book_path.name}"
+
     def build_prompt(location: str, context: str, messages: list) -> str:
         src_hint = (
-            f"如问题涉及跨文件调用或定义，你已获授权以**只读方式**直接读取源码目录 `{src_dir}` 下的原始文件；"
-            if (src_dir and src_dir.exists())
-            else ""
+            f"所有完整原始 `.py` 源码均已就绪在当前工作目录 `{effective_src}` 下（如 `small_m.py`、`mega.py`、`comm.py` 等），"
+            "你已获授权以**只读方式**直接读取该目录下任意源码文件，不要声称读不到源码；"
         )
         parts = [
             "你是一位正在帮读者精读源码的资深架构师。请使用清晰、精炼的中文直接回答读者的问题。",
@@ -1912,7 +1923,7 @@ def cmd_serve(args):
                     "backend": "copilot-cli",
                     "copilot_bin": copilot_bin,
                     "model": active_model,
-                    "src": str(src_dir) if src_dir else "",
+                    "src": str(effective_src),
                     "spec": str(spec_path) if spec_path else "",
                     "reason": reason,
                 })
@@ -1962,13 +1973,11 @@ def cmd_serve(args):
                         "--allow-tool=read",
                         "--deny-tool=write",
                         "--deny-tool=shell",
+                        "--add-dir", str(effective_src),
                     ]
-                    if src_dir and src_dir.exists():
-                        cmd += ["--add-dir", str(src_dir if src_dir.is_dir() else src_dir.parent)]
                     if model:
                         cmd += ["--model", model]
-                    cwd = str(src_dir) if (src_dir and src_dir.is_dir()) else str(serve_dir)
-                    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=180)
+                    proc = subprocess.run(cmd, cwd=str(effective_src), capture_output=True, text=True, timeout=180)
                     reply = (proc.stdout or "").strip()
                     err = (proc.stderr or "").strip()
                     if proc.returncode != 0 or not reply:
@@ -2004,6 +2013,7 @@ def cmd_serve(args):
                         "--no-ask-user", "--no-color", "--no-auto-update",
                         "--allow-all-tools",
                         "--add-dir", str(spec_path.parent),
+                        "--add-dir", str(effective_src),
                     ]
                     if model:
                         cmd += ["--model", model]
@@ -2053,14 +2063,18 @@ def cmd_serve(args):
 
     server = http.server.ThreadingHTTPServer((args.host, args.port), Handler)
     status_str = f"copilot CLI ready ({copilot_bin})" if copilot_bin else "WARNING: copilot CLI not found (Q&A will show setup hint)"
-    edit_str = f"ENABLED ({spec_path})" if (copilot_bin and can_edit) else "disabled (pass --spec & --src to enable)"
+    edit_str = f"ENABLED ({spec_path})" if (copilot_bin and can_edit) else "disabled (pass --spec to enable)"
     print(f"Serving {book_path.name} at http://{args.host}:{args.port}/{book_path.name}")
     print(f"Q&A backend: {status_str}")
+    print(f"Source tree: {src_origin}")
     print(f"Live edit:   {edit_str}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nStopped.")
+    finally:
+        if tmp_src_ctx is not None:
+            tmp_src_ctx.cleanup()
 
 
 def cmd_index(args):
