@@ -691,10 +691,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             txt = html.escape(raw_tok)
             if def_span and m.span() == def_span:
                 stats["fdefs"] += 1
-                has_deep = func_key in func_deep_dives
-                cls = "ftok fdef has-deep" if has_deep else "ftok fdef"
-                deep_attr = f' data-deep="{html.escape(func_key)}"' if has_deep else ""
-                out.append(f'<span class="{cls}" data-f="{html.escape(func_key)}"{deep_attr}>{txt}</span>')
+                out.append(f'<span class="ftok fdef" data-f="{html.escape(func_key)}">{txt}</span>')
             elif kind == "comment":
                 out.append(f'<span class="cm">{txt}</span>')
             elif kind == "string":
@@ -813,29 +810,34 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 func_cnt += 1
             hl = highlight_line(line, rel_path, i, fkey if has_func else "") or "&nbsp;"
             fbadge = (
-                f'<span class="fdoc-pin ftok{" has-deep" if has_deep else ""}" data-f="{html.escape(fkey)}"'
-                f'{" data-deep=" + chr(34) + html.escape(fkey) + chr(34) if has_deep else ""}>ƒ</span>'
+                f'<span class="fdoc-pin ftok" data-f="{html.escape(fkey)}">ƒ</span>'
                 if has_func
                 else '<span class="fdoc-pad"></span>'
             )
-            deep_pill = (
-                f'<span class="note-pill" data-deep="{html.escape(fkey)}">▸ {html.escape(_deep_pill_label(fkey))}</span>'
-                if has_deep
-                else ""
-            )
-            note_pills_html = ""
+            note_pills_parts = []
+            if has_deep:
+                stats["notes"] += 1
+                stats["pill_notes"] += 1
+                deep_obj = func_deep_dives[fkey]
+                dlabel = _deep_pill_label(fkey)
+                dsub = (deep_obj.get("subtitle") or "").strip()
+                dhtml = deep_obj.get("html") or ""
+                if dsub:
+                    dhtml = f'<div class="nb-annot-sub">{html.escape(dsub)}</div>' + dhtml
+                dnid = f"d::{fkey}"
+                short_notes[dnid] = [dlabel, dhtml]
+                note_pills_parts.append(f'<span class="note-pill" data-note="{html.escape(dnid)}">▸ {html.escape(dlabel)}</span>')
             if (i - 1) in pill_map:
-                parts = []
                 for ititle, ibody in pill_map[i - 1]:
                     stats["notes"] += 1
                     stats["pill_notes"] += 1
                     nid = f"n{stats['pill_notes']}"
                     short_notes[nid] = [ititle, ibody]
-                    parts.append(f'<span class="note-pill" data-note="{nid}">▸ {html.escape(ititle)}</span>')
-                note_pills_html = "".join(parts)
+                    note_pills_parts.append(f'<span class="note-pill" data-note="{nid}">▸ {html.escape(ititle)}</span>')
+            note_pills_html = "".join(note_pills_parts)
             ask_btn = f'<span class="ask-line-btn" data-ask-line="{html.escape(rel_path)}::{i}" title="在此行插入 Copilot 问答">💬</span>'
             rows_html.append(
-                f'<div class="code-line" id="L-{fslug}-{i}">{ask_btn}<span class="ln">{i}</span>{fbadge}<span class="lc">{hl}</span>{deep_pill}{note_pills_html}</div>'
+                f'<div class="code-line" id="L-{fslug}-{i}">{ask_btn}<span class="ln">{i}</span>{fbadge}<span class="lc">{hl}</span>{note_pills_html}</div>'
             )
 
         mod_badge = (
@@ -924,7 +926,6 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         .replace("__LAYOUT_SVGS_JSON__", json.dumps(layout_svgs, ensure_ascii=False)) \
         .replace("__FUNC_DOCS_JSON__", json.dumps(func_docs, ensure_ascii=False)) \
         .replace("__FUNC_REFS_JSON__", json.dumps(func_refs, ensure_ascii=False)) \
-        .replace("__FUNC_DEEP_JSON__", json.dumps(func_deep_dives, ensure_ascii=False)) \
         .replace("__SHORT_NOTES_JSON__", json.dumps(short_notes, ensure_ascii=False)) \
         .replace("__MOD_DOCS_JSON__", json.dumps(mod_docs, ensure_ascii=False))
 
@@ -988,9 +989,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   .toc a { display: flex; align-items: baseline; gap: 7px; padding: 5px 9px; border-radius: 6px; text-decoration: none; color: var(--text); font-size: 13px; line-height: 1.4; }
   .toc a:hover, .toc a.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
   .toc-num { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); min-width: 22px; }
-  main.content { margin-left: var(--sidebar-w); flex: 1; max-width: 1040px; padding: 32px 44px 96px; transition: margin-right 0.22s ease; }
-  body.split-open main.content { margin-right: var(--drawer-w); max-width: none; padding: 28px 28px 96px; }
-  body.split-open #jump-back-btn { right: calc(var(--drawer-w) + 20px); }
+  main.content { margin-left: var(--sidebar-w); flex: 1; max-width: 1040px; padding: 32px 44px 96px; }
   .hero { background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px; padding: 26px 30px; box-shadow: var(--shadow); margin-bottom: 28px; }
   .hero h1 { margin: 0 0 8px; font-size: 26px; }
   .hero p { margin: 6px 0; color: var(--text-muted); }
@@ -1190,42 +1189,15 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   .jtok:hover { background: rgba(88, 166, 255, 0.16); text-decoration: underline dotted rgba(121, 192, 255, 0.7); }
   .ftok { border-bottom: 1px dotted rgba(210, 168, 255, 0.55); cursor: pointer; border-radius: 2px; transition: background 0.12s; }
   .ftok.fdef { color: #d2a8ff; border-bottom: 1px dashed rgba(210, 168, 255, 0.7); }
-  .ftok.fdef.has-deep { border-bottom: 2px solid #58a6ff; }
   .ftok:hover { background: rgba(163, 113, 247, 0.24); border-bottom-color: #d2a8ff; }
   .sym-hi-ref { background: rgba(56, 139, 253, 0.30) !important; box-shadow: 0 0 0 1px rgba(88, 166, 255, 0.78); border-radius: 3px; }
   .sym-hi-def { background: rgba(210, 153, 34, 0.38) !important; box-shadow: 0 0 0 1px rgba(240, 180, 41, 0.95); border-radius: 3px; }
-
-  /* Side-by-side closable deep-dive drawer */
-  #deep-drawer {
-    position: fixed; top: 0; right: 0; width: var(--drawer-w); min-width: 340px; max-width: 72vw;
-    height: 100vh; z-index: 900; background: var(--bg-card); border-left: 1px solid var(--border);
-    box-shadow: -8px 0 30px rgba(0, 0, 0, 0.28); display: flex; flex-direction: column;
-    transform: translateX(100%); transition: transform 0.22s ease;
-  }
-  body.split-open #deep-drawer { transform: translateX(0); }
-  #drawer-resizer {
-    position: absolute; left: -4px; top: 0; width: 8px; height: 100%; cursor: col-resize; z-index: 910;
-  }
-  #drawer-resizer:hover { background: rgba(88, 166, 255, 0.35); }
-  .drawer-head {
-    display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;
-    padding: 14px 18px 12px; background: var(--bg-sidebar); border-bottom: 1px solid var(--border);
-  }
-  .drawer-title { margin: 2px 0 0; font-size: 16px; font-weight: 700; line-height: 1.35; }
-  .drawer-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; font-family: var(--font-mono); }
-  .drawer-actions { display: flex; gap: 6px; flex-shrink: 0; }
-  .drawer-body { flex: 1; overflow-y: auto; padding: 18px 22px 48px; font-size: 14px; line-height: 1.72; }
-  .drawer-body h4 { margin: 18px 0 6px; font-size: 15px; color: var(--accent); }
-  .drawer-body ul, .drawer-body ol { padding-left: 20px; margin: 6px 0 12px; }
-  .drawer-body table { width: 100%; border-collapse: collapse; font-size: 12.8px; margin: 10px 0; }
-  .drawer-body th, .drawer-body td { padding: 6px 9px; border: 1px solid var(--border); text-align: left; }
-  .drawer-body th { background: var(--bg-sidebar); }
   .line-jump {
     display: inline-block; font-family: var(--font-mono); font-size: 11.5px; padding: 0 6px;
-    border-radius: 4px; background: var(--accent-soft); color: var(--accent);
-    text-decoration: none; cursor: pointer; border: 1px solid transparent; margin: 0 2px;
+    border-radius: 4px; background: rgba(56, 139, 253, 0.16); color: #79c0ff;
+    text-decoration: none; cursor: pointer; border: 1px solid rgba(88, 166, 255, 0.32); margin: 0 2px;
   }
-  .line-jump:hover { border-color: var(--accent); }
+  .line-jump:hover { border-color: #79c0ff; background: rgba(56, 139, 253, 0.30); }
   #jump-back-btn {
     position: fixed; right: 24px; bottom: 24px; z-index: 950; display: none;
     padding: 8px 14px; border-radius: 999px; border: 1px solid #388bfd;
@@ -1236,6 +1208,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   .vt-jump-hint { margin-top: 6px; padding-top: 4px; border-top: 1px dotted #30363d; font-size: 11px; color: #8b949e; font-family: var(--font-mono); }
   .nb-annot { margin: 2px 18px 1px 58px; padding: 3px 10px 4px 10px; border-left: 2px solid rgba(88, 166, 255, 0.55); background: rgba(56, 139, 253, 0.08); border-radius: 0 5px 5px 0; font-family: var(--font-sans); font-size: 12.2px; line-height: 1.52; color: #b8cde0; white-space: normal; }
   .nb-annot-t { font-weight: 600; color: #79c0ff; }
+  .nb-annot-sub { font-family: var(--font-mono); font-size: 11.2px; color: #8b949e; margin: 2px 0 6px; }
+  .nb-annot h4 { margin: 10px 0 4px; font-size: 12.8px; color: #79c0ff; }
   .nb-annot p { margin: 4px 0; }
   .nb-annot ul, .nb-annot ol { margin: 4px 0 6px; padding-left: 18px; }
   .nb-annot code { background: rgba(56, 139, 253, 0.16); border: 1px solid rgba(88, 166, 255, 0.22); color: #a5d6ff; padding: 0 4px; border-radius: 3px; }
@@ -1283,21 +1257,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <div id="refs-popover"></div>
 <button id="sel-ask-btn">💬 问 Copilot</button>
 <button id="jump-back-btn" title="Alt + ←">↩ 返回上一处 (Alt+←)</button>
-<aside id="deep-drawer" aria-hidden="true">
-  <div id="drawer-resizer" title="拖拽调整宽度"></div>
-  <div class="drawer-head">
-    <div>
-      <span class="book-badge">▸ 函数精注</span>
-      <h3 class="drawer-title" id="drawer-title">精注</h3>
-      <div class="drawer-sub" id="drawer-sub"></div>
-    </div>
-    <div class="drawer-actions">
-      <button class="btn-sm" id="drawer-locate">🎯 定位定义</button>
-      <button class="btn-sm" id="drawer-close">✕ 关闭 (Esc)</button>
-    </div>
-  </div>
-  <div class="drawer-body" id="drawer-body"></div>
-</aside>
 <aside class="sidebar">
   <div class="sidebar-header">
     <div class="book-badge">__BADGE__</div>
@@ -1339,7 +1298,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   const LAYOUT_SVGS = __LAYOUT_SVGS_JSON__;
   const FUNC_DOCS = __FUNC_DOCS_JSON__;
   const FUNC_REFS = __FUNC_REFS_JSON__;
-  const FUNC_DEEP = __FUNC_DEEP_JSON__;
   const SHORT_NOTES = __SHORT_NOTES_JSON__;
   const MOD_DOCS = __MOD_DOCS_JSON__;
   const root = document.documentElement;
@@ -1419,7 +1377,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     const isDefTok = tok.classList.contains("fdef") || tok.classList.contains("fdoc-pin");
     const refCnt = (FUNC_REFS[fkey] || []).length;
     if (isDefTok) {
-      h += `<div class="vt-jump-hint" style="color:#d2a8ff;">🔍 点击查看全部 ${refCnt} 处引用/调用位置` + (FUNC_DEEP[fkey] ? ` · 悬浮/点击行尾精注胶囊展开` : "") + `</div>`;
+      h += `<div class="vt-jump-hint" style="color:#d2a8ff;">🔍 点击查看全部 ${refCnt} 处引用/调用位置` + (SHORT_NOTES["d::" + fkey] ? ` · 悬浮/点击行尾精注胶囊展开` : "") + `</div>`;
     } else {
       h += `<div class="vt-jump-hint">↵ 点击跳转到定义 · ${escHtml(rel)}:L${ln}</div>`;
     }
@@ -1438,7 +1396,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     const refs = FUNC_REFS[fkey] || [];
     refsOriginEl = anchorEl;
     const title = info ? info.qname : fkey;
-    const deepBtn = FUNC_DEEP[fkey]
+    const deepBtn = SHORT_NOTES["d::" + fkey]
       ? `<button class="qa-mini-btn" id="refs-open-deep" style="border-color:#58a6ff;color:#8cc8ff;">▸ 展开精注</button>`
       : "";
     let listHtml = "";
@@ -1469,99 +1427,17 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     const cbtn = document.getElementById("refs-close");
     if (cbtn) cbtn.onclick = closeRefsPop;
     const dbtn = document.getElementById("refs-open-deep");
-    if (dbtn) dbtn.onclick = () => { closeRefsPop(); openDeepDive(fkey); };
-  }
-
-  // Side-by-side closable & resizable deep-dive drawer
-  const drawer = document.getElementById("deep-drawer");
-  const drawerTitle = document.getElementById("drawer-title");
-  const drawerSub = document.getElementById("drawer-sub");
-  const drawerBody = document.getElementById("drawer-body");
-  let currentDeepKey = null;
-  let deepPinned = false;
-  let deepHideTimer = null;
-  function deepPillLabel(fkey) {
-    let t = (FUNC_DEEP[fkey] && FUNC_DEEP[fkey].title) || "精注";
-    if (t.includes("：")) t = t.split("：").slice(1).join("：").trim() || t;
-    else if (t.includes(": ")) t = t.split(": ").slice(1).join(": ").trim() || t;
-    return t;
-  }
-  function syncDeepPills() {
-    document.querySelectorAll(".note-pill[data-deep]").forEach(el => {
-      const k = el.dataset.deep;
-      const isOpen = currentDeepKey === k && document.body.classList.contains("split-open");
-      el.classList.toggle("open", isOpen);
-      el.classList.toggle("pinned", isOpen && deepPinned);
-      el.textContent = (isOpen ? "▾ " : "▸ ") + deepPillLabel(k);
-    });
-  }
-  function openDeepDive(fkey, pin = true, scrollToDef = false) {
-    const deep = FUNC_DEEP[fkey];
-    if (!deep) return;
-    if (deepHideTimer) { clearTimeout(deepHideTimer); deepHideTimer = null; }
-    currentDeepKey = fkey;
-    deepPinned = !!pin;
-    const [rel, ln] = fkey.split("::");
-    drawerTitle.textContent = deep.title || (FUNC_DOCS[fkey] ? FUNC_DOCS[fkey].qname : fkey);
-    drawerSub.textContent = `${rel}:L${ln}` + (deep.subtitle ? ` · ${deep.subtitle}` : "");
-    drawerBody.innerHTML = deep.html || "";
-    drawerBody.scrollTop = 0;
-    document.body.classList.add("split-open");
-    drawer.setAttribute("aria-hidden", "false");
-    tip.style.display = "none";
-    activeTok = null;
-    clearSymHi();
-    syncDeepPills();
-    if (scrollToDef) {
-      const fid = fileSlug(rel);
-      const cell = document.getElementById(fid);
-      const lineEl = document.getElementById(`L-${fid}-${ln}`);
-      if (cell) cell.open = true;
-      if (lineEl) {
-        setTimeout(() => {
-          lineEl.scrollIntoView({ behavior: "smooth", block: "start" });
-          flashLine(lineEl);
-        }, 60);
+    if (dbtn) dbtn.onclick = () => {
+      closeRefsPop();
+      const pill = document.querySelector(`.note-pill[data-note="${CSS.escape("d::" + fkey)}"]`);
+      if (pill) {
+        const cell = pill.closest("details.src-cell");
+        if (cell) cell.open = true;
+        if (!pill.classList.contains("pinned")) togglePinNoteBox(pill);
+        pill.closest(".code-line").scrollIntoView({ behavior: "smooth", block: "center" });
       }
-    }
+    };
   }
-  function closeDeepDive() {
-    if (deepHideTimer) { clearTimeout(deepHideTimer); deepHideTimer = null; }
-    document.body.classList.remove("split-open");
-    drawer.setAttribute("aria-hidden", "true");
-    currentDeepKey = null;
-    deepPinned = false;
-    syncDeepPills();
-  }
-  function scheduleCloseDeepDive() {
-    if (deepPinned) return;
-    if (deepHideTimer) clearTimeout(deepHideTimer);
-    deepHideTimer = setTimeout(() => { if (!deepPinned) closeDeepDive(); }, 120);
-  }
-  drawer.addEventListener("mouseenter", () => {
-    if (deepHideTimer) { clearTimeout(deepHideTimer); deepHideTimer = null; }
-  });
-  drawer.addEventListener("mouseleave", e => {
-    if (!deepPinned) {
-      const rt = e.relatedTarget;
-      const onPill = rt && rt.closest && rt.closest(`.note-pill[data-deep="${CSS.escape(currentDeepKey || "")}"]`);
-      if (!onPill) scheduleCloseDeepDive();
-    }
-  });
-  document.getElementById("drawer-close").onclick = closeDeepDive;
-  document.getElementById("drawer-locate").onclick = () => {
-    if (currentDeepKey) jumpToTarget(currentDeepKey, null);
-  };
-  // Draggable width resizer
-  const resizer = document.getElementById("drawer-resizer");
-  let resizing = false;
-  resizer.addEventListener("mousedown", e => { resizing = true; e.preventDefault(); });
-  window.addEventListener("mousemove", e => {
-    if (!resizing) return;
-    const w = Math.max(340, Math.min(window.innerWidth * 0.72, window.innerWidth - e.clientX));
-    root.style.setProperty("--drawer-w", w + "px");
-  });
-  window.addEventListener("mouseup", () => { resizing = false; });
 
   // Click-to-jump-to-definition + jump history stack
   const jumpHistory = [];
@@ -1621,7 +1497,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); jumpBack(); }
     if (e.key === "Escape") {
       if (refsPop.style.display === "block") { closeRefsPop(); return; }
-      if (document.body.classList.contains("split-open")) { closeDeepDive(); }
+      hideHoverNoteBox();
     }
   });
   document.addEventListener("click", e => {
@@ -1642,17 +1518,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     if (askSec) { e.preventDefault(); e.stopPropagation(); openSectionQA(askSec.dataset.askSec, askSec.closest(".sec-head-row")); return; }
     const lj = e.target.closest && e.target.closest(".line-jump[data-jump]");
     if (lj) { e.preventDefault(); e.stopPropagation(); jumpToTarget(lj.dataset.jump, null); return; }
-    const dp = e.target.closest && e.target.closest(".note-pill[data-deep]");
-    if (dp) {
-      e.preventDefault(); e.stopPropagation();
-      const fkey = dp.dataset.deep;
-      if (currentDeepKey === fkey && deepPinned && document.body.classList.contains("split-open")) {
-        closeDeepDive();
-      } else {
-        openDeepDive(fkey, true, false);
-      }
-      return;
-    }
     const npill = e.target.closest && e.target.closest(".note-pill[data-note]");
     if (npill) {
       e.preventDefault(); e.stopPropagation();
@@ -1766,17 +1631,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   }
 
   document.addEventListener("mouseover", e => {
-    const dp = e.target.closest && e.target.closest(".note-pill[data-deep]");
-    if (dp) {
-      const fkey = dp.dataset.deep;
-      if (deepHideTimer) { clearTimeout(deepHideTimer); deepHideTimer = null; }
-      if (!deepPinned || currentDeepKey === fkey) {
-        if (currentDeepKey !== fkey || !document.body.classList.contains("split-open")) {
-          openDeepDive(fkey, false, false);
-        }
-      }
-      return;
-    }
     const npill = e.target.closest && e.target.closest(".note-pill[data-note]");
     if (npill) { previewNoteBox(npill); return; }
     if (hoverNoteBox && hoverNoteBox.contains(e.target)) {
@@ -1816,13 +1670,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   });
   document.addEventListener("mousemove", e => { if (activeTok) moveTip(e); });
   document.addEventListener("mouseout", e => {
-    const leftDp = e.target.closest && e.target.closest(".note-pill[data-deep]");
-    if (leftDp && !deepPinned && currentDeepKey === leftDp.dataset.deep) {
-      const rt = e.relatedTarget;
-      if (!rt || (!leftDp.contains(rt) && !drawer.contains(rt))) {
-        scheduleCloseDeepDive();
-      }
-    }
     if (hoverNotePill && (hoverNotePill.contains(e.target) || (hoverNoteBox && hoverNoteBox.contains(e.target)))) {
       const rt = e.relatedTarget;
       if (!rt || (!hoverNotePill.contains(rt) && !(hoverNoteBox && hoverNoteBox.contains(rt)))) {
@@ -2261,36 +2108,42 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         undoFns.push(() => { if (hadPrev) FUNC_DOCS[op.key] = prevVal; else delete FUNC_DOCS[op.key]; });
         count++;
       } else if (op.op === "set_deep_dive" && op.key) {
-        const hadPrev = Object.prototype.hasOwnProperty.call(FUNC_DEEP, op.key);
-        const prevVal = hadPrev ? JSON.parse(JSON.stringify(FUNC_DEEP[op.key])) : undefined;
-        const cur = FUNC_DEEP[op.key] || { title: op.title || op.key, subtitle: op.subtitle || "", html: "" };
-        if (op.title) cur.title = op.title;
-        if (op.subtitle) cur.subtitle = op.subtitle;
-        cur.html = op.mode === "append" ? (cur.html + "\\n" + (op.html || "")) : (op.html || cur.html);
-        FUNC_DEEP[op.key] = cur;
+        const dnid = "d::" + op.key;
+        const hadPrev = Object.prototype.hasOwnProperty.call(SHORT_NOTES, dnid);
+        const prevVal = hadPrev ? SHORT_NOTES[dnid].slice() : undefined;
+        let label = op.title || (prevVal ? prevVal[0] : op.key);
+        if (label.includes("：")) label = label.split("：").slice(1).join("：").trim() || label;
+        else if (label.includes(": ")) label = label.split(": ").slice(1).join(": ").trim() || label;
+        const prevBody = prevVal ? prevVal[1] : "";
+        const bodyHtml = op.mode === "append" ? (prevBody + "\\n" + (op.html || "")) : (op.html || prevBody);
+        SHORT_NOTES[dnid] = [label, bodyHtml];
         let createdPill = null;
         const [rel, ln] = op.key.split("::");
         const lineEl = document.getElementById(`L-${fileSlug(rel)}-${ln}`);
         if (lineEl) {
-          if (!lineEl.querySelector(`.note-pill[data-deep="${CSS.escape(op.key)}"]`)) {
+          let pill = lineEl.querySelector(`.note-pill[data-note="${CSS.escape(dnid)}"]`);
+          if (!pill) {
             createdPill = document.createElement("span");
             createdPill.className = "note-pill";
-            createdPill.dataset.deep = op.key;
-            createdPill.textContent = "▸ " + deepPillLabel(op.key);
+            createdPill.dataset.note = dnid;
+            createdPill.textContent = "▸ " + label;
             lineEl.appendChild(createdPill);
+          } else {
+            pill.textContent = (pill.classList.contains("open") ? "▾ " : "▸ ") + label;
           }
+          const openBox = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(dnid)}"]`);
+          if (openBox) openBox.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(label)}：</span>${bodyHtml}`;
           flashLine(lineEl);
         }
-        if (currentDeepKey === op.key) {
-          drawerTitle.textContent = cur.title;
-          drawerBody.innerHTML = cur.html;
-        }
         undoFns.push(() => {
-          if (hadPrev) FUNC_DEEP[op.key] = prevVal; else delete FUNC_DEEP[op.key];
+          if (hadPrev) SHORT_NOTES[dnid] = prevVal; else delete SHORT_NOTES[dnid];
           if (createdPill) createdPill.remove();
-          if (currentDeepKey === op.key) {
-            if (hadPrev) { drawerTitle.textContent = prevVal.title; drawerBody.innerHTML = prevVal.html; }
-            else closeDeepDive();
+          if (lineEl && lineEl.parentElement) {
+            const box = lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(dnid)}"]`);
+            if (box) {
+              if (hadPrev) box.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(prevVal[0])}：</span>${prevVal[1]}`;
+              else box.remove();
+            }
           }
         });
         count++;
