@@ -1095,6 +1095,19 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     font-size: 12px; font-weight: 600; cursor: pointer;
   }
   .qa-reload-btn:hover { background: #238636; color: #fff; }
+  .qa-status-row {
+    margin-top: 8px; display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; flex-wrap: wrap; font-size: 11.8px; color: #7ee787; font-family: var(--font-mono);
+  }
+  .qa-undo-btn {
+    padding: 2px 9px; border-radius: 5px; border: 1px solid #8b3a3a; background: #2a1418;
+    color: #ffa198; font-family: var(--font-sans); font-size: 11.5px; font-weight: 600;
+    cursor: pointer; white-space: nowrap;
+  }
+  .qa-undo-btn:hover { background: #6e262c; color: #fff; border-color: #ff7b72; }
+  .qa-undo-btn:disabled { opacity: 0.55; cursor: default; border-color: #30363d; background: #21262d; color: #8b949e; }
+  #undo-edit-btn { display: none; grid-column: span 2; border-color: #8b3a3a; color: #ff7b72; }
+  #undo-edit-btn:hover { border-color: #ff7b72; background: rgba(248, 81, 73, 0.14); color: #ffa198; }
   .qa-box.collapsed .qa-msgs, .qa-box.collapsed .qa-input-row, .qa-box.collapsed .qa-warn { display: none; }
   /* Function References / Callers Popover */
   #refs-popover {
@@ -1258,6 +1271,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <button class="btn-sm" id="annot-toggle">▸ 隐藏精注</button>
     <button class="btn-sm" id="open-all-src">📂 展开源码</button>
     <button class="btn-sm" id="close-all-src">📁 折叠源码</button>
+    <button class="btn-sm" id="undo-edit-btn" title="撤销最近一次写入电子书的改动">↩ 撤销写入</button>
   </div>
   <div class="sidebar-tabs">
     <button class="tab-btn active" id="tab-ch">📚 章节导航</button>
@@ -1650,6 +1664,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         const mdlTxt = data.model && data.model !== "default" ? data.model : "CLI 默认";
         const roTxt = data.src ? " · 源码只读" : "";
         statusEl.textContent = `● ${modeTxt} (${mdlTxt}${roTxt})`;
+        updateUndoBtn(data.undo_count || 0);
       } else {
         statusEl.className = "offline";
         statusEl.textContent = "○ Copilot CLI 不可用";
@@ -1922,14 +1937,26 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           bDiv.className = "qa-msg qa-msg-err";
           bDiv.textContent = "⚠️ 写入失败（已自动保持原书不变）：" + (data.error || ("HTTP " + r.status));
         } else {
-          const applied = applyLiveOps(data.ops || []);
+          const res = applyLiveOps(data.ops || []);
           bDiv.innerHTML = renderMd(data.reply || "已完成更新。");
-          const badge = document.createElement("div");
-          badge.style.cssText = "margin-top:8px;font-size:11.8px;color:#7ee787;font-family:var(--font-mono);";
-          badge.textContent = applied > 0
-            ? `⚡ 已实时热更新 ${applied} 处到当前页面（无需刷新，后台已持久化到 HTML）`
-            : "✓ 已更新 spec.json（后台已持久化到 HTML）";
-          bDiv.appendChild(badge);
+          const row = document.createElement("div");
+          row.className = "qa-status-row";
+          const txtSpan = document.createElement("span");
+          txtSpan.textContent = res.count > 0
+            ? `⚡ 已实时热更新 ${res.count} 处（后台已持久化）`
+            : "✓ 已更新 spec.json（后台已持久化）";
+          row.appendChild(txtSpan);
+          if (data.updated) {
+            const editId = data.edit_id || 0;
+            const ubtn = document.createElement("button");
+            ubtn.className = "qa-undo-btn";
+            ubtn.textContent = "↩ 撤销本次写入";
+            liveReverts.push({ editId, revert: res.revert, btn: ubtn, txtSpan });
+            updateUndoBtn(data.undo_count || liveReverts.length);
+            ubtn.onclick = () => doUndoLast(ubtn);
+            row.appendChild(ubtn);
+          }
+          bDiv.appendChild(row);
         }
       } catch (err) {
         bDiv.className = "qa-msg qa-msg-err";
@@ -1949,23 +1976,72 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     return box;
   }
 
+  const liveReverts = [];
+  const undoSidebarBtn = document.getElementById("undo-edit-btn");
+  function updateUndoBtn(n) {
+    if (!undoSidebarBtn) return;
+    if (n > 0) {
+      undoSidebarBtn.style.display = "block";
+      undoSidebarBtn.textContent = `↩ 撤销写入 (${n})`;
+    } else {
+      undoSidebarBtn.style.display = "none";
+    }
+  }
+  async function doUndoLast(triggerBtn) {
+    if (triggerBtn) triggerBtn.disabled = true;
+    if (undoSidebarBtn) undoSidebarBtn.disabled = true;
+    try {
+      const r = await fetch("/api/undo", { method: "POST" });
+      const data = await r.json();
+      if (!r.ok || !data.ok) {
+        alert("撤销失败：" + (data.error || ("HTTP " + r.status)));
+        if (triggerBtn) triggerBtn.disabled = false;
+        return;
+      }
+      updateUndoBtn(data.undo_count || 0);
+      const top = liveReverts.length ? liveReverts[liveReverts.length - 1] : null;
+      if (top && (!data.undone_id || top.editId === data.undone_id)) {
+        liveReverts.pop();
+        try { top.revert(); } catch (_) {}
+        if (top.btn) { top.btn.textContent = "✓ 已撤销"; top.btn.disabled = true; }
+        if (top.txtSpan) {
+          top.txtSpan.style.color = "#ffa198";
+          top.txtSpan.textContent = "↩ 已实时撤销该写入（spec.json 与 HTML 已回滚）";
+        }
+      } else {
+        // Snapshot came from before a page reload; reload cleanly after disk restore
+        location.reload();
+      }
+    } catch (err) {
+      alert("撤销请求失败：" + err.message);
+      if (triggerBtn) triggerBtn.disabled = false;
+    } finally {
+      if (undoSidebarBtn) undoSidebarBtn.disabled = false;
+    }
+  }
+  if (undoSidebarBtn) undoSidebarBtn.onclick = () => doUndoLast(null);
+
   function applyLiveOps(ops) {
     let count = 0;
+    const undoFns = [];
     for (const op of ops) {
       if (!op || !op.op) continue;
       if (op.op === "set_var_meta" && op.name && Array.isArray(op.entry)) {
         const key = op.file ? `${op.file}::${op.name}` : op.name;
+        const hadPrev = Object.prototype.hasOwnProperty.call(VAR_META, key);
+        const prevVal = hadPrev ? VAR_META[key] : undefined;
         const old = VAR_META[key] || VAR_META[op.name];
         const merged = [...op.entry];
         while (merged.length < 4) merged.push(null);
         if (old && old[4] && !merged[4]) merged[4] = old[4];
         if (old && old[5] && !merged[5]) merged[5] = old[5];
         VAR_META[key] = merged;
-        // Upgrade matching jtok tokens in the DOM to vtok so hover works immediately
+        const touched = [];
         const scope = op.file ? document.getElementById(fileSlug(op.file)) : document;
         if (scope) {
           scope.querySelectorAll(".jtok, .vtok").forEach(el => {
             if (el.textContent === op.name) {
+              touched.push([el, el.className, el.dataset.v]);
               el.classList.remove("jtok");
               el.classList.add("vtok");
               if (merged[3]) el.classList.add("has-svg");
@@ -1973,30 +2049,43 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             }
           });
         }
+        undoFns.push(() => {
+          if (hadPrev) VAR_META[key] = prevVal; else delete VAR_META[key];
+          for (const [el, cls, dv] of touched) {
+            el.className = cls;
+            if (dv === undefined) delete el.dataset.v; else el.dataset.v = dv;
+          }
+        });
         count++;
       } else if (op.op === "set_func_doc" && op.key) {
+        const hadPrev = Object.prototype.hasOwnProperty.call(FUNC_DOCS, op.key);
+        const prevVal = hadPrev ? JSON.parse(JSON.stringify(FUNC_DOCS[op.key])) : undefined;
         const cur = FUNC_DOCS[op.key] || { qname: op.key, kind: "def", summary: "", params: [], ret: "" };
         if (op.summary) cur.summary = op.summary;
         if (op.ret !== undefined) cur.ret = op.ret;
         if (Array.isArray(op.params)) cur.params = op.params;
         FUNC_DOCS[op.key] = cur;
+        undoFns.push(() => { if (hadPrev) FUNC_DOCS[op.key] = prevVal; else delete FUNC_DOCS[op.key]; });
         count++;
       } else if (op.op === "set_deep_dive" && op.key) {
+        const hadPrev = Object.prototype.hasOwnProperty.call(FUNC_DEEP, op.key);
+        const prevVal = hadPrev ? JSON.parse(JSON.stringify(FUNC_DEEP[op.key])) : undefined;
         const cur = FUNC_DEEP[op.key] || { title: op.title || op.key, subtitle: op.subtitle || "", html: "" };
         if (op.title) cur.title = op.title;
         if (op.subtitle) cur.subtitle = op.subtitle;
         cur.html = op.mode === "append" ? (cur.html + "\\n" + (op.html || "")) : (op.html || cur.html);
         FUNC_DEEP[op.key] = cur;
+        let createdPill = null;
         const [rel, ln] = op.key.split("::");
         const lineEl = document.getElementById(`L-${fileSlug(rel)}-${ln}`);
         if (lineEl) {
           const lc = lineEl.querySelector(".lc");
           if (lc && !lc.querySelector(".deep-pill")) {
-            const pill = document.createElement("span");
-            pill.className = "deep-pill";
-            pill.dataset.deep = op.key;
-            pill.textContent = "📖 精讲";
-            lc.appendChild(pill);
+            createdPill = document.createElement("span");
+            createdPill.className = "deep-pill";
+            createdPill.dataset.deep = op.key;
+            createdPill.textContent = "📖 精讲";
+            lc.appendChild(createdPill);
           }
           flashLine(lineEl);
         }
@@ -2004,6 +2093,14 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           drawerTitle.textContent = cur.title;
           drawerBody.innerHTML = cur.html;
         }
+        undoFns.push(() => {
+          if (hadPrev) FUNC_DEEP[op.key] = prevVal; else delete FUNC_DEEP[op.key];
+          if (createdPill) createdPill.remove();
+          if (currentDeepKey === op.key) {
+            if (hadPrev) { drawerTitle.textContent = prevVal.title; drawerBody.innerHTML = prevVal.html; }
+            else closeDeepDive();
+          }
+        });
         count++;
       } else if (op.op === "add_inline_note" && op.file && op.needle) {
         const cell = document.getElementById(fileSlug(op.file));
@@ -2020,6 +2117,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
               div.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(op.title || "补充精注")}：</span>${op.body || ""}`;
               lineEl.insertAdjacentElement("beforebegin", div);
               flashLine(lineEl);
+              undoFns.push(() => div.remove());
               count++;
               break;
             }
@@ -2032,6 +2130,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           wrap.innerHTML = op.html;
           sec.appendChild(wrap);
           flashLine(wrap);
+          undoFns.push(() => wrap.remove());
           count++;
         }
       } else if (op.op === "append_chapter_intro" && op.chapter_id && op.html) {
@@ -2043,11 +2142,15 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           if (srcHead) srcHead.insertAdjacentElement("beforebegin", wrap);
           else sec.appendChild(wrap);
           flashLine(wrap);
+          undoFns.push(() => wrap.remove());
           count++;
         }
       }
     }
-    return count;
+    return {
+      count,
+      revert: () => { for (let i = undoFns.length - 1; i >= 0; i--) undoFns[i](); }
+    };
   }
 
   function openCodeQA(key, lineEl) {
@@ -2223,6 +2326,8 @@ def cmd_serve(args):
     active_model = model or detect_default_model()
     edit_lock = threading.Lock()
     render_lock = threading.Lock()
+    undo_stack = []  # [{"id": int, "spec_bytes": bytes, "summary": str}]
+    edit_seq = [0]
 
     # If --src is not provided, extract embedded .py sources from book_path into a temp dir
     # so Copilot CLI always has clean read-only access to the full source tree (e.g. small_m.py).
@@ -2320,6 +2425,7 @@ def cmd_serve(args):
                     "model": active_model,
                     "src": str(effective_src),
                     "spec": str(spec_path) if spec_path else "",
+                    "undo_count": len(undo_stack),
                     "reason": reason,
                 })
                 return
@@ -2343,8 +2449,26 @@ def cmd_serve(args):
 
         def do_POST(self):
             parsed = urllib.parse.urlparse(self.path)
-            if parsed.path not in ("/api/ask", "/api/edit"):
+            if parsed.path not in ("/api/ask", "/api/edit", "/api/undo"):
                 self.send_error(404, "Not Found")
+                return
+            if parsed.path == "/api/undo":
+                if not can_edit:
+                    self._send_json(400, {"ok": False, "error": "未开启改书模式（需 --spec）。"})
+                    return
+                with edit_lock:
+                    if not undo_stack:
+                        self._send_json(400, {"ok": False, "error": "没有可撤销的写入记录"})
+                        return
+                    snap = undo_stack.pop()
+                    spec_path.write_bytes(snap["spec_bytes"])
+                    persist_html_async()
+                    self._send_json(200, {
+                        "ok": True,
+                        "undone_id": snap["id"],
+                        "undone_summary": snap["summary"],
+                        "undo_count": len(undo_stack),
+                    })
                 return
             if not copilot_bin:
                 self._send_json(503, {
@@ -2396,7 +2520,8 @@ def cmd_serve(args):
                     self._send_json(400, {"ok": False, "error": "修改指令不能为空"})
                     return
                 with edit_lock:
-                    spec_obj = json.loads(spec_path.read_text(encoding="utf-8"))
+                    orig_bytes = spec_path.read_bytes()
+                    spec_obj = json.loads(orig_bytes.decode("utf-8"))
                     spec_meta = {
                         "files": all_rels,
                         "chapters": [f"{c['id']}({c['title']})" for c in (spec_obj.get("chapters") or [])],
@@ -2433,13 +2558,20 @@ def cmd_serve(args):
                         return
                     applied = apply_spec_ops(spec_obj, ops)
                     if applied == 0:
-                        self._send_json(200, {"ok": True, "updated": False, "ops": [], "reply": summary + "（未产生实际变更）"})
+                        self._send_json(200, {"ok": True, "updated": False, "ops": [], "undo_count": len(undo_stack), "reply": summary + "（未产生实际变更）"})
                         return
+                    edit_seq[0] += 1
+                    eid = edit_seq[0]
+                    undo_stack.append({"id": eid, "spec_bytes": orig_bytes, "summary": summary})
+                    if len(undo_stack) > 30:
+                        undo_stack.pop(0)
                     spec_path.write_text(json.dumps(spec_obj, ensure_ascii=False), encoding="utf-8")
                     persist_html_async()
                     self._send_json(200, {
                         "ok": True,
                         "updated": True,
+                        "edit_id": eid,
+                        "undo_count": len(undo_stack),
                         "ops": ops,
                         "reply": summary,
                     })
