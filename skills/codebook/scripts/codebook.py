@@ -266,28 +266,58 @@ def collect_var_defs(src_root: pathlib.Path, rels: list[str]):
     return file_var_defs, global_var_defs
 
 
-def _infer_expr_type(node: ast.AST) -> str:
+def _infer_expr_type(node: ast.AST, fallback: str = "var") -> str:
     if isinstance(node, ast.Constant):
         if isinstance(node.value, bool):
-            return "bool (global)"
+            return "bool"
         if isinstance(node.value, int):
-            return "int (global)"
+            return "int"
         if isinstance(node.value, float):
-            return "float (global)"
+            return "float"
         if isinstance(node.value, str):
-            return "str (global)"
+            return "str"
     if isinstance(node, ast.Tuple):
-        return "tuple (global)"
-    if isinstance(node, ast.List):
-        return "list (global)"
-    if isinstance(node, ast.Dict):
-        return "dict (global)"
+        return "tuple"
+    if isinstance(node, ast.List) or isinstance(node, ast.ListComp):
+        return "list"
+    if isinstance(node, ast.Dict) or isinstance(node, ast.DictComp):
+        return "dict"
+    if isinstance(node, ast.Set):
+        return "set"
+    if isinstance(node, (ast.Compare, ast.BoolOp)):
+        return "bool"
     if isinstance(node, ast.BinOp):
-        return "int (constexpr)"
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-        if node.func.id in ("int", "float", "str", "bool", "dict", "list", "tuple"):
-            return f"{node.func.id} (global)"
-    return "global"
+        if isinstance(node.op, (ast.FloorDiv, ast.Mod, ast.LShift, ast.RShift, ast.BitAnd, ast.BitOr, ast.BitXor)):
+            return "int / i32"
+        return "expr"
+    if isinstance(node, ast.Call):
+        fn = node.func
+        if isinstance(fn, ast.Name):
+            if fn.id in ("int", "float", "str", "bool", "dict", "list", "tuple"):
+                return fn.id
+            if fn.id in ("_rsrc", "_rsrc_of", "buffer_rsrc_at"):
+                return "BufferRsrc (V#)"
+            if fn.id in ("_load_i32", "_u", "_uniform", "_readlane", "_latomic_add", "lane0_add"):
+                return "fx.Int32"
+            if fn.id == "Vec":
+                return "fx.Vector"
+            if fn.id == "SimpleNamespace":
+                return "SimpleNamespace"
+            if fn.id in ("zeros", "symmetric", "peer_table"):
+                return "torch.Tensor"
+        elif isinstance(fn, ast.Attribute):
+            attr = fn.attr
+            if attr in ("Int32", "Uint32", "Int64", "Uint64", "Float32", "BFloat16", "Bool"):
+                return f"fx.{attr}"
+            if attr == "make_rmem_tensor":
+                return "rmem Tensor"
+            if attr in ("zeros", "empty", "full", "tensor", "arange"):
+                return "torch.Tensor"
+            if attr == "select":
+                return "fx.Value"
+            if attr == "bitcast":
+                return "fx.Value"
+    return fallback
 
 
 def _extract_comment_for_line(lines: list[str], lineno: int) -> str:
@@ -363,6 +393,137 @@ def collect_global_meta(src_root: pathlib.Path, rels: list[str]):
                 ann = ast.unparse(stmt.annotation) if stmt.annotation else ""
                 record(rel, lines, stmt.target.id, stmt.value, stmt.lineno, ann)
     return file_globals, all_globals
+
+
+def collect_single_def_locals(src_root: pathlib.Path, rels: list[str]) -> dict:
+    """AST-extract any local variable that is bound EXACTLY ONCE in its enclosing
+    function/method/closure scope via Assign or AnnAssign.
+    Returns:
+      {"rel::lineno::name": [inferred_type, assign_expr, comment, scope_label]}
+    """
+    result = {}
+
+    def unpack_names(tgt):
+        if isinstance(tgt, ast.Name):
+            return [tgt.id]
+        if isinstance(tgt, (ast.Tuple, ast.List)):
+            out = []
+            for elt in tgt.elts:
+                out.extend(unpack_names(elt))
+            return out
+        if isinstance(tgt, ast.Starred):
+            return unpack_names(tgt.value)
+        return []
+
+    def analyze_func(rel, lines, fn_node, qname):
+        counts = collections.Counter()
+        defs = {}  # name -> (lineno, val_node, ann_str)
+
+        # Count parameters so reassigned params are not treated as single-def assigns
+        all_a = list(fn_node.args.posonlyargs) + list(fn_node.args.args) + list(fn_node.args.kwonlyargs)
+        if fn_node.args.vararg:
+            all_a.append(fn_node.args.vararg)
+        if fn_node.args.kwarg:
+            all_a.append(fn_node.args.kwarg)
+        for a in all_a:
+            counts[a.arg] += 1
+
+        def walk_body(stmts):
+            for st in stmts:
+                if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    # Do not mix nested scope bindings into outer scope; analyze nested separately
+                    if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        analyze_func(rel, lines, st, f"{qname}.{st.name}" if qname else st.name)
+                    else:
+                        for sub in st.body:
+                            if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                                analyze_func(rel, lines, sub, f"{qname}.{st.name}.{sub.name}" if qname else f"{st.name}.{sub.name}")
+                    continue
+                if isinstance(st, ast.Assign):
+                    for tgt in st.targets:
+                        if isinstance(tgt, ast.Name):
+                            counts[tgt.id] += 1
+                            defs[tgt.id] = (st.lineno, st.value, "")
+                        elif isinstance(tgt, (ast.Tuple, ast.List)):
+                            rhs_elts = (
+                                st.value.elts
+                                if isinstance(st.value, (ast.Tuple, ast.List))
+                                and len(st.value.elts) == len(tgt.elts)
+                                else None
+                            )
+                            for idx, elt in enumerate(tgt.elts):
+                                if isinstance(elt, ast.Name):
+                                    counts[elt.id] += 1
+                                    rnode = rhs_elts[idx] if rhs_elts is not None else st.value
+                                    defs[elt.id] = (st.lineno, rnode, "")
+                                else:
+                                    for nm in unpack_names(elt):
+                                        counts[nm] += 1
+                        else:
+                            for nm in unpack_names(tgt):
+                                counts[nm] += 1
+                elif isinstance(st, ast.AnnAssign):
+                    if isinstance(st.target, ast.Name):
+                        counts[st.target.id] += 1
+                        ann = ast.unparse(st.annotation) if st.annotation else ""
+                        if st.value is not None:
+                            defs[st.target.id] = (st.lineno, st.value, ann)
+                elif isinstance(st, ast.AugAssign):
+                    for nm in unpack_names(st.target):
+                        counts[nm] += 2
+                elif isinstance(st, (ast.For, ast.AsyncFor)):
+                    for nm in unpack_names(st.target):
+                        counts[nm] += 2
+                    walk_body(st.body)
+                    walk_body(st.orelse)
+                elif isinstance(st, (ast.If, ast.While)):
+                    walk_body(st.body)
+                    walk_body(st.orelse)
+                elif isinstance(st, (ast.With, ast.AsyncWith)):
+                    for item in st.items:
+                        if item.optional_vars is not None:
+                            for nm in unpack_names(item.optional_vars):
+                                counts[nm] += 2
+                    walk_body(st.body)
+                elif isinstance(st, ast.Try):
+                    walk_body(st.body)
+                    for h in st.handlers:
+                        if h.name:
+                            counts[h.name] += 2
+                        walk_body(h.body)
+                    walk_body(st.orelse)
+                    walk_body(st.finalbody)
+
+        walk_body(fn_node.body)
+        scope_label = f"local · {qname}"
+        for name, (ln, val_node, ann_str) in defs.items():
+            if counts[name] != 1 or name == "_":
+                continue
+            try:
+                val_src = ast.unparse(val_node)
+            except Exception:
+                continue
+            if len(val_src) > 120:
+                val_src = val_src[:117] + "..."
+            vtype = ann_str or _infer_expr_type(val_node, "local")
+            cmt = _extract_comment_for_line(lines, ln)
+            result[f"{rel}::{ln}::{name}"] = [vtype, val_src, cmt, scope_label]
+
+    for rel in rels:
+        src = (src_root / rel).read_text(encoding="utf-8")
+        lines = src.splitlines()
+        try:
+            tree = ast.parse(src)
+        except SyntaxError:
+            continue
+        for stmt in tree.body:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                analyze_func(rel, lines, stmt, stmt.name)
+            elif isinstance(stmt, ast.ClassDef):
+                for sub in stmt.body:
+                    if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        analyze_func(rel, lines, sub, f"{stmt.name}.{sub.name}")
+    return result
 
 
 def extract_sources_from_html(html_path: pathlib.Path, dst_dir: pathlib.Path) -> list[str]:
@@ -463,6 +624,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
 
     file_var_defs, global_var_defs = collect_var_defs(src_root, all_rels)
     file_globals, all_globals = collect_global_meta(src_root, all_rels)
+    local_defs = collect_single_def_locals(src_root, all_rels)
 
     # Enrich var_meta and file_var_overrides with AST-extracted module globals (type, value, def)
     eff_var_meta = {k: list(v) for k, v in var_meta.items()}
@@ -726,6 +888,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         .replace("__FILE_COUNT__", str(len(covered))) \
         .replace("__CHAPTERS__", "".join(ch_blocks)) \
         .replace("__VAR_META_JSON__", json.dumps(merged_vars, ensure_ascii=False)) \
+        .replace("__LOCAL_DEFS_JSON__", json.dumps(local_defs, ensure_ascii=False)) \
         .replace("__LAYOUT_SVGS_JSON__", json.dumps(layout_svgs, ensure_ascii=False)) \
         .replace("__FUNC_DOCS_JSON__", json.dumps(func_docs, ensure_ascii=False)) \
         .replace("__FUNC_REFS_JSON__", json.dumps(func_refs, ensure_ascii=False)) \
@@ -1111,6 +1274,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 </main>
 <script>
   const VAR_META = __VAR_META_JSON__;
+  const LOCAL_DEFS = __LOCAL_DEFS_JSON__;
   const LAYOUT_SVGS = __LAYOUT_SVGS_JSON__;
   const FUNC_DOCS = __FUNC_DOCS_JSON__;
   const FUNC_REFS = __FUNC_REFS_JSON__;
@@ -1148,8 +1312,15 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   function showVarTip(tok, e) {
     const key = tok.dataset.v, meta = VAR_META[key];
     if (!meta) return;
-    const [vtype, vshape, vdesc, svgKey, assignExpr, scopeTag] = meta;
+    let [vtype, vshape, vdesc, svgKey, assignExpr, scopeTag] = meta;
     const disp = key.includes("::") ? key.split("::")[1] : key;
+    if (!assignExpr && tok.dataset.def) {
+      const ld = LOCAL_DEFS[tok.dataset.def + "::" + disp];
+      if (ld) {
+        assignExpr = ld[1];
+        if (!scopeTag) scopeTag = ld[3];
+      }
+    }
     tip.className = "";
     const shapeBadge = (vshape && vshape !== "global") ? `<span class="vt-badge vt-shape">${escHtml(vshape)}</span>` : "";
     const scopeBadge = scopeTag ? `<span class="vt-badge" style="color:#f5c451;border-color:#5c4414;background:#2c220e;">${escHtml(scopeTag)}</span>` : "";
@@ -1418,8 +1589,24 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     if (jtok) {
       activeTok = jtok;
       const [dr, dl] = jtok.dataset.def.split("::");
+      const ld = LOCAL_DEFS[jtok.dataset.def + "::" + jtok.textContent];
       tip.className = "";
-      tip.innerHTML = `<div class="vt-head"><span class="vt-name">${escHtml(jtok.textContent)}</span><span class="vt-badge vt-shape">${escHtml(dr)}:L${dl}</span></div><div class="vt-jump-hint" style="margin-top:0;border-top:none;padding-top:0;">↵ 点击跳转到定义</div>`;
+      if (ld) {
+        const [vtype, assignExpr, cmt, scopeTag] = ld;
+        let h = `<div class="vt-head"><span class="vt-name">${escHtml(jtok.textContent)}</span>`
+          + `<span class="vt-badge">${escHtml(vtype)}</span>`
+          + `<span class="vt-badge" style="color:#f5c451;border-color:#5c4414;background:#2c220e;">${escHtml(scopeTag)}</span></div>`;
+        if (assignExpr) {
+          h += `<div class="vt-assign"><span class="vt-assign-k">赋值</span>= ${escHtml(assignExpr)}</div>`;
+        }
+        if (cmt) {
+          h += `<div class="vt-desc">${escHtml(cmt)}</div>`;
+        }
+        h += `<div class="vt-jump-hint">↵ 点击跳转到定义 · ${escHtml(dr)}:L${dl}</div>`;
+        tip.innerHTML = h;
+      } else {
+        tip.innerHTML = `<div class="vt-head"><span class="vt-name">${escHtml(jtok.textContent)}</span><span class="vt-badge vt-shape">${escHtml(dr)}:L${dl}</span></div><div class="vt-jump-hint" style="margin-top:0;border-top:none;padding-top:0;">↵ 点击跳转到定义</div>`;
+      }
       tip.style.display = "block";
       moveTip(e);
       highlightSymbol(jtok);
