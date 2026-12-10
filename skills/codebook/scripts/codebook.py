@@ -534,7 +534,7 @@ def extract_sources_from_html(html_path: pathlib.Path, dst_dir: pathlib.Path) ->
         r'.*?<div class="src-body">(.*?)</div>\s*</details>',
         re.S,
     )
-    line_re = re.compile(r'<span class="lc">(.*?)</span>(?:<span class="nb-inlay"[^>]*>.*?</span>)?</div>')
+    line_re = re.compile(r'<span class="lc">(.*?)</span>(?:<span class="note-pill"[^>]*>.*?</span>)*</div>')
     deep_pill_re = re.compile(r'<span class="deep-pill"[^>]*>.*?</span>')
     tag_re = re.compile(r'<[^>]+>')
     rels = []
@@ -758,26 +758,28 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
 
     _block_tag_re = re.compile(r"<(?:table|ul|ol|p|div|br|pre|blockquote|h[1-6])\b", re.I)
     _strip_tag_re = re.compile(r"<[^>]+>")
+    short_notes = {}
+    stats["pill_notes"] = 0
 
-    def _is_short_inlay(ntitle: str, nbody: str, code_line: str) -> bool:
+    def _is_short_pill(nbody: str) -> bool:
         if "\n" in nbody or _block_tag_re.search(nbody):
             return False
-        plain = _strip_tag_re.sub("", nbody).strip()
-        return (len(ntitle) + len(plain) <= 78) and (len(code_line) <= 95)
+        plain = html.unescape(_strip_tag_re.sub("", nbody)).strip()
+        return len(plain) <= 90
 
     def render_file(rel_path):
         lines = (src_root / rel_path).read_text(encoding="utf-8").splitlines()
         annots = inline_notes.get(rel_path, [])
         before_map = {}
-        inlay_map = {}
+        pill_map = {}
         used = set()
         for idx, line in enumerate(lines):
             for ai, entry in enumerate(annots):
                 needle, ntitle, nbody = entry[0], entry[1], entry[2]
                 if ai not in used and needle in line:
                     indent = len(line) - len(line.lstrip(" "))
-                    if idx not in inlay_map and _is_short_inlay(ntitle, nbody, line):
-                        inlay_map[idx] = (ntitle, nbody)
+                    if _is_short_pill(nbody):
+                        pill_map.setdefault(idx, []).append((ntitle, nbody))
                     else:
                         before_map.setdefault(idx, []).append((ntitle, nbody, indent))
                     used.add(ai)
@@ -814,16 +816,19 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 if has_deep
                 else ""
             )
-            inlay_html = ""
-            if (i - 1) in inlay_map:
-                stats["notes"] += 1
-                ititle, ibody = inlay_map[i - 1]
-                inlay_html = (
-                    f'<span class="nb-inlay"><span class="nb-inlay-t">// {html.escape(ititle)}：</span>{ibody}</span>'
-                )
+            note_pills_html = ""
+            if (i - 1) in pill_map:
+                parts = []
+                for ititle, ibody in pill_map[i - 1]:
+                    stats["notes"] += 1
+                    stats["pill_notes"] += 1
+                    nid = f"n{stats['pill_notes']}"
+                    short_notes[nid] = [ititle, ibody]
+                    parts.append(f'<span class="note-pill" data-note="{nid}">▸ {html.escape(ititle)}</span>')
+                note_pills_html = "".join(parts)
             ask_btn = f'<span class="ask-line-btn" data-ask-line="{html.escape(rel_path)}::{i}" title="在此行插入 Copilot 问答">💬</span>'
             rows_html.append(
-                f'<div class="code-line" id="L-{fslug}-{i}">{ask_btn}<span class="ln">{i}</span>{fbadge}<span class="lc">{hl}{deep_pill}</span>{inlay_html}</div>'
+                f'<div class="code-line" id="L-{fslug}-{i}">{ask_btn}<span class="ln">{i}</span>{fbadge}<span class="lc">{hl}{deep_pill}</span>{note_pills_html}</div>'
             )
 
         mod_badge = (
@@ -913,6 +918,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         .replace("__FUNC_DOCS_JSON__", json.dumps(func_docs, ensure_ascii=False)) \
         .replace("__FUNC_REFS_JSON__", json.dumps(func_refs, ensure_ascii=False)) \
         .replace("__FUNC_DEEP_JSON__", json.dumps(func_deep_dives, ensure_ascii=False)) \
+        .replace("__SHORT_NOTES_JSON__", json.dumps(short_notes, ensure_ascii=False)) \
         .replace("__MOD_DOCS_JSON__", json.dumps(mod_docs, ensure_ascii=False))
 
     out_path = pathlib.Path(args.out)
@@ -924,7 +930,8 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         f"Files: {len(covered)}/{len(all_rels)} | Defs: {stats['fdefs']} | "
         f"Call jumps: {stats['fcalls']} | Deep-dives: {len(func_deep_dives)} | "
         f"Var hovers: {stats['vtoks']} ({stats['vsvgs']} SVG) | "
-        f"Var jumps: {stats['vjumps']} | Inline notes: {stats['notes']} (missed: {len(stats['missed_notes'])})"
+        f"Var jumps: {stats['vjumps']} | Inline notes: {stats['notes']} "
+        f"(pills: {stats['pill_notes']}, blocks: {stats['notes'] - stats['pill_notes']}, missed: {len(stats['missed_notes'])})"
     )
     if args.strict and stats["missed_notes"]:
         raise SystemExit(f"STRICT FAIL: missed inline note anchors: {stats['missed_notes']}")
@@ -1154,17 +1161,17 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   .fdoc-pad { display: inline-block; width: 18px; flex-shrink: 0; }
   .fdoc-pin { display: inline-block; width: 18px; flex-shrink: 0; text-align: center; color: #d2a8ff; font-weight: 700; font-style: italic; font-size: 11.5px; cursor: pointer; opacity: 0.82; user-select: none; }
   .fdoc-pin:hover { opacity: 1; color: #e9d5ff; }
-  .lc { flex: 0 0 auto; }
-  .nb-inlay {
-    margin-left: 18px; font-family: var(--font-sans); font-size: 11.8px; color: #7e9bb8;
-    opacity: 0.92; user-select: none; white-space: nowrap;
+  .lc { flex: 1; }
+  .note-pill {
+    display: inline-flex; align-items: center; flex-shrink: 0;
+    margin-left: 14px; padding: 0 9px; border-radius: 999px;
+    background: rgba(56, 139, 253, 0.16); border: 1px solid rgba(88, 166, 255, 0.48);
+    color: #8cc8ff; font-family: var(--font-sans); font-size: 11px; font-weight: 600;
+    cursor: help; line-height: 1.52; user-select: none; white-space: nowrap;
+    transition: background 0.12s, border-color 0.12s, color 0.12s;
   }
-  .nb-inlay-t { color: #58a6ff; font-weight: 600; }
-  .nb-inlay code {
-    background: rgba(56, 139, 253, 0.14); border: none; color: #9ecbff;
-    padding: 0 4px; border-radius: 3px; font-size: 0.92em;
-  }
-  body.hide-annots .nb-inlay { display: none; }
+  .note-pill:hover { background: rgba(56, 139, 253, 0.34); border-color: #79c0ff; color: #ffffff; }
+  body.hide-annots .note-pill { display: none; }
   .vtok { border-bottom: 1px dotted rgba(139, 148, 158, 0.50); cursor: help; border-radius: 2px; transition: background 0.12s; }
   .vtok[data-def] { cursor: pointer; }
   .vtok:hover { background: rgba(88, 166, 255, 0.22); border-bottom-color: #58a6ff; }
@@ -1331,6 +1338,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   const FUNC_DOCS = __FUNC_DOCS_JSON__;
   const FUNC_REFS = __FUNC_REFS_JSON__;
   const FUNC_DEEP = __FUNC_DEEP_JSON__;
+  const SHORT_NOTES = __SHORT_NOTES_JSON__;
   const MOD_DOCS = __MOD_DOCS_JSON__;
   const root = document.documentElement;
   if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) root.setAttribute("data-theme", "dark");
@@ -1633,6 +1641,18 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   }
 
   document.addEventListener("mouseover", e => {
+    const npill = e.target.closest && e.target.closest(".note-pill[data-note]");
+    if (npill) {
+      const note = SHORT_NOTES[npill.dataset.note];
+      if (note) {
+        activeTok = npill;
+        tip.className = "";
+        tip.innerHTML = `<div class="vt-head"><span class="vt-name">▸ ${escHtml(note[0])}</span><span class="vt-badge vt-shape">行内精注</span></div><div class="vt-desc">${note[1]}</div>`;
+        tip.style.display = "block";
+        moveTip(e);
+      }
+      return;
+    }
     const ftok = e.target.closest && e.target.closest(".ftok");
     if (ftok) { activeTok = ftok; showFuncTip(ftok, e); highlightSymbol(ftok); return; }
     const vtok = e.target.closest && e.target.closest(".vtok");
@@ -2140,18 +2160,22 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           const titleTxt = op.title || "补充精注";
           const plainBody = bodyHtml.replace(/<[^>]+>/g, "").trim();
           const hasBlock = /<(?:table|ul|ol|p|div|br|pre|blockquote|h[1-6])\b/i.test(bodyHtml) || bodyHtml.includes("\\n");
+          const isShort = !hasBlock && plainBody.length <= 90;
           for (const lineEl of lines) {
             const lc = lineEl.querySelector(".lc");
             if (lc && lc.textContent.includes(op.needle)) {
-              const rawTxt = lc.textContent;
-              if (!hasBlock && !lineEl.querySelector(".nb-inlay") && (titleTxt.length + plainBody.length <= 78) && rawTxt.length <= 95) {
-                const sp = document.createElement("span");
-                sp.className = "nb-inlay";
-                sp.innerHTML = `<span class="nb-inlay-t">// ${escHtml(titleTxt)}：</span>${bodyHtml}`;
-                lineEl.appendChild(sp);
+              if (isShort) {
+                const nid = "nl" + Date.now().toString(36) + "_" + count;
+                SHORT_NOTES[nid] = [titleTxt, bodyHtml];
+                const pill = document.createElement("span");
+                pill.className = "note-pill";
+                pill.dataset.note = nid;
+                pill.textContent = "▸ " + titleTxt;
+                lineEl.appendChild(pill);
                 flashLine(lineEl);
-                undoFns.push(() => sp.remove());
+                undoFns.push(() => { pill.remove(); delete SHORT_NOTES[nid]; });
               } else {
+                const rawTxt = lc.textContent;
                 const indent = rawTxt.length - rawTxt.trimStart().length;
                 const div = document.createElement("div");
                 div.className = "nb-annot";
