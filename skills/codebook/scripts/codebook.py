@@ -2711,7 +2711,7 @@ def cmd_index(args):
               <div class="card-cta">📖 开始在线阅读 →</div>
             </a>""")
 
-    empty_html = '<div class="empty">暂无电子书，请将生成的电子书放入 <code>books/&lt;name&gt;/</code> 后重新运行 <code>codebook.py index</code>。</div>'
+    empty_html = '<div class="empty">暂无内容，请将生成的 HTML 放入 <code>books/&lt;name&gt;/</code> 后重新运行 <code>codebook.py index</code>。</div>'
     page = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -2770,9 +2770,9 @@ def cmd_index(args):
 <body>
 <div class="wrap">
   <header>
-    <span class="logo">📚 CODEBOOK · INTERACTIVE SOURCE READING</span>
+    <span class="logo">📚 CODEBOOK</span>
     <h1>{html.escape(args.title)}</h1>
-    <p class="lead">全源码内嵌交互式精读电子书库 — 支持函数/Closure/变量悬浮注释与点击跳转、引用反查、交互式精注与图解。克隆仓库后运行 <code>codebook.py serve</code> 还可开启本机 Copilot CLI 实时问答与在线改书。</p>
+    <p class="lead">全源码内嵌、支持函数/Closure/变量悬浮注释与点击跳转、引用反查、交互式精注与图解。克隆仓库后运行 <code>codebook.py serve</code> 还可开启本机 Copilot CLI 实时问答与热更新。</p>
   </header>
   <div class="grid">
     {"".join(cards) if cards else empty_html}
@@ -2821,7 +2821,7 @@ def main():
     p_idx = sub.add_parser("index", help="Generate GitHub Pages index.html from books/*")
     p_idx.add_argument("--books-dir", default="books", help="Directory containing book subdirectories (default: books)")
     p_idx.add_argument("--out", default="index.html", help="Output index HTML path (default: index.html)")
-    p_idx.add_argument("--title", default="Codebook · 源码精读电子书库", help="Landing page title")
+    p_idx.add_argument("--title", default="codebook", help="Landing page title")
     p_idx.set_defaults(func=cmd_index)
 
     args = ap.parse_args()

@@ -1,8 +1,8 @@
-# Codebook · 源码精读电子书工具与书库
+# codebook
 
-📖 **在线阅读书库**：[Codebook · 源码精读电子书库](https://tingqli.github.io/codebook/)
+📖 **在线访问**：[codebook](https://tingqli.github.io/codebook/)
 
-将任意 Python 目录或入口文件变成**单文件离线交互式精读电子书**——内嵌全部源码、架构/GEMM/Layout 矢量图解、全量函数/Closure 与变量悬浮注释、点击跳转与引用反查、复杂函数并列精讲专栏，以及本机 **Copilot CLI 实时多轮问答 + 热更新改书**。
+将任意 Python 目录或入口文件变成**单文件离线交互式 codebook**——内嵌全部源码、架构/GEMM/Layout 矢量图解、全量函数/Closure 与变量悬浮注释、点击跳转与引用反查、行尾精注胶囊，以及本机 **Copilot CLI 实时多轮问答 + 热更新与一键撤销**。
 
 > 零第三方依赖（仅需 Python 3 标准库），支持跨仓库、跨主机、跨用户使用。
 
@@ -12,11 +12,11 @@
 
 ### 场景 1：直接在线阅读（零安装）
 
-打开 [Codebook · 源码精读电子书库](https://tingqli.github.io/codebook/) 即可在线浏览所有已生成的电子书（纯静态模式，支持悬浮注释、点击跳转、引用反查、并列精讲专栏与图解）。
+打开 [codebook](https://tingqli.github.io/codebook/) 即可在线浏览所有已发布内容（纯静态模式，支持悬浮注释、点击跳转、引用反查、交互式精注与图解）。
 
 ---
 
-### 场景 2：在任意电脑上继续精读 + Copilot 实时问答 / 热更新改书
+### 场景 2：在任意电脑上继续阅读 + Copilot 实时问答 / 热更新
 
 即使当前电脑**没有 clone 原始源码仓库**，也只需要 clone 本仓库即可直接启动（后台会自动从 HTML 反抽完整源码供 Copilot 只读查阅与重渲染）：
 
@@ -45,13 +45,13 @@ git add books/ && git commit -m "Update notes" && git push
 
 ---
 
-### 场景 3：为新项目生成一本源码精读电子书
+### 场景 3：为新项目生成 codebook
 
 #### 方式 A：作为 VS Code Agent Plugin 一句话生成（推荐，跨主机/容器通用）
 
 1. 在 VS Code 设置（`chat.plugins.locations` 或 Agent Plugins 面板）中添加：`github.com/tingqli/codebook`。
 2. 在任意仓库、任意 SSH 远程主机或容器里，直接对 Agent 说：
-   > 用 `codebook` 给 `path/to/your_dir` 生成交互式源码精读电子书
+   > 用 `codebook` 给 `path/to/your_dir` 生成一份 codebook
 
 #### 方式 B：命令行直接运行
 
@@ -59,7 +59,7 @@ git add books/ && git commit -m "Update notes" && git push
 # 1. AST 盘点目标目录（或单入口文件加 --follow-imports）
 python3 skills/codebook/scripts/codebook.py inventory path/to/dir --out /tmp/inv.json
 
-# 2. 按 spec.json 渲染单文件离线电子书
+# 2. 按 spec.json 渲染单文件离线 HTML
 python3 skills/codebook/scripts/codebook.py render \
   --src path/to/dir \
   --spec books/<name>/spec.json \
@@ -81,8 +81,8 @@ python3 skills/codebook/scripts/codebook.py index
 | **点击**调用处函数名 / 任意变量 | 自动展开目标文件并跳转到定义行（金色闪烁高亮） |
 | **点击**函数定义名或左侧 `ƒ` | 弹出**全部引用/调用位置列表**，点击任意项直达 |
 | **`Alt + ←`** 或右下角返回按钮 | 沿跳转历史栈一键返回上一处 |
-| **点击**函数行末 **`📖 精讲`** | 右侧滑出可拖拽调宽的**并列精讲专栏**，点击专栏内 `Lxx` 联动定位左侧源码（`Esc` 关闭） |
-| **点击**代码行左侧 **`💬`** / 章节 **`💬 对本章提问`** / **划词选中** | 原地展开多轮 Copilot 问答框；点击 **`✏️ 写入电子书`** 秒级热更新页面并异步持久化到 `spec.json` 与 HTML |
+| **悬浮 / 点击**行尾蓝色精注胶囊（`▸ 标题`） | 悬浮在代码正下方临时展开精注卡片（移走自动隐藏）；点击固定打开/关闭 |
+| **点击**代码行左侧 **`💬`** / 章节 **`💬 对本章提问`** / **划词选中** | 原地展开多轮 Copilot 问答框；点击 **`✏️ 写入电子书`** 秒级热更新并支持一键 **`↩ 撤销`** |
 
 ---
 
@@ -90,15 +90,15 @@ python3 skills/codebook/scripts/codebook.py index
 
 ```text
 codebook/
-├── index.html                        # GitHub Pages 电子书库首页（codebook.py index 自动生成）
+├── index.html                        # GitHub Pages 首页（codebook.py index 自动生成）
 ├── .claude-plugin/plugin.json        # VS Code / Claude Code Agent Plugin 清单
 ├── skills/codebook/
-│   ├── SKILL.md                      # Agent 自动生成电子书的固定工作流规范
+│   ├── SKILL.md                      # Agent 自动生成 codebook 的固定工作流规范
 │   └── scripts/codebook.py           # 零依赖 CLI：inventory / render / serve / index
 └── books/
     └── mega_moe_gfx942/
-        ├── spec.json                 # 结构化精读配置（章节、精注、函数/变量说明、SVG）
-        └── mega_moe_gfx942_book.html # 单文件离线电子书
+        ├── spec.json                 # 结构化配置（章节、精注、函数/变量说明、SVG）
+        └── mega_moe_gfx942_book.html # 单文件离线 HTML
 ```
 
 ---
