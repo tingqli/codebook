@@ -1182,9 +1182,17 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   }
   #jump-back-btn:hover { background: #1f6feb; color: #ffffff; }
   .vt-jump-hint { margin-top: 6px; padding-top: 4px; border-top: 1px dotted #30363d; font-size: 11px; color: #8b949e; font-family: var(--font-mono); }
-  .nb-annot { margin: 2px 18px 1px 58px; padding: 1px 10px 2px 9px; border-left: 2px solid rgba(88, 166, 255, 0.55); background: rgba(56, 139, 253, 0.07); border-radius: 0 4px 4px 0; font-family: var(--font-sans); font-size: 12px; line-height: 1.48; color: #9db8d2; white-space: normal; }
+  .nb-annot { margin: 2px 18px 1px 58px; padding: 3px 10px 4px 10px; border-left: 2px solid rgba(88, 166, 255, 0.55); background: rgba(56, 139, 253, 0.08); border-radius: 0 5px 5px 0; font-family: var(--font-sans); font-size: 12.2px; line-height: 1.52; color: #b8cde0; white-space: normal; }
   .nb-annot-t { font-weight: 600; color: #79c0ff; }
-  .nb-annot code { background: rgba(56, 139, 253, 0.14); border: none; color: #a5d6ff; padding: 0 4px; }
+  .nb-annot p { margin: 4px 0; }
+  .nb-annot ul, .nb-annot ol { margin: 4px 0 6px; padding-left: 18px; }
+  .nb-annot code { background: rgba(56, 139, 253, 0.16); border: 1px solid rgba(88, 166, 255, 0.22); color: #a5d6ff; padding: 0 4px; border-radius: 3px; }
+  main.content .nb-annot table { width: 100%; border-collapse: collapse; margin: 7px 0; font-size: 12px; background: #101620; color: #d0d7de; border: 1px solid #2b3648; border-radius: 6px; overflow: hidden; }
+  main.content .nb-annot th, main.content .nb-annot td { padding: 5px 9px; border-bottom: 1px solid #222c3c; border-right: 1px solid #1c2533; text-align: left; color: #d0d7de; }
+  main.content .nb-annot th:last-child, main.content .nb-annot td:last-child { border-right: none; }
+  main.content .nb-annot th { background: #182232; color: #79c0ff; font-weight: 600; }
+  main.content .nb-annot tr:nth-child(even) td { background: rgba(255, 255, 255, 0.02); }
+  main.content .nb-annot tr:last-child td { border-bottom: none; }
   body.hide-annots .nb-annot { display: none; }
   #var-tooltip { position: fixed; z-index: 9999; pointer-events: none; display: none; max-width: 440px; background: #161b22; color: #e6edf3; border: 1px solid #388bfd; border-radius: 10px; padding: 11px 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.58); font-family: var(--font-sans); font-size: 12.5px; line-height: 1.52; }
   #var-tooltip.func-tip { border-color: #a371f7; }
