@@ -828,9 +828,9 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 if ai not in used and needle in line:
                     indent = len(line) - len(line.lstrip(" "))
                     if _is_short_pill(nbody, nopts):
-                        pill_map.setdefault(idx, []).append((ntitle, nbody, nopts))
+                        pill_map.setdefault(idx, []).append((needle, ntitle, nbody, nopts))
                     else:
-                        before_map.setdefault(idx, []).append((ntitle, nbody, indent, nopts))
+                        before_map.setdefault(idx, []).append((needle, ntitle, nbody, indent, nopts))
                     used.add(ai)
         for ai, entry in enumerate(annots):
             if ai not in used:
@@ -842,18 +842,23 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         for i, line in enumerate(lines, start=1):
             loc_idx = 0
             if (i - 1) in before_map:
-                for ntitle, nbody, indent, nopts in before_map[i - 1]:
+                for needle, ntitle, nbody, indent, nopts in before_map[i - 1]:
                     stats["notes"] += 1
-                    bnid = f"b::{rel_path}:{i}:{loc_idx}"
-                    short_notes[bnid] = [ntitle, nbody, f"{rel_path}::{i}", nopts]
-                    note_by_loc[f"{rel_path}:{i}:{loc_idx}"] = bnid
+                    loc_str = f"{rel_path}:{i}:{loc_idx}"
+                    bnid = f"b::{loc_str}"
+                    short_notes[bnid] = [ntitle, nbody, f"{rel_path}::{i}", nopts, needle, loc_str]
+                    note_by_loc[loc_str] = bnid
                     if loc_idx == 0:
                         note_by_loc[f"{rel_path}:{i}"] = bnid
                     loc_idx += 1
                     pad_ch = min(indent, 24)
                     rows_html.append(
                         f'<div class="nb-annot" data-static-note="{html.escape(bnid)}" style="margin-left: calc(58px + {pad_ch}ch);">'
-                        f'<span class="nb-annot-t">▸ {html.escape(ntitle)}：</span>{nbody}</div>'
+                        f'<span class="nb-annot-t">▸ {html.escape(ntitle)}：</span>{nbody}'
+                        f'<span class="nb-annot-tools">'
+                        f'<button class="nb-tool-btn" data-copy-ref="{html.escape(loc_str)}" title="复制引用 [[{html.escape(loc_str)}]]">🔗 {html.escape(loc_str)}</button>'
+                        f'<button class="nb-tool-btn nb-edit-only" data-edit-note="{html.escape(bnid)}" title="编辑此精注">✏️ 编辑</button>'
+                        f'</span></div>'
                     )
             fkey = f"{rel_path}::{i}"
             has_func = fkey in func_docs
@@ -876,20 +881,22 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 dhtml = deep_obj.get("html") or ""
                 if dsub:
                     dhtml = f'<div class="nb-annot-sub">{html.escape(dsub)}</div>' + dhtml
+                loc_str = f"{rel_path}:{i}:{loc_idx}"
                 dnid = f"d::{fkey}"
-                short_notes[dnid] = [dlabel, dhtml, fkey, {}]
-                note_by_loc[f"{rel_path}:{i}:{loc_idx}"] = dnid
+                short_notes[dnid] = [dlabel, dhtml, fkey, {}, "", loc_str]
+                note_by_loc[loc_str] = dnid
                 if loc_idx == 0:
                     note_by_loc[f"{rel_path}:{i}"] = dnid
                 loc_idx += 1
                 note_pills_parts.append(f'<span class="note-pill" data-note="{html.escape(dnid)}">▸ {html.escape(dlabel)}</span>')
             if (i - 1) in pill_map:
-                for ititle, ibody, iopts in pill_map[i - 1]:
+                for needle, ititle, ibody, iopts in pill_map[i - 1]:
                     stats["notes"] += 1
                     stats["pill_notes"] += 1
+                    loc_str = f"{rel_path}:{i}:{loc_idx}"
                     nid = f"n{stats['pill_notes']}"
-                    short_notes[nid] = [ititle, ibody, fkey, iopts]
-                    note_by_loc[f"{rel_path}:{i}:{loc_idx}"] = nid
+                    short_notes[nid] = [ititle, ibody, fkey, iopts, needle, loc_str]
+                    note_by_loc[loc_str] = nid
                     if loc_idx == 0:
                         note_by_loc[f"{rel_path}:{i}"] = nid
                     loc_idx += 1
@@ -900,7 +907,10 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                         f'<span class="note-pill" data-note="{nid}"{disp_attr}{trig_attr}{clk_attr}>▸ {html.escape(ititle)}</span>'
                     )
             note_pills_html = "".join(note_pills_parts)
-            ask_btn = f'<span class="ask-line-btn" data-ask-line="{html.escape(rel_path)}::{i}" title="在此行插入 Copilot 问答">💬</span>'
+            ask_btn = (
+                f'<span class="ask-line-btn" data-ask-line="{html.escape(rel_path)}::{i}" title="在此行插入 Copilot 问答">💬</span>'
+                f'<span class="add-note-btn" data-add-note="{html.escape(rel_path)}::{i}" title="在此行手动新增精注">＋</span>'
+            )
             rows_html.append(
                 f'<div class="code-line" id="L-{fslug}-{i}">{ask_btn}<span class="ln">{i}</span>{fbadge}<span class="lc">{hl}</span>{note_pills_html}</div>'
             )
@@ -974,11 +984,10 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         for k, v in ovr.items():
             merged_vars[f"{rel}::{k}"] = list(v)
 
-    # Second pass: compile [[file:line(:idx)|...]] note links now that note_by_loc is complete
+    # Second pass: compile [[file:line(:idx)|...]] note links in chapter/principles HTML
+    # (short_notes keeps raw [[...]] so the web inline editor edits source syntax; JS compiles on render)
     principles_block = _compile_note_refs(principles_block)
     ch_blocks = [_compile_note_refs(cb) for cb in ch_blocks]
-    for nid, nval in short_notes.items():
-        nval[1] = _compile_note_refs(nval[1])
 
     page = HTML_TEMPLATE.replace("__TITLE__", html.escape(title)) \
         .replace("__BADGE__", html.escape(badge)) \
@@ -1107,7 +1116,47 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     display: inline-block; width: 18px; flex-shrink: 0; text-align: center; font-size: 11px;
     opacity: 0; cursor: pointer; user-select: none; transition: opacity 0.12s;
   }
-  .code-line:hover .ask-line-btn, .ask-line-btn:hover { opacity: 0.92; }
+  .add-note-btn {
+    display: none; width: 15px; flex-shrink: 0; text-align: center; font-size: 12px; font-weight: 700;
+    color: #58a6ff; opacity: 0; cursor: pointer; user-select: none; transition: opacity 0.12s;
+  }
+  body.can-note-edit .add-note-btn { display: inline-block; }
+  .code-line:hover .ask-line-btn, .ask-line-btn:hover,
+  .code-line:hover .add-note-btn, .add-note-btn:hover { opacity: 0.95; }
+  .nb-annot-tools { float: right; display: inline-flex; gap: 5px; margin-left: 10px; opacity: 0.72; }
+  .nb-annot:hover .nb-annot-tools { opacity: 1; }
+  .nb-tool-btn {
+    border: 1px solid rgba(88, 166, 255, 0.30); background: rgba(22, 27, 34, 0.72);
+    color: #8cc8ff; font-family: var(--font-mono); font-size: 10.5px; padding: 0 6px;
+    border-radius: 4px; cursor: pointer; line-height: 1.55;
+  }
+  .nb-tool-btn:hover { background: #1f6feb; border-color: #58a6ff; color: #fff; }
+  .nb-edit-only { display: none; }
+  body.can-note-edit .nb-edit-only { display: inline-flex; }
+  .note-editor {
+    margin: 5px 18px 8px 58px; padding: 10px 12px; border: 1px solid #388bfd; border-radius: 8px;
+    background: #111824; color: #e6edf3; font-family: var(--font-sans); font-size: 12.5px;
+    white-space: normal; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+  }
+  .ne-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; font-weight: 600; color: #79c0ff; font-size: 12px; }
+  .ne-row { display: flex; gap: 8px; align-items: center; margin-bottom: 7px; flex-wrap: wrap; }
+  .ne-input, .ne-textarea, .ne-select {
+    background: #161b22; color: #e6edf3; border: 1px solid #30415d; border-radius: 6px;
+    font-family: var(--font-sans); font-size: 12.5px; padding: 5px 9px;
+  }
+  .ne-input { flex: 1; min-width: 200px; }
+  .ne-textarea { width: 100%; min-height: 76px; resize: vertical; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; }
+  .ne-input:focus, .ne-textarea:focus, .ne-select:focus { outline: none; border-color: #58a6ff; }
+  .ne-lbl { font-size: 11.5px; color: #8b949e; }
+  .ne-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  .ne-hint { font-size: 11px; color: #8b949e; font-family: var(--font-mono); }
+  .ne-btns { display: flex; gap: 6px; }
+  .ne-save { padding: 4px 13px; border-radius: 6px; border: none; background: #238636; color: #fff; font-weight: 600; font-size: 12px; cursor: pointer; }
+  .ne-save:hover { background: #2ea043; }
+  .ne-del { padding: 4px 10px; border-radius: 6px; border: 1px solid #8b3a3a; background: #2a1418; color: #ffa198; font-size: 12px; cursor: pointer; }
+  .ne-del:hover { background: #6e262c; color: #fff; }
+  .ne-cancel { padding: 4px 10px; border-radius: 6px; border: 1px solid #30415d; background: #1c2430; color: #c9d1d9; font-size: 12px; cursor: pointer; }
+  .ne-cancel:hover { border-color: #58a6ff; color: #fff; }
   .sec-head-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .ask-sec-btn {
     border: 1px solid var(--border); background: var(--bg-card); color: var(--text-muted);
@@ -1627,6 +1676,41 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     }
     const askLine = e.target.closest && e.target.closest(".ask-line-btn[data-ask-line]");
     if (askLine) { e.preventDefault(); e.stopPropagation(); openCodeQA(askLine.dataset.askLine, askLine.closest(".code-line")); return; }
+    const addNoteBtn = e.target.closest && e.target.closest(".add-note-btn[data-add-note]");
+    if (addNoteBtn) { e.preventDefault(); e.stopPropagation(); openNoteEditor({ mode: "add", lineEl: addNoteBtn.closest(".code-line"), lineKey: addNoteBtn.dataset.addNote }); return; }
+    const copyRefBtn = e.target.closest && e.target.closest("[data-copy-ref]");
+    if (copyRefBtn) {
+      e.preventDefault(); e.stopPropagation();
+      const refTxt = `[[${copyRefBtn.dataset.copyRef}]]`;
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(refTxt).catch(() => {});
+      const old = copyRefBtn.textContent;
+      copyRefBtn.textContent = "✓ 已复制 " + refTxt;
+      setTimeout(() => { copyRefBtn.textContent = old; }, 1300);
+      return;
+    }
+    const editNoteBtn = e.target.closest && e.target.closest("[data-edit-note]");
+    if (editNoteBtn) {
+      e.preventDefault(); e.stopPropagation();
+      const nid = editNoteBtn.dataset.editNote;
+      const box = editNoteBtn.closest(".nb-annot, .note-popover");
+      let lineEl = null;
+      if (box && box.classList.contains("nb-annot")) {
+        let cur = box.previousElementSibling;
+        while (cur && !cur.classList.contains("code-line")) cur = cur.previousElementSibling;
+        if (!cur) {
+          cur = box.nextElementSibling;
+          while (cur && !cur.classList.contains("code-line")) cur = cur.nextElementSibling;
+        }
+        lineEl = cur;
+      }
+      if (!lineEl && SHORT_NOTES[nid] && SHORT_NOTES[nid][2]) {
+        const [r, l] = SHORT_NOTES[nid][2].split("::");
+        lineEl = document.getElementById(`L-${fileSlug(r)}-${l}`);
+      }
+      closePopFrom(0, true);
+      if (lineEl) openNoteEditor({ mode: "edit", nid, lineEl });
+      return;
+    }
     const askSec = e.target.closest && e.target.closest(".ask-sec-btn[data-ask-sec]");
     if (askSec) { e.preventDefault(); e.stopPropagation(); openSectionQA(askSec.dataset.askSec, askSec.closest(".sec-head-row")); return; }
     const lj = e.target.closest && e.target.closest(".line-jump[data-jump]");
@@ -1749,7 +1833,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       return existing;
     }
     closePopFrom(level, false);
-    const [ntitle, nbody, nloc] = note;
+    const [ntitle, nbody, nloc, _nopts, _nneedle, locStr] = note;
     const locDisp = nloc ? nloc.replace("::", ":L") : "";
     const pop = document.createElement("div");
     pop.className = "note-popover" + (pin ? " pinned" : "");
@@ -1762,6 +1846,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           ${locDisp ? `<span class="vt-badge vt-shape">${escHtml(locDisp)}</span>` : ""}
         </div>
         <div class="np-head-btns">
+          ${locStr ? `<button class="np-btn" data-copy-ref="${escHtml(locStr)}" title="复制引用 [[${escHtml(locStr)}]]">🔗</button>` : ""}
+          <button class="np-btn nb-edit-only" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️</button>
           <button class="np-btn np-pin${pin ? " on" : ""}" title="固定/取消固定">📌</button>
           <button class="np-btn np-close" title="关闭">✕</button>
         </div>
@@ -1859,13 +1945,223 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     div.className = "nb-annot nb-annot-below";
     div.dataset.noteBox = nid;
     div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
-    div.innerHTML = `<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(note[0]))}：</span>${compileNoteRefsJS(note[1])}`;
+    const locStr = note[5] || "";
+    const toolsHtml = `<span class="nb-annot-tools">`
+      + (locStr ? `<button class="nb-tool-btn" data-copy-ref="${escHtml(locStr)}" title="复制引用 [[${escHtml(locStr)}]]">🔗 ${escHtml(locStr)}</button>` : "")
+      + `<button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️ 编辑</button></span>`;
+    div.innerHTML = `${toolsHtml}<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(note[0]))}：</span>${compileNoteRefsJS(note[1])}`;
     let anchor = lineEl;
     while (anchor.nextElementSibling && anchor.nextElementSibling.classList.contains("nb-annot-below")) {
       anchor = anchor.nextElementSibling;
     }
     anchor.insertAdjacentElement("afterend", div);
     return div;
+  }
+
+  // ===== Direct In-Page Note Editor (no LLM required; works whenever served with --spec) =====
+  function openNoteEditor({ mode, nid, lineEl, lineKey }) {
+    if (!copilotStatus.can_note_edit) {
+      alert("当前为只读模式。请通过 `python3 codebook.py serve <book.html> --spec <spec.json>` 启动以启用网页直接编辑精注。");
+      return;
+    }
+    document.querySelectorAll(".note-editor").forEach(e => e.remove());
+    const isEdit = mode === "edit" && nid && SHORT_NOTES[nid];
+    const existing = isEdit ? SHORT_NOTES[nid] : null;
+    const isDeep = isEdit && nid.startsWith("d::");
+    const [rel, ln] = (isEdit ? existing[2] : lineKey).split("::");
+    const lc = lineEl.querySelector(".lc");
+    const lineText = (lc ? lc.textContent : "").trim();
+    const curOpts = (existing && existing[3]) || {};
+    const curDisp = curOpts.display || (isEdit && nid.startsWith("b::") ? "static" : "below");
+    const curTrig = curOpts.trigger || "both";
+    const curClick = curOpts.click || "pin";
+
+    const ed = document.createElement("div");
+    ed.className = "note-editor";
+    ed.innerHTML = `
+      <div class="ne-head">
+        <span>${isEdit ? `✏️ 编辑精注 · ${escHtml(existing[5] || (rel + ":L" + ln))}` : `＋ 新增精注 · ${escHtml(rel)}:L${escHtml(ln)}`}</span>
+        <span class="ne-hint">支持 [[文件名:行号:序号]] 或 [[文件名:行号:序号|显示文字|click=pin]]</span>
+      </div>
+      <div class="ne-row">
+        <span class="ne-lbl">标题</span>
+        <input class="ne-input ne-title" type="text" placeholder="简短标题（可含 [[file:line:0]]）" />
+      </div>
+      <textarea class="ne-textarea ne-body" placeholder="精注内容（支持 HTML 与 [[small_m.py:72:0|自定义文字]] 悬浮引用）"></textarea>
+      ${isDeep ? "" : `<div class="ne-row" style="margin-top:6px;">
+        <span class="ne-lbl">显示</span>
+        <select class="ne-select ne-disp">
+          <option value="below">行尾胶囊 → 下方卡片</option>
+          <option value="float">行尾胶囊 → 暗色浮窗</option>
+          <option value="static">常驻展开卡片</option>
+        </select>
+        <span class="ne-lbl">触发</span>
+        <select class="ne-select ne-trig">
+          <option value="both">悬浮预览 + 点击固定</option>
+          <option value="hover">仅悬浮</option>
+          <option value="click">仅点击</option>
+        </select>
+        <span class="ne-lbl">点击</span>
+        <select class="ne-select ne-click">
+          <option value="pin">固定开关</option>
+          <option value="jump">跳转源码</option>
+          <option value="none">无动作</option>
+        </select>
+      </div>`}
+      <div class="ne-foot">
+        <span class="ne-hint">Ctrl+Enter 保存 · Esc 取消</span>
+        <div class="ne-btns">
+          ${isEdit ? `<button class="ne-del" type="button">🗑 删除</button>` : ""}
+          <button class="ne-cancel" type="button">取消</button>
+          <button class="ne-save" type="button">💾 保存</button>
+        </div>
+      </div>`;
+    lineEl.insertAdjacentElement("afterend", ed);
+    const titleIn = ed.querySelector(".ne-title");
+    const bodyIn = ed.querySelector(".ne-body");
+    const dispSel = ed.querySelector(".ne-disp");
+    const trigSel = ed.querySelector(".ne-trig");
+    const clickSel = ed.querySelector(".ne-click");
+    if (isEdit) {
+      titleIn.value = existing[0] || "";
+      bodyIn.value = existing[1] || "";
+    }
+    if (dispSel) dispSel.value = curDisp;
+    if (trigSel) trigSel.value = curTrig;
+    if (clickSel) clickSel.value = curClick;
+    titleIn.focus();
+
+    const saveBtn = ed.querySelector(".ne-save");
+    const delBtn = ed.querySelector(".ne-del");
+    ed.querySelector(".ne-cancel").onclick = () => ed.remove();
+    ed.addEventListener("keydown", ev => {
+      if (ev.key === "Escape") { ev.stopPropagation(); ed.remove(); }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") { ev.preventDefault(); saveBtn.click(); }
+    });
+
+    saveBtn.onclick = async () => {
+      const newTitle = titleIn.value.trim();
+      const newBody = bodyIn.value.trim();
+      if (!newTitle || !newBody) { alert("标题和内容不能为空"); return; }
+      const opts = {};
+      if (dispSel && dispSel.value !== "below") opts.display = dispSel.value;
+      if (trigSel && trigSel.value !== "both") opts.trigger = trigSel.value;
+      if (clickSel && clickSel.value !== "pin") opts.click = clickSel.value;
+      saveBtn.disabled = true;
+      try {
+        const payload = isEdit
+          ? {
+              action: "update",
+              file: rel,
+              is_deep: isDeep,
+              deep_key: isDeep ? existing[2] : "",
+              orig_needle: existing[4] || lineText,
+              orig_title: existing[0],
+              title: newTitle,
+              body: newBody,
+              opts,
+            }
+          : {
+              action: "add",
+              file: rel,
+              needle: lineText,
+              title: newTitle,
+              body: newBody,
+              opts,
+            };
+        const r = await fetch("/api/note", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) { alert("保存失败：" + (data.error || r.status)); saveBtn.disabled = false; return; }
+        updateUndoBtn(data.undo_count || 0);
+        if (isEdit) {
+          existing[0] = newTitle;
+          existing[1] = newBody;
+          existing[3] = opts;
+          const pill = lineEl.querySelector(`.note-pill[data-note="${CSS.escape(nid)}"]`);
+          if (pill) {
+            if (opts.display) pill.dataset.display = opts.display; else delete pill.dataset.display;
+            if (opts.trigger) pill.dataset.trigger = opts.trigger; else delete pill.dataset.trigger;
+            if (opts.click) pill.dataset.click = opts.click; else delete pill.dataset.click;
+            setPillTitle(pill, pill.classList.contains("open"), newTitle);
+          }
+          const openBox = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(nid)}"], .nb-annot[data-static-note="${CSS.escape(nid)}"]`);
+          if (openBox) {
+            const ls = existing[5] || "";
+            const tools = `<span class="nb-annot-tools">`
+              + (ls ? `<button class="nb-tool-btn" data-copy-ref="${escHtml(ls)}" title="复制引用 [[${escHtml(ls)}]]">🔗 ${escHtml(ls)}</button>` : "")
+              + `<button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️ 编辑</button></span>`;
+            openBox.innerHTML = `${tools}<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
+          }
+          flashLine(lineEl);
+        } else {
+          const existingPills = lineEl.querySelectorAll(".note-pill").length;
+          const locStr = `${rel}:${ln}:${existingPills}`;
+          const newNid = "nu" + Date.now().toString(36);
+          SHORT_NOTES[newNid] = [newTitle, newBody, `${rel}::${ln}`, opts, lineText, locStr];
+          NOTE_BY_LOC[locStr] = newNid;
+          if (existingPills === 0) NOTE_BY_LOC[`${rel}:${ln}`] = newNid;
+          if (opts.display === "static") {
+            const rawTxt = lc ? lc.textContent : "";
+            const indent = rawTxt.length - rawTxt.trimStart().length;
+            const div = document.createElement("div");
+            div.className = "nb-annot";
+            div.dataset.staticNote = newNid;
+            div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
+            div.innerHTML = `<span class="nb-annot-tools"><button class="nb-tool-btn" data-copy-ref="${escHtml(locStr)}">🔗 ${escHtml(locStr)}</button><button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(newNid)}">✏️ 编辑</button></span><span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
+            lineEl.insertAdjacentElement("beforebegin", div);
+          } else {
+            const pill = document.createElement("span");
+            pill.className = "note-pill";
+            pill.dataset.note = newNid;
+            if (opts.display) pill.dataset.display = opts.display;
+            if (opts.trigger) pill.dataset.trigger = opts.trigger;
+            if (opts.click) pill.dataset.click = opts.click;
+            setPillTitle(pill, false, newTitle);
+            lineEl.appendChild(pill);
+          }
+          flashLine(lineEl);
+        }
+        ed.remove();
+      } catch (err) {
+        alert("保存请求失败：" + err.message);
+        saveBtn.disabled = false;
+      }
+    };
+
+    if (delBtn) delBtn.onclick = async () => {
+      if (!confirm(`确定删除精注「${existing[0]}」吗？`)) return;
+      delBtn.disabled = true;
+      try {
+        const r = await fetch("/api/note", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "delete",
+            file: rel,
+            is_deep: isDeep,
+            deep_key: isDeep ? existing[2] : "",
+            orig_needle: existing[4] || lineText,
+            orig_title: existing[0],
+          }),
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) { alert("删除失败：" + (data.error || r.status)); delBtn.disabled = false; return; }
+        updateUndoBtn(data.undo_count || 0);
+        const pill = lineEl.querySelector(`.note-pill[data-note="${CSS.escape(nid)}"]`);
+        if (pill) pill.remove();
+        const box = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(nid)}"], .nb-annot[data-static-note="${CSS.escape(nid)}"]`);
+        if (box) box.remove();
+        delete SHORT_NOTES[nid];
+        ed.remove();
+      } catch (err) {
+        alert("删除请求失败：" + err.message);
+        delBtn.disabled = false;
+      }
+    };
   }
   function setPillTitle(npill, open, title) {
     npill.innerHTML = (open ? "▾ " : "▸ ") + compileNoteRefsJS(escHtml(title));
@@ -2013,13 +2309,17 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       if (!r.ok) throw new Error("HTTP " + r.status);
       const data = await r.json();
       copilotStatus = { ...data, checked: true };
+      document.body.classList.toggle("can-note-edit", !!data.can_note_edit);
+      updateUndoBtn(data.undo_count || 0);
       if (data.available) {
         statusEl.className = "online";
-        const modeTxt = data.can_edit ? "问答 + 改书" : "实时问答";
+        const modeTxt = data.can_edit ? "问答 + 编辑" : "实时问答";
         const mdlTxt = data.model && data.model !== "default" ? data.model : "CLI 默认";
         const roTxt = data.src ? " · 源码只读" : "";
         statusEl.textContent = `● ${modeTxt} (${mdlTxt}${roTxt})`;
-        updateUndoBtn(data.undo_count || 0);
+      } else if (data.can_note_edit) {
+        statusEl.className = "online";
+        statusEl.textContent = "● 本地精注编辑已开启";
       } else {
         statusEl.className = "offline";
         statusEl.textContent = "○ Copilot CLI 不可用";
@@ -2816,6 +3116,7 @@ def cmd_serve(args):
                 self._send_json(200, {
                     "available": ok,
                     "can_edit": bool(ok and can_edit),
+                    "can_note_edit": bool(can_edit),
                     "backend": "copilot-cli",
                     "copilot_bin": copilot_bin,
                     "model": active_model,
@@ -2845,7 +3146,7 @@ def cmd_serve(args):
 
         def do_POST(self):
             parsed = urllib.parse.urlparse(self.path)
-            if parsed.path not in ("/api/ask", "/api/edit", "/api/undo"):
+            if parsed.path not in ("/api/ask", "/api/edit", "/api/undo", "/api/note"):
                 self.send_error(404, "Not Found")
                 return
             if parsed.path == "/api/undo":
@@ -2865,6 +3166,86 @@ def cmd_serve(args):
                         "undone_summary": snap["summary"],
                         "undo_count": len(undo_stack),
                     })
+                return
+            if parsed.path == "/api/note":
+                if not can_edit:
+                    self._send_json(400, {"ok": False, "error": "未开启编辑模式（需在 serve 时传入 --spec）。"})
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    body = json.loads(self.rfile.read(length).decode("utf-8"))
+                    action = body.get("action")
+                    rel = body.get("file", "")
+                    with edit_lock:
+                        orig_bytes = spec_path.read_bytes()
+                        spec_obj = json.loads(orig_bytes.decode("utf-8"))
+                        changed = False
+                        summary = ""
+                        if action == "add":
+                            needle = (body.get("needle") or "").strip()
+                            title = (body.get("title") or "").strip()
+                            nbody = (body.get("body") or "").strip()
+                            opts = body.get("opts") if isinstance(body.get("opts"), dict) and body.get("opts") else None
+                            if not (rel and needle and title and nbody):
+                                self._send_json(400, {"ok": False, "error": "缺少 file / needle / title / body"})
+                                return
+                            notes = spec_obj.setdefault("inline_notes", {}).setdefault(rel, [])
+                            entry = [needle, title, nbody, opts] if opts else [needle, title, nbody]
+                            notes.append(entry)
+                            changed = True
+                            summary = f"新增精注：{title}"
+                        elif action == "update":
+                            title = (body.get("title") or "").strip()
+                            nbody = (body.get("body") or "").strip()
+                            opts = body.get("opts") if isinstance(body.get("opts"), dict) and body.get("opts") else None
+                            if body.get("is_deep"):
+                                dk = body.get("deep_key", "")
+                                dd = spec_obj.get("func_deep_dives", {}).get(dk)
+                                if dd is not None:
+                                    dd["title"] = title
+                                    dd["html"] = nbody
+                                    dd["subtitle"] = ""
+                                    changed = True
+                                    summary = f"更新精注：{title}"
+                            else:
+                                orig_needle = body.get("orig_needle", "")
+                                orig_title = body.get("orig_title", "")
+                                notes = spec_obj.get("inline_notes", {}).get(rel, [])
+                                for idx_n, n in enumerate(notes):
+                                    if n[0] == orig_needle and n[1] == orig_title:
+                                        notes[idx_n] = [n[0], title, nbody, opts] if opts else [n[0], title, nbody]
+                                        changed = True
+                                        summary = f"更新精注：{title}"
+                                        break
+                        elif action == "delete":
+                            if body.get("is_deep"):
+                                dk = body.get("deep_key", "")
+                                if dk in spec_obj.get("func_deep_dives", {}):
+                                    del spec_obj["func_deep_dives"][dk]
+                                    changed = True
+                                    summary = f"删除精注：{dk}"
+                            else:
+                                orig_needle = body.get("orig_needle", "")
+                                orig_title = body.get("orig_title", "")
+                                notes = spec_obj.get("inline_notes", {}).get(rel, [])
+                                for idx_n, n in enumerate(notes):
+                                    if n[0] == orig_needle and n[1] == orig_title:
+                                        notes.pop(idx_n)
+                                        changed = True
+                                        summary = f"删除精注：{orig_title}"
+                                        break
+                        if not changed:
+                            self._send_json(404, {"ok": False, "error": "未找到目标精注条目"})
+                            return
+                        edit_seq[0] += 1
+                        undo_stack.append({"id": edit_seq[0], "spec_bytes": orig_bytes, "summary": summary})
+                        if len(undo_stack) > 30:
+                            undo_stack.pop(0)
+                        spec_path.write_text(json.dumps(spec_obj, ensure_ascii=False), encoding="utf-8")
+                        persist_html_async()
+                        self._send_json(200, {"ok": True, "undo_count": len(undo_stack), "summary": summary})
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
                 return
             if not copilot_bin:
                 self._send_json(503, {
