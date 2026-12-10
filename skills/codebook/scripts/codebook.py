@@ -777,8 +777,10 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             t = t.split(": ", 1)[1].strip() or t
         return t
 
+    _html_tag_split_re = re.compile(r"(<[^>]+>)")
+
     def _compile_note_refs(text_html: str) -> str:
-        """Replace [[file:line(:idx)(|label)(|k=v)...]] with interactive <a class="ref-pill">."""
+        """Replace [[file:line(:idx)(|label)(|k=v)...]] in HTML text nodes only (never inside tag attributes)."""
         if "[[" not in text_html:
             return text_html
 
@@ -813,7 +815,11 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 f'↗ {html.escape(label)}</a>'
             )
 
-        return _note_ref_re.sub(repl, text_html)
+        segs = _html_tag_split_re.split(text_html)
+        for idx_s in range(0, len(segs), 2):
+            if "[[" in segs[idx_s]:
+                segs[idx_s] = _note_ref_re.sub(repl, segs[idx_s])
+        return "".join(segs)
 
     def render_file(rel_path):
         lines = (src_root / rel_path).read_text(encoding="utf-8").splitlines()
@@ -854,11 +860,11 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                     pad_ch = min(indent, 24)
                     rows_html.append(
                         f'<div class="nb-annot" data-static-note="{html.escape(bnid)}" style="margin-left: calc(58px + {pad_ch}ch);">'
-                        f'<span class="nb-annot-t">▸ {html.escape(ntitle)}：</span>{nbody}'
                         f'<span class="nb-annot-tools">'
-                        f'<button class="nb-tool-btn" data-copy-ref="{html.escape(loc_str)}" title="复制引用 [[{html.escape(loc_str)}]]">🔗 {html.escape(loc_str)}</button>'
+                        f'<button class="nb-tool-btn" data-copy-ref="{html.escape(loc_str)}" title="复制引用地址">🔗 {html.escape(loc_str)}</button>'
                         f'<button class="nb-tool-btn nb-edit-only" data-edit-note="{html.escape(bnid)}" title="编辑此精注">✏️ 编辑</button>'
-                        f'</span></div>'
+                        f'</span>'
+                        f'<span class="nb-annot-t">▸ {html.escape(ntitle)}：</span>{nbody}</div>'
                     )
             fkey = f"{rel_path}::{i}"
             has_func = fkey in func_docs
@@ -1768,27 +1774,32 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   const popStack = []; // [{level, triggerEl, popEl, nid, pinned, hideTimer}]
   function compileNoteRefsJS(htmlStr) {
     if (!htmlStr || !htmlStr.includes("[[")) return htmlStr;
-    return htmlStr.replace(/\[\[([^\[\]]+)\]\]/g, (m, inner) => {
-      const parts = inner.trim().split("|").map(s => s.trim());
-      const target = parts[0];
-      if (!target.includes(":")) return m;
-      let label = "";
-      const opts = {};
-      for (let i = 1; i < parts.length; i++) {
-        const p = parts[i];
-        const eq = p.indexOf("=");
-        if (eq > 0) opts[p.slice(0, eq).trim().toLowerCase()] = p.slice(eq + 1).trim().toLowerCase();
-        else if (!label) label = p;
-      }
-      let nid = NOTE_BY_LOC[target];
-      if (!nid && target.split(":").length === 2) nid = NOTE_BY_LOC[target + ":0"];
-      if (!nid || !SHORT_NOTES[nid]) return m;
-      if (!label) label = SHORT_NOTES[nid][0];
-      const disp = opts.display || "float";
-      const trig = opts.trigger || "both";
-      const clk = opts.click || "jump";
-      return `<a class="ref-pill" href="javascript:void(0)" data-ref-note="${escHtml(nid)}" data-ref-loc="${escHtml(target)}" data-display="${escHtml(disp)}" data-trigger="${escHtml(trig)}" data-click="${escHtml(clk)}">↗ ${escHtml(label)}</a>`;
-    });
+    const segs = htmlStr.split(/(<[^>]+>)/g);
+    for (let s = 0; s < segs.length; s += 2) {
+      if (!segs[s] || !segs[s].includes("[[")) continue;
+      segs[s] = segs[s].replace(/\[\[([^\[\]]+)\]\]/g, (m, inner) => {
+        const parts = inner.trim().split("|").map(x => x.trim());
+        const target = parts[0];
+        if (!target.includes(":")) return m;
+        let label = "";
+        const opts = {};
+        for (let i = 1; i < parts.length; i++) {
+          const p = parts[i];
+          const eq = p.indexOf("=");
+          if (eq > 0) opts[p.slice(0, eq).trim().toLowerCase()] = p.slice(eq + 1).trim().toLowerCase();
+          else if (!label) label = p;
+        }
+        let nid = NOTE_BY_LOC[target];
+        if (!nid && target.split(":").length === 2) nid = NOTE_BY_LOC[target + ":0"];
+        if (!nid || !SHORT_NOTES[nid]) return m;
+        if (!label) label = SHORT_NOTES[nid][0];
+        const disp = opts.display || "float";
+        const trig = opts.trigger || "both";
+        const clk = opts.click || "jump";
+        return `<a class="ref-pill" href="javascript:void(0)" data-ref-note="${escHtml(nid)}" data-ref-loc="${escHtml(target)}" data-display="${escHtml(disp)}" data-trigger="${escHtml(trig)}" data-click="${escHtml(clk)}">↗ ${escHtml(label)}</a>`;
+      });
+    }
+    return segs.join("");
   }
   function popoverLevelOf(el) {
     const p = el && el.closest && el.closest(".note-popover");
@@ -2074,6 +2085,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
+        if (r.status === 404) {
+          alert("当前运行的 serve 进程版本较旧，请先 Ctrl+C 重启终端里的 `codebook.py serve` 再保存。");
+          saveBtn.disabled = false;
+          return;
+        }
         const data = await r.json();
         if (!r.ok || !data.ok) { alert("保存失败：" + (data.error || r.status)); saveBtn.disabled = false; return; }
         updateUndoBtn(data.undo_count || 0);
@@ -2309,7 +2325,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       if (!r.ok) throw new Error("HTTP " + r.status);
       const data = await r.json();
       copilotStatus = { ...data, checked: true };
-      document.body.classList.toggle("can-note-edit", !!data.can_note_edit);
+      const noteEditOn = !!(data.can_note_edit || data.can_edit || data.spec);
+      copilotStatus.can_note_edit = noteEditOn;
+      document.body.classList.toggle("can-note-edit", noteEditOn);
       updateUndoBtn(data.undo_count || 0);
       if (data.available) {
         statusEl.className = "online";
