@@ -824,7 +824,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                     stats["pill_notes"] += 1
                     nid = f"n{stats['pill_notes']}"
                     short_notes[nid] = [ititle, ibody]
-                    parts.append(f'<span class="note-pill" data-note="{nid}">▸ {html.escape(ititle)}</span>')
+                    parts.append(f'<span class="note-pill" data-note="{nid}" title="点击在代码下方展开/收起精注">▸ {html.escape(ititle)}</span>')
                 note_pills_html = "".join(parts)
             ask_btn = f'<span class="ask-line-btn" data-ask-line="{html.escape(rel_path)}::{i}" title="在此行插入 Copilot 问答">💬</span>'
             rows_html.append(
@@ -1161,16 +1161,17 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   .fdoc-pad { display: inline-block; width: 18px; flex-shrink: 0; }
   .fdoc-pin { display: inline-block; width: 18px; flex-shrink: 0; text-align: center; color: #d2a8ff; font-weight: 700; font-style: italic; font-size: 11.5px; cursor: pointer; opacity: 0.82; user-select: none; }
   .fdoc-pin:hover { opacity: 1; color: #e9d5ff; }
-  .lc { flex: 1; }
+  .lc { flex: 0 0 auto; }
   .note-pill {
     display: inline-flex; align-items: center; flex-shrink: 0;
-    margin-left: 14px; padding: 0 9px; border-radius: 999px;
+    margin-left: 12px; padding: 0 9px; border-radius: 999px;
     background: rgba(56, 139, 253, 0.16); border: 1px solid rgba(88, 166, 255, 0.48);
     color: #8cc8ff; font-family: var(--font-sans); font-size: 11px; font-weight: 600;
-    cursor: help; line-height: 1.52; user-select: none; white-space: nowrap;
+    cursor: pointer; line-height: 1.52; user-select: none; white-space: nowrap;
     transition: background 0.12s, border-color 0.12s, color 0.12s;
   }
-  .note-pill:hover { background: rgba(56, 139, 253, 0.34); border-color: #79c0ff; color: #ffffff; }
+  .note-pill:hover, .note-pill.open { background: rgba(56, 139, 253, 0.34); border-color: #79c0ff; color: #ffffff; }
+  .nb-annot.nb-annot-below { margin-top: 2px; margin-bottom: 4px; }
   body.hide-annots .note-pill { display: none; }
   .vtok { border-bottom: 1px dotted rgba(139, 148, 158, 0.50); cursor: help; border-radius: 2px; transition: background 0.12s; }
   .vtok[data-def] { cursor: pointer; }
@@ -1603,6 +1604,37 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     if (lj) { e.preventDefault(); e.stopPropagation(); jumpToTarget(lj.dataset.jump, null); return; }
     const dp = e.target.closest && e.target.closest(".deep-pill[data-deep]");
     if (dp) { e.preventDefault(); e.stopPropagation(); openDeepDive(dp.dataset.deep); return; }
+    const npill = e.target.closest && e.target.closest(".note-pill[data-note]");
+    if (npill) {
+      e.preventDefault(); e.stopPropagation();
+      const nid = npill.dataset.note;
+      const note = SHORT_NOTES[nid];
+      const lineEl = npill.closest(".code-line");
+      if (!note || !lineEl || !lineEl.parentElement) return;
+      const existing = lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(nid)}"]`);
+      if (existing) {
+        existing.remove();
+        npill.classList.remove("open");
+        npill.textContent = "▸ " + note[0];
+      } else {
+        const lc = lineEl.querySelector(".lc");
+        const rawTxt = lc ? lc.textContent : "";
+        const indent = rawTxt.length - rawTxt.trimStart().length;
+        const div = document.createElement("div");
+        div.className = "nb-annot nb-annot-below";
+        div.dataset.noteBox = nid;
+        div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
+        div.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(note[0])}：</span>${note[1]}`;
+        let anchor = lineEl;
+        while (anchor.nextElementSibling && anchor.nextElementSibling.classList.contains("nb-annot-below")) {
+          anchor = anchor.nextElementSibling;
+        }
+        anchor.insertAdjacentElement("afterend", div);
+        npill.classList.add("open");
+        npill.textContent = "▾ " + note[0];
+      }
+      return;
+    }
     const fdefTok = e.target.closest && e.target.closest(".ftok.fdef[data-f], .fdoc-pin[data-f]");
     if (fdefTok) { e.preventDefault(); e.stopPropagation(); openRefsPop(fdefTok.dataset.f, fdefTok, e); return; }
     const ftok = e.target.closest && e.target.closest(".ftok[data-f]");
@@ -1641,18 +1673,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   }
 
   document.addEventListener("mouseover", e => {
-    const npill = e.target.closest && e.target.closest(".note-pill[data-note]");
-    if (npill) {
-      const note = SHORT_NOTES[npill.dataset.note];
-      if (note) {
-        activeTok = npill;
-        tip.className = "";
-        tip.innerHTML = `<div class="vt-head"><span class="vt-name">▸ ${escHtml(note[0])}</span><span class="vt-badge vt-shape">行内精注</span></div><div class="vt-desc">${note[1]}</div>`;
-        tip.style.display = "block";
-        moveTip(e);
-      }
-      return;
-    }
     const ftok = e.target.closest && e.target.closest(".ftok");
     if (ftok) { activeTok = ftok; showFuncTip(ftok, e); highlightSymbol(ftok); return; }
     const vtok = e.target.closest && e.target.closest(".vtok");
@@ -2170,10 +2190,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 const pill = document.createElement("span");
                 pill.className = "note-pill";
                 pill.dataset.note = nid;
+                pill.title = "点击在代码下方展开/收起精注";
                 pill.textContent = "▸ " + titleTxt;
                 lineEl.appendChild(pill);
                 flashLine(lineEl);
-                undoFns.push(() => { pill.remove(); delete SHORT_NOTES[nid]; });
+                undoFns.push(() => {
+                  const box = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(nid)}"]`);
+                  if (box) box.remove();
+                  pill.remove();
+                  delete SHORT_NOTES[nid];
+                });
               } else {
                 const rawTxt = lc.textContent;
                 const indent = rawTxt.length - rawTxt.trimStart().length;
