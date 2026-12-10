@@ -764,8 +764,15 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     def _is_short_pill(nbody: str) -> bool:
         if "\n" in nbody or _block_tag_re.search(nbody):
             return False
-        plain = html.unescape(_strip_tag_re.sub("", nbody)).strip()
-        return len(plain) <= 90
+        return True
+
+    def _deep_pill_label(fkey: str) -> str:
+        t = (func_deep_dives.get(fkey) or {}).get("title") or "精注"
+        if "：" in t:
+            t = t.split("：", 1)[1].strip() or t
+        elif ": " in t:
+            t = t.split(": ", 1)[1].strip() or t
+        return t
 
     def render_file(rel_path):
         lines = (src_root / rel_path).read_text(encoding="utf-8").splitlines()
@@ -812,7 +819,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 else '<span class="fdoc-pad"></span>'
             )
             deep_pill = (
-                f'<span class="deep-pill" data-deep="{html.escape(fkey)}" title="点击展开并列精讲专栏">📖 精讲</span>'
+                f'<span class="note-pill" data-deep="{html.escape(fkey)}">▸ {html.escape(_deep_pill_label(fkey))}</span>'
                 if has_deep
                 else ""
             )
@@ -828,7 +835,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 note_pills_html = "".join(parts)
             ask_btn = f'<span class="ask-line-btn" data-ask-line="{html.escape(rel_path)}::{i}" title="在此行插入 Copilot 问答">💬</span>'
             rows_html.append(
-                f'<div class="code-line" id="L-{fslug}-{i}">{ask_btn}<span class="ln">{i}</span>{fbadge}<span class="lc">{hl}{deep_pill}</span>{note_pills_html}</div>'
+                f'<div class="code-line" id="L-{fslug}-{i}">{ask_btn}<span class="ln">{i}</span>{fbadge}<span class="lc">{hl}</span>{deep_pill}{note_pills_html}</div>'
             )
 
         mod_badge = (
@@ -1167,10 +1174,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     margin-left: 12px; padding: 0 9px; border-radius: 999px;
     background: rgba(56, 139, 253, 0.16); border: 1px solid rgba(88, 166, 255, 0.48);
     color: #8cc8ff; font-family: var(--font-sans); font-size: 11px; font-weight: 600;
-    cursor: default; line-height: 1.52; user-select: none; white-space: nowrap;
+    cursor: pointer; line-height: 1.52; user-select: none; white-space: nowrap;
     transition: background 0.12s, border-color 0.12s, color 0.12s;
   }
-  .note-pill:hover, .note-pill.open { background: rgba(56, 139, 253, 0.34); border-color: #79c0ff; color: #ffffff; }
+  .note-pill:hover, .note-pill.open { background: rgba(56, 139, 253, 0.32); border-color: #79c0ff; color: #ffffff; }
+  .note-pill.pinned { background: rgba(56, 139, 253, 0.42); border-color: #9ecbff; color: #ffffff; box-shadow: 0 0 0 1px rgba(121, 192, 255, 0.35); }
   .nb-annot.nb-annot-below { margin-top: 2px; margin-bottom: 4px; }
   body.hide-annots .note-pill { display: none; }
   .vtok { border-bottom: 1px dotted rgba(139, 148, 158, 0.50); cursor: help; border-radius: 2px; transition: background 0.12s; }
@@ -1182,15 +1190,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   .jtok:hover { background: rgba(88, 166, 255, 0.16); text-decoration: underline dotted rgba(121, 192, 255, 0.7); }
   .ftok { border-bottom: 1px dotted rgba(210, 168, 255, 0.55); cursor: pointer; border-radius: 2px; transition: background 0.12s; }
   .ftok.fdef { color: #d2a8ff; border-bottom: 1px dashed rgba(210, 168, 255, 0.7); }
-  .ftok.fdef.has-deep { border-bottom: 2px solid #f0b429; }
+  .ftok.fdef.has-deep { border-bottom: 2px solid #58a6ff; }
   .ftok:hover { background: rgba(163, 113, 247, 0.24); border-bottom-color: #d2a8ff; }
-  .deep-pill {
-    display: inline-block; margin-left: 10px; padding: 0 7px; border-radius: 999px;
-    background: rgba(210, 153, 34, 0.20); border: 1px solid rgba(240, 180, 41, 0.65);
-    color: #f5c451; font-family: var(--font-sans); font-size: 11px; font-weight: 600;
-    cursor: pointer; vertical-align: middle; line-height: 1.5; user-select: none;
-  }
-  .deep-pill:hover { background: rgba(210, 153, 34, 0.38); color: #fff; border-color: #f5c451; }
   .sym-hi-ref { background: rgba(56, 139, 253, 0.30) !important; box-shadow: 0 0 0 1px rgba(88, 166, 255, 0.78); border-radius: 3px; }
   .sym-hi-def { background: rgba(210, 153, 34, 0.38) !important; box-shadow: 0 0 0 1px rgba(240, 180, 41, 0.95); border-radius: 3px; }
 
@@ -1286,8 +1287,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   <div id="drawer-resizer" title="拖拽调整宽度"></div>
   <div class="drawer-head">
     <div>
-      <span class="book-badge">📖 复杂函数并列精讲</span>
-      <h3 class="drawer-title" id="drawer-title">函数精讲</h3>
+      <span class="book-badge">▸ 函数精注</span>
+      <h3 class="drawer-title" id="drawer-title">精注</h3>
       <div class="drawer-sub" id="drawer-sub"></div>
     </div>
     <div class="drawer-actions">
@@ -1418,7 +1419,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     const isDefTok = tok.classList.contains("fdef") || tok.classList.contains("fdoc-pin");
     const refCnt = (FUNC_REFS[fkey] || []).length;
     if (isDefTok) {
-      h += `<div class="vt-jump-hint" style="color:#d2a8ff;">🔍 点击查看全部 ${refCnt} 处引用/调用位置` + (FUNC_DEEP[fkey] ? ` · 点击「📖 精讲」展开专栏` : "") + `</div>`;
+      h += `<div class="vt-jump-hint" style="color:#d2a8ff;">🔍 点击查看全部 ${refCnt} 处引用/调用位置` + (FUNC_DEEP[fkey] ? ` · 悬浮/点击行尾精注胶囊展开` : "") + `</div>`;
     } else {
       h += `<div class="vt-jump-hint">↵ 点击跳转到定义 · ${escHtml(rel)}:L${ln}</div>`;
     }
@@ -1438,7 +1439,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     refsOriginEl = anchorEl;
     const title = info ? info.qname : fkey;
     const deepBtn = FUNC_DEEP[fkey]
-      ? `<button class="qa-mini-btn" id="refs-open-deep" style="border-color:#d29922;color:#f5c451;">📖 精讲专栏</button>`
+      ? `<button class="qa-mini-btn" id="refs-open-deep" style="border-color:#58a6ff;color:#8cc8ff;">▸ 展开精注</button>`
       : "";
     let listHtml = "";
     if (!refs.length) {
@@ -1477,10 +1478,29 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   const drawerSub = document.getElementById("drawer-sub");
   const drawerBody = document.getElementById("drawer-body");
   let currentDeepKey = null;
-  function openDeepDive(fkey) {
+  let deepPinned = false;
+  let deepHideTimer = null;
+  function deepPillLabel(fkey) {
+    let t = (FUNC_DEEP[fkey] && FUNC_DEEP[fkey].title) || "精注";
+    if (t.includes("：")) t = t.split("：").slice(1).join("：").trim() || t;
+    else if (t.includes(": ")) t = t.split(": ").slice(1).join(": ").trim() || t;
+    return t;
+  }
+  function syncDeepPills() {
+    document.querySelectorAll(".note-pill[data-deep]").forEach(el => {
+      const k = el.dataset.deep;
+      const isOpen = currentDeepKey === k && document.body.classList.contains("split-open");
+      el.classList.toggle("open", isOpen);
+      el.classList.toggle("pinned", isOpen && deepPinned);
+      el.textContent = (isOpen ? "▾ " : "▸ ") + deepPillLabel(k);
+    });
+  }
+  function openDeepDive(fkey, pin = true, scrollToDef = false) {
     const deep = FUNC_DEEP[fkey];
     if (!deep) return;
+    if (deepHideTimer) { clearTimeout(deepHideTimer); deepHideTimer = null; }
     currentDeepKey = fkey;
+    deepPinned = !!pin;
     const [rel, ln] = fkey.split("::");
     drawerTitle.textContent = deep.title || (FUNC_DOCS[fkey] ? FUNC_DOCS[fkey].qname : fkey);
     drawerSub.textContent = `${rel}:L${ln}` + (deep.subtitle ? ` · ${deep.subtitle}` : "");
@@ -1491,23 +1511,43 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     tip.style.display = "none";
     activeTok = null;
     clearSymHi();
-    // Ensure the definition is open and visible on the left pane
-    const fid = fileSlug(rel);
-    const cell = document.getElementById(fid);
-    const lineEl = document.getElementById(`L-${fid}-${ln}`);
-    if (cell) cell.open = true;
-    if (lineEl) {
-      setTimeout(() => {
-        lineEl.scrollIntoView({ behavior: "smooth", block: "start" });
-        flashLine(lineEl);
-      }, 60);
+    syncDeepPills();
+    if (scrollToDef) {
+      const fid = fileSlug(rel);
+      const cell = document.getElementById(fid);
+      const lineEl = document.getElementById(`L-${fid}-${ln}`);
+      if (cell) cell.open = true;
+      if (lineEl) {
+        setTimeout(() => {
+          lineEl.scrollIntoView({ behavior: "smooth", block: "start" });
+          flashLine(lineEl);
+        }, 60);
+      }
     }
   }
   function closeDeepDive() {
+    if (deepHideTimer) { clearTimeout(deepHideTimer); deepHideTimer = null; }
     document.body.classList.remove("split-open");
     drawer.setAttribute("aria-hidden", "true");
     currentDeepKey = null;
+    deepPinned = false;
+    syncDeepPills();
   }
+  function scheduleCloseDeepDive() {
+    if (deepPinned) return;
+    if (deepHideTimer) clearTimeout(deepHideTimer);
+    deepHideTimer = setTimeout(() => { if (!deepPinned) closeDeepDive(); }, 120);
+  }
+  drawer.addEventListener("mouseenter", () => {
+    if (deepHideTimer) { clearTimeout(deepHideTimer); deepHideTimer = null; }
+  });
+  drawer.addEventListener("mouseleave", e => {
+    if (!deepPinned) {
+      const rt = e.relatedTarget;
+      const onPill = rt && rt.closest && rt.closest(`.note-pill[data-deep="${CSS.escape(currentDeepKey || "")}"]`);
+      if (!onPill) scheduleCloseDeepDive();
+    }
+  });
   document.getElementById("drawer-close").onclick = closeDeepDive;
   document.getElementById("drawer-locate").onclick = () => {
     if (currentDeepKey) jumpToTarget(currentDeepKey, null);
@@ -1602,8 +1642,23 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     if (askSec) { e.preventDefault(); e.stopPropagation(); openSectionQA(askSec.dataset.askSec, askSec.closest(".sec-head-row")); return; }
     const lj = e.target.closest && e.target.closest(".line-jump[data-jump]");
     if (lj) { e.preventDefault(); e.stopPropagation(); jumpToTarget(lj.dataset.jump, null); return; }
-    const dp = e.target.closest && e.target.closest(".deep-pill[data-deep]");
-    if (dp) { e.preventDefault(); e.stopPropagation(); openDeepDive(dp.dataset.deep); return; }
+    const dp = e.target.closest && e.target.closest(".note-pill[data-deep]");
+    if (dp) {
+      e.preventDefault(); e.stopPropagation();
+      const fkey = dp.dataset.deep;
+      if (currentDeepKey === fkey && deepPinned && document.body.classList.contains("split-open")) {
+        closeDeepDive();
+      } else {
+        openDeepDive(fkey, true, false);
+      }
+      return;
+    }
+    const npill = e.target.closest && e.target.closest(".note-pill[data-note]");
+    if (npill) {
+      e.preventDefault(); e.stopPropagation();
+      togglePinNoteBox(npill);
+      return;
+    }
     const fdefTok = e.target.closest && e.target.closest(".ftok.fdef[data-f], .fdoc-pin[data-f]");
     if (fdefTok) { e.preventDefault(); e.stopPropagation(); openRefsPop(fdefTok.dataset.f, fdefTok, e); return; }
     const ftok = e.target.closest && e.target.closest(".ftok[data-f]");
@@ -1641,30 +1696,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     hiNodes = nodes;
   }
 
-  // Hover-triggered inline note card below the code line (auto-hides on mouseleave)
-  let activeNotePill = null, activeNoteBox = null, noteHideTimer = null;
-  function hideNoteBox() {
-    if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
-    if (activeNoteBox) { activeNoteBox.remove(); activeNoteBox = null; }
-    if (activeNotePill) {
-      const note = SHORT_NOTES[activeNotePill.dataset.note];
-      activeNotePill.classList.remove("open");
-      if (note) activeNotePill.textContent = "▸ " + note[0];
-      activeNotePill = null;
-    }
-  }
-  function scheduleHideNoteBox() {
-    if (noteHideTimer) clearTimeout(noteHideTimer);
-    noteHideTimer = setTimeout(hideNoteBox, 80);
-  }
-  function showNoteBox(npill) {
-    if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
-    if (activeNotePill === npill) return;
-    hideNoteBox();
-    const nid = npill.dataset.note;
-    const note = SHORT_NOTES[nid];
+  // Unified inline note pills: hover temporarily opens, click pins open / closes
+  let hoverNotePill = null, hoverNoteBox = null, noteHideTimer = null;
+  function createNoteBoxEl(npill, nid, note) {
     const lineEl = npill.closest(".code-line");
-    if (!note || !lineEl || !lineEl.parentElement) return;
+    if (!lineEl || !lineEl.parentElement) return null;
     const lc = lineEl.querySelector(".lc");
     const rawTxt = lc ? lc.textContent : "";
     const indent = rawTxt.length - rawTxt.trimStart().length;
@@ -1673,17 +1709,77 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     div.dataset.noteBox = nid;
     div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
     div.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(note[0])}：</span>${note[1]}`;
-    lineEl.insertAdjacentElement("afterend", div);
+    let anchor = lineEl;
+    while (anchor.nextElementSibling && anchor.nextElementSibling.classList.contains("nb-annot-below")) {
+      anchor = anchor.nextElementSibling;
+    }
+    anchor.insertAdjacentElement("afterend", div);
+    return div;
+  }
+  function hideHoverNoteBox() {
+    if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
+    if (hoverNotePill && !hoverNotePill.classList.contains("pinned")) {
+      if (hoverNoteBox) hoverNoteBox.remove();
+      const note = SHORT_NOTES[hoverNotePill.dataset.note];
+      hoverNotePill.classList.remove("open");
+      if (note) hoverNotePill.textContent = "▸ " + note[0];
+    }
+    hoverNotePill = null;
+    hoverNoteBox = null;
+  }
+  function scheduleHideNoteBox() {
+    if (noteHideTimer) clearTimeout(noteHideTimer);
+    noteHideTimer = setTimeout(hideHoverNoteBox, 80);
+  }
+  function previewNoteBox(npill) {
+    if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
+    if (npill.classList.contains("pinned") || hoverNotePill === npill) return;
+    hideHoverNoteBox();
+    const nid = npill.dataset.note;
+    const note = SHORT_NOTES[nid];
+    if (!note) return;
+    const div = createNoteBoxEl(npill, nid, note);
+    if (!div) return;
     npill.classList.add("open");
     npill.textContent = "▾ " + note[0];
-    activeNotePill = npill;
-    activeNoteBox = div;
+    hoverNotePill = npill;
+    hoverNoteBox = div;
+  }
+  function togglePinNoteBox(npill) {
+    if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
+    const nid = npill.dataset.note;
+    const note = SHORT_NOTES[nid];
+    const lineEl = npill.closest(".code-line");
+    if (!note || !lineEl || !lineEl.parentElement) return;
+    const existing = lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(nid)}"]`);
+    if (npill.classList.contains("pinned")) {
+      if (existing) existing.remove();
+      npill.classList.remove("pinned", "open");
+      npill.textContent = "▸ " + note[0];
+      if (hoverNotePill === npill) { hoverNotePill = null; hoverNoteBox = null; }
+    } else {
+      if (!existing) createNoteBoxEl(npill, nid, note);
+      npill.classList.add("pinned", "open");
+      npill.textContent = "▾ " + note[0];
+      if (hoverNotePill === npill) { hoverNotePill = null; hoverNoteBox = null; }
+    }
   }
 
   document.addEventListener("mouseover", e => {
+    const dp = e.target.closest && e.target.closest(".note-pill[data-deep]");
+    if (dp) {
+      const fkey = dp.dataset.deep;
+      if (deepHideTimer) { clearTimeout(deepHideTimer); deepHideTimer = null; }
+      if (!deepPinned || currentDeepKey === fkey) {
+        if (currentDeepKey !== fkey || !document.body.classList.contains("split-open")) {
+          openDeepDive(fkey, false, false);
+        }
+      }
+      return;
+    }
     const npill = e.target.closest && e.target.closest(".note-pill[data-note]");
-    if (npill) { showNoteBox(npill); return; }
-    if (activeNoteBox && activeNoteBox.contains(e.target)) {
+    if (npill) { previewNoteBox(npill); return; }
+    if (hoverNoteBox && hoverNoteBox.contains(e.target)) {
       if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
       return;
     }
@@ -1720,9 +1816,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   });
   document.addEventListener("mousemove", e => { if (activeTok) moveTip(e); });
   document.addEventListener("mouseout", e => {
-    if (activeNotePill && (activeNotePill.contains(e.target) || (activeNoteBox && activeNoteBox.contains(e.target)))) {
+    const leftDp = e.target.closest && e.target.closest(".note-pill[data-deep]");
+    if (leftDp && !deepPinned && currentDeepKey === leftDp.dataset.deep) {
       const rt = e.relatedTarget;
-      if (!rt || (!activeNotePill.contains(rt) && !(activeNoteBox && activeNoteBox.contains(rt)))) {
+      if (!rt || (!leftDp.contains(rt) && !drawer.contains(rt))) {
+        scheduleCloseDeepDive();
+      }
+    }
+    if (hoverNotePill && (hoverNotePill.contains(e.target) || (hoverNoteBox && hoverNoteBox.contains(e.target)))) {
+      const rt = e.relatedTarget;
+      if (!rt || (!hoverNotePill.contains(rt) && !(hoverNoteBox && hoverNoteBox.contains(rt)))) {
         scheduleHideNoteBox();
       }
     }
@@ -1998,7 +2101,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           ta.focus();
           return;
         }
-        instr = `请把上方对话中的核心结论提炼精简后，以最合适的形式（如 inline_notes 行间精注、var_meta 变量悬浮、func_deep_dives 精讲或章节正文）写入电子书对应位置（${locationLabel}）。`;
+        instr = `请把上方对话中的核心结论提炼精简后，以最合适的形式（如 inline_notes 行间精注、var_meta 变量悬浮、func_deep_dives 函数精注或章节正文）写入电子书对应位置（${locationLabel}）。`;
       }
       const uDiv = document.createElement("div");
       uDiv.className = "qa-msg qa-msg-user";
@@ -2169,13 +2272,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         const [rel, ln] = op.key.split("::");
         const lineEl = document.getElementById(`L-${fileSlug(rel)}-${ln}`);
         if (lineEl) {
-          const lc = lineEl.querySelector(".lc");
-          if (lc && !lc.querySelector(".deep-pill")) {
+          if (!lineEl.querySelector(`.note-pill[data-deep="${CSS.escape(op.key)}"]`)) {
             createdPill = document.createElement("span");
-            createdPill.className = "deep-pill";
+            createdPill.className = "note-pill";
             createdPill.dataset.deep = op.key;
-            createdPill.textContent = "📖 精讲";
-            lc.appendChild(createdPill);
+            createdPill.textContent = "▸ " + deepPillLabel(op.key);
+            lineEl.appendChild(createdPill);
           }
           flashLine(lineEl);
         }
@@ -2198,9 +2300,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           const lines = cell.querySelectorAll(".code-line");
           const bodyHtml = op.body || "";
           const titleTxt = op.title || "补充精注";
-          const plainBody = bodyHtml.replace(/<[^>]+>/g, "").trim();
           const hasBlock = /<(?:table|ul|ol|p|div|br|pre|blockquote|h[1-6])\b/i.test(bodyHtml) || bodyHtml.includes("\\n");
-          const isShort = !hasBlock && plainBody.length <= 90;
+          const isShort = !hasBlock;
           for (const lineEl of lines) {
             const lc = lineEl.querySelector(".lc");
             if (lc && lc.textContent.includes(op.needle)) {
@@ -2740,8 +2841,8 @@ def cmd_index(args):
                     pills = sp.get("pills") or []
                     n_files = sum(len(ch.get("files") or []) for ch in (sp.get("chapters") or []))
                     n_funcs = len(sp.get("func_docs") or {})
-                    n_deep = len(sp.get("func_deep_dives") or {})
-                    stats_line = f"{n_files} 文件 · {n_funcs} 函数悬浮 · {n_deep} 精讲专栏 · {html_file.stat().st_size / 1024 / 1024:.2f} MiB"
+                    n_notes = sum(len(v) for v in (sp.get("inline_notes") or {}).values()) + len(sp.get("func_deep_dives") or {})
+                    stats_line = f"{n_files} 文件 · {n_funcs} 函数悬浮 · {n_notes} 精注 · {html_file.stat().st_size / 1024 / 1024:.2f} MiB"
                 except Exception:
                     pass
             pills_html = "".join(f'<span class="pill">{html.escape(p)}</span>' for p in pills[:5])
@@ -2818,7 +2919,7 @@ def cmd_index(args):
   <header>
     <span class="logo">📚 CODEBOOK · INTERACTIVE SOURCE READING</span>
     <h1>{html.escape(args.title)}</h1>
-    <p class="lead">全源码内嵌交互式精读电子书库 — 支持函数/Closure/变量悬浮注释与点击跳转、引用反查、并列精讲专栏与图解。克隆仓库后运行 <code>codebook.py serve</code> 还可开启本机 Copilot CLI 实时问答与在线改书。</p>
+    <p class="lead">全源码内嵌交互式精读电子书库 — 支持函数/Closure/变量悬浮注释与点击跳转、引用反查、交互式精注与图解。克隆仓库后运行 <code>codebook.py serve</code> 还可开启本机 Copilot CLI 实时问答与在线改书。</p>
   </header>
   <div class="grid">
     {"".join(cards) if cards else empty_html}
