@@ -266,6 +266,105 @@ def collect_var_defs(src_root: pathlib.Path, rels: list[str]):
     return file_var_defs, global_var_defs
 
 
+def _infer_expr_type(node: ast.AST) -> str:
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool):
+            return "bool (global)"
+        if isinstance(node.value, int):
+            return "int (global)"
+        if isinstance(node.value, float):
+            return "float (global)"
+        if isinstance(node.value, str):
+            return "str (global)"
+    if isinstance(node, ast.Tuple):
+        return "tuple (global)"
+    if isinstance(node, ast.List):
+        return "list (global)"
+    if isinstance(node, ast.Dict):
+        return "dict (global)"
+    if isinstance(node, ast.BinOp):
+        return "int (constexpr)"
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        if node.func.id in ("int", "float", "str", "bool", "dict", "list", "tuple"):
+            return f"{node.func.id} (global)"
+    return "global"
+
+
+def _extract_comment_for_line(lines: list[str], lineno: int) -> str:
+    """Return inline # comment on lineno, or contiguous preceding # comment lines."""
+    idx = lineno - 1
+    if 0 <= idx < len(lines) and "#" in lines[idx]:
+        # Ignore '#' inside quotes by simple check
+        code_part, _, cmt = lines[idx].partition("#")
+        if code_part.count('"') % 2 == 0 and code_part.count("'") % 2 == 0 and cmt.strip():
+            return cmt.strip()
+    above = []
+    j = idx - 1
+    while j >= 0 and lines[j].strip().startswith("#"):
+        txt = lines[j].strip().lstrip("#").strip()
+        if txt and not txt.startswith("----"):
+            above.append(txt)
+        j -= 1
+    if above:
+        above.reverse()
+        return " ".join(above)[:220]
+    return ""
+
+
+def collect_global_meta(src_root: pathlib.Path, rels: list[str]):
+    """Extract module-level global variable assignments, inferred types, and comments.
+    Returns:
+      file_globals: {rel: {name: {type, value, comment, def}}}
+      all_globals:  {name: {type, value, comment, def}}
+    """
+    file_globals = {}
+    all_globals = {}
+
+    def record(rel, lines, name, val_node, lineno, ann_str=""):
+        if name == "__all__":
+            return
+        try:
+            val_src = ast.unparse(val_node) if val_node is not None else ""
+        except Exception:
+            val_src = ""
+        if len(val_src) > 120:
+            val_src = val_src[:117] + "..."
+        vtype = ann_str or (_infer_expr_type(val_node) if val_node is not None else "global")
+        cmt = _extract_comment_for_line(lines, lineno)
+        entry = {"type": vtype, "value": val_src, "comment": cmt, "def": f"{rel}::{lineno}"}
+        file_globals.setdefault(rel, {})[name] = entry
+        if name not in all_globals:
+            all_globals[name] = entry
+
+    for rel in rels:
+        src = (src_root / rel).read_text(encoding="utf-8")
+        lines = src.splitlines()
+        try:
+            tree = ast.parse(src)
+        except SyntaxError:
+            continue
+        for stmt in tree.body:
+            if isinstance(stmt, ast.Assign):
+                for tgt in stmt.targets:
+                    if isinstance(tgt, ast.Name):
+                        record(rel, lines, tgt.id, stmt.value, stmt.lineno)
+                    elif isinstance(tgt, (ast.Tuple, ast.List)):
+                        rhs_elts = (
+                            stmt.value.elts
+                            if isinstance(stmt.value, (ast.Tuple, ast.List))
+                            and len(stmt.value.elts) == len(tgt.elts)
+                            else None
+                        )
+                        for idx, elt in enumerate(tgt.elts):
+                            if isinstance(elt, ast.Name):
+                                rnode = rhs_elts[idx] if rhs_elts is not None else stmt.value
+                                record(rel, lines, elt.id, rnode, stmt.lineno)
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                ann = ast.unparse(stmt.annotation) if stmt.annotation else ""
+                record(rel, lines, stmt.target.id, stmt.value, stmt.lineno, ann)
+    return file_globals, all_globals
+
+
 def extract_sources_from_html(html_path: pathlib.Path, dst_dir: pathlib.Path) -> list[str]:
     """Recover embedded Python source files from an existing codebook HTML into dst_dir."""
     text = html_path.read_text(encoding="utf-8")
@@ -363,6 +462,34 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         return ""
 
     file_var_defs, global_var_defs = collect_var_defs(src_root, all_rels)
+    file_globals, all_globals = collect_global_meta(src_root, all_rels)
+
+    # Enrich var_meta and file_var_overrides with AST-extracted module globals (type, value, def)
+    eff_var_meta = {k: list(v) for k, v in var_meta.items()}
+    eff_file_ovr = {rel: {k: list(v) for k, v in ovr.items()} for rel, ovr in file_var_overrides.items()}
+
+    def _enrich_entry(existing, g):
+        if existing is not None:
+            e = list(existing)
+            while len(e) < 4:
+                e.append(None)
+            e.append(g["value"])
+            e.append(f"global · {g['def']}")
+            return e
+        desc = g["comment"] or "模块级全局变量/常量。"
+        return [g["type"], "global", desc, None, g["value"], f"global · {g['def']}"]
+
+    for name, g in all_globals.items():
+        eff_var_meta[name] = _enrich_entry(eff_var_meta.get(name), g)
+    for rel, gmap in file_globals.items():
+        for name, g in gmap.items():
+            # Add file-specific override if this file defines a global that collides across files or has a file override
+            if (rel in eff_file_ovr and name in eff_file_ovr[rel]) or all_globals[name]["def"] != g["def"]:
+                base = eff_file_ovr.get(rel, {}).get(name) or var_meta.get(name)
+                eff_file_ovr.setdefault(rel, {})[name] = _enrich_entry(base, g)
+
+    var_meta = eff_var_meta
+    file_var_overrides = eff_file_ovr
 
     def resolve_var_def(rel_path, lineno, name):
         """Return 'rel::def_lineno' for a variable reference, or '' if already on its def line or unknown."""
@@ -905,6 +1032,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   .mod-tip .vt-name { color: #56d364; }
   .vt-badge { font-family: var(--font-mono); font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: #21262d; border: 1px solid #30363d; color: #d2a8ff; }
   .vt-shape { color: #7ee787; border-color: #238636; background: #12261e; }
+  .vt-assign {
+    margin: 5px 0 6px; padding: 4px 8px; border-radius: 5px;
+    background: #0d1117; border: 1px solid #30363d;
+    font-family: var(--font-mono); font-size: 11.5px; color: #f5c451;
+    overflow-x: auto; white-space: pre-wrap; word-break: break-all;
+  }
+  .vt-assign-k { color: #8b949e; margin-right: 6px; }
   .vt-desc { color: #d0d7de; margin-bottom: 4px; }
   .vt-desc code { background: #26303d; border-color: #364152; color: #a5d6ff; }
   .vt-svg { margin-top: 8px; border-top: 1px solid #30363d; background: #0d1117; border-radius: 6px; padding: 6px; }
@@ -1014,10 +1148,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   function showVarTip(tok, e) {
     const key = tok.dataset.v, meta = VAR_META[key];
     if (!meta) return;
-    const [vtype, vshape, vdesc, svgKey] = meta;
+    const [vtype, vshape, vdesc, svgKey, assignExpr, scopeTag] = meta;
     const disp = key.includes("::") ? key.split("::")[1] : key;
     tip.className = "";
-    let h = `<div class="vt-head"><span class="vt-name">${escHtml(disp)}</span><span class="vt-badge">${escHtml(vtype)}</span><span class="vt-badge vt-shape">${escHtml(vshape)}</span></div><div class="vt-desc">${escHtml(vdesc)}</div>`;
+    const shapeBadge = (vshape && vshape !== "global") ? `<span class="vt-badge vt-shape">${escHtml(vshape)}</span>` : "";
+    const scopeBadge = scopeTag ? `<span class="vt-badge" style="color:#f5c451;border-color:#5c4414;background:#2c220e;">${escHtml(scopeTag)}</span>` : "";
+    let h = `<div class="vt-head"><span class="vt-name">${escHtml(disp)}</span><span class="vt-badge">${escHtml(vtype)}</span>${shapeBadge}${scopeBadge}</div>`;
+    if (assignExpr) {
+      h += `<div class="vt-assign"><span class="vt-assign-k">赋值</span>= ${escHtml(assignExpr)}</div>`;
+    }
+    h += `<div class="vt-desc">${escHtml(vdesc)}</div>`;
     if (svgKey && LAYOUT_SVGS[svgKey]) h += `<div class="vt-svg">${LAYOUT_SVGS[svgKey]}</div>`;
     if (tok.dataset.def) {
       const [dr, dl] = tok.dataset.def.split("::");
