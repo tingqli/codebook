@@ -534,7 +534,7 @@ def extract_sources_from_html(html_path: pathlib.Path, dst_dir: pathlib.Path) ->
         r'.*?<div class="src-body">(.*?)</div>\s*</details>',
         re.S,
     )
-    line_re = re.compile(r'<span class="lc">(.*?)</span></div>')
+    line_re = re.compile(r'<span class="lc">(.*?)</span>(?:<span class="nb-inlay"[^>]*>.*?</span>)?</div>')
     deep_pill_re = re.compile(r'<span class="deep-pill"[^>]*>.*?</span>')
     tag_re = re.compile(r'<[^>]+>')
     rels = []
@@ -756,17 +756,30 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             out.append(html.escape(line[pos:]))
         return "".join(out)
 
+    _block_tag_re = re.compile(r"<(?:table|ul|ol|p|div|br|pre|blockquote|h[1-6])\b", re.I)
+    _strip_tag_re = re.compile(r"<[^>]+>")
+
+    def _is_short_inlay(ntitle: str, nbody: str, code_line: str) -> bool:
+        if "\n" in nbody or _block_tag_re.search(nbody):
+            return False
+        plain = _strip_tag_re.sub("", nbody).strip()
+        return (len(ntitle) + len(plain) <= 78) and (len(code_line) <= 95)
+
     def render_file(rel_path):
         lines = (src_root / rel_path).read_text(encoding="utf-8").splitlines()
         annots = inline_notes.get(rel_path, [])
         before_map = {}
+        inlay_map = {}
         used = set()
         for idx, line in enumerate(lines):
             for ai, entry in enumerate(annots):
                 needle, ntitle, nbody = entry[0], entry[1], entry[2]
                 if ai not in used and needle in line:
                     indent = len(line) - len(line.lstrip(" "))
-                    before_map.setdefault(idx, []).append((ntitle, nbody, indent))
+                    if idx not in inlay_map and _is_short_inlay(ntitle, nbody, line):
+                        inlay_map[idx] = (ntitle, nbody)
+                    else:
+                        before_map.setdefault(idx, []).append((ntitle, nbody, indent))
                     used.add(ai)
         for ai, entry in enumerate(annots):
             if ai not in used:
@@ -801,9 +814,16 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 if has_deep
                 else ""
             )
+            inlay_html = ""
+            if (i - 1) in inlay_map:
+                stats["notes"] += 1
+                ititle, ibody = inlay_map[i - 1]
+                inlay_html = (
+                    f'<span class="nb-inlay"><span class="nb-inlay-t">// {html.escape(ititle)}：</span>{ibody}</span>'
+                )
             ask_btn = f'<span class="ask-line-btn" data-ask-line="{html.escape(rel_path)}::{i}" title="在此行插入 Copilot 问答">💬</span>'
             rows_html.append(
-                f'<div class="code-line" id="L-{fslug}-{i}">{ask_btn}<span class="ln">{i}</span>{fbadge}<span class="lc">{hl}{deep_pill}</span></div>'
+                f'<div class="code-line" id="L-{fslug}-{i}">{ask_btn}<span class="ln">{i}</span>{fbadge}<span class="lc">{hl}{deep_pill}</span>{inlay_html}</div>'
             )
 
         mod_badge = (
@@ -1134,7 +1154,17 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   .fdoc-pad { display: inline-block; width: 18px; flex-shrink: 0; }
   .fdoc-pin { display: inline-block; width: 18px; flex-shrink: 0; text-align: center; color: #d2a8ff; font-weight: 700; font-style: italic; font-size: 11.5px; cursor: pointer; opacity: 0.82; user-select: none; }
   .fdoc-pin:hover { opacity: 1; color: #e9d5ff; }
-  .lc { flex: 1; }
+  .lc { flex: 0 0 auto; }
+  .nb-inlay {
+    margin-left: 18px; font-family: var(--font-sans); font-size: 11.8px; color: #7e9bb8;
+    opacity: 0.92; user-select: none; white-space: nowrap;
+  }
+  .nb-inlay-t { color: #58a6ff; font-weight: 600; }
+  .nb-inlay code {
+    background: rgba(56, 139, 253, 0.14); border: none; color: #9ecbff;
+    padding: 0 4px; border-radius: 3px; font-size: 0.92em;
+  }
+  body.hide-annots .nb-inlay { display: none; }
   .vtok { border-bottom: 1px dotted rgba(139, 148, 158, 0.50); cursor: help; border-radius: 2px; transition: background 0.12s; }
   .vtok[data-def] { cursor: pointer; }
   .vtok:hover { background: rgba(88, 166, 255, 0.22); border-bottom-color: #58a6ff; }
@@ -2106,18 +2136,31 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         const cell = document.getElementById(fileSlug(op.file));
         if (cell) {
           const lines = cell.querySelectorAll(".code-line");
+          const bodyHtml = op.body || "";
+          const titleTxt = op.title || "补充精注";
+          const plainBody = bodyHtml.replace(/<[^>]+>/g, "").trim();
+          const hasBlock = /<(?:table|ul|ol|p|div|br|pre|blockquote|h[1-6])\b/i.test(bodyHtml) || bodyHtml.includes("\\n");
           for (const lineEl of lines) {
             const lc = lineEl.querySelector(".lc");
             if (lc && lc.textContent.includes(op.needle)) {
               const rawTxt = lc.textContent;
-              const indent = rawTxt.length - rawTxt.trimStart().length;
-              const div = document.createElement("div");
-              div.className = "nb-annot";
-              div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
-              div.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(op.title || "补充精注")}：</span>${op.body || ""}`;
-              lineEl.insertAdjacentElement("beforebegin", div);
-              flashLine(lineEl);
-              undoFns.push(() => div.remove());
+              if (!hasBlock && !lineEl.querySelector(".nb-inlay") && (titleTxt.length + plainBody.length <= 78) && rawTxt.length <= 95) {
+                const sp = document.createElement("span");
+                sp.className = "nb-inlay";
+                sp.innerHTML = `<span class="nb-inlay-t">// ${escHtml(titleTxt)}：</span>${bodyHtml}`;
+                lineEl.appendChild(sp);
+                flashLine(lineEl);
+                undoFns.push(() => sp.remove());
+              } else {
+                const indent = rawTxt.length - rawTxt.trimStart().length;
+                const div = document.createElement("div");
+                div.className = "nb-annot";
+                div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
+                div.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(titleTxt)}：</span>${bodyHtml}`;
+                lineEl.insertAdjacentElement("beforebegin", div);
+                flashLine(lineEl);
+                undoFns.push(() => div.remove());
+              }
               count++;
               break;
             }
