@@ -1923,6 +1923,129 @@ def cmd_serve(args):
         print("\nStopped.")
 
 
+def cmd_index(args):
+    """Scan books/* and generate a clean GitHub Pages landing page (index.html)."""
+    books_dir = pathlib.Path(args.books_dir).resolve()
+    out_path = pathlib.Path(args.out).resolve()
+    base_dir = out_path.parent
+    cards = []
+    if books_dir.is_dir():
+        for sub in sorted(p for p in books_dir.iterdir() if p.is_dir()):
+            htmls = sorted(sub.glob("*.html"))
+            if not htmls:
+                continue
+            html_file = htmls[0]
+            rel_href = os.path.relpath(html_file, base_dir).replace(os.sep, "/")
+            spec_file = sub / "spec.json"
+            title = sub.name
+            badge = "Codebook"
+            desc = ""
+            pills = []
+            stats_line = f"{html_file.stat().st_size / 1024:.0f} KiB"
+            if spec_file.is_file():
+                try:
+                    sp = json.loads(spec_file.read_text(encoding="utf-8"))
+                    title = sp.get("title") or title
+                    badge = sp.get("hero_badge") or badge
+                    desc = re.sub(r"<[^>]+>", "", sp.get("hero_desc") or "").strip()
+                    pills = sp.get("pills") or []
+                    n_files = sum(len(ch.get("files") or []) for ch in (sp.get("chapters") or []))
+                    n_funcs = len(sp.get("func_docs") or {})
+                    n_deep = len(sp.get("func_deep_dives") or {})
+                    stats_line = f"{n_files} 文件 · {n_funcs} 函数悬浮 · {n_deep} 精讲专栏 · {html_file.stat().st_size / 1024 / 1024:.2f} MiB"
+                except Exception:
+                    pass
+            pills_html = "".join(f'<span class="pill">{html.escape(p)}</span>' for p in pills[:5])
+            cards.append(f"""
+            <a class="book-card" href="{html.escape(rel_href)}">
+              <div class="card-top">
+                <span class="badge">{html.escape(badge)}</span>
+                <span class="stats">{html.escape(stats_line)}</span>
+              </div>
+              <h2>{html.escape(title)}</h2>
+              <p>{html.escape(desc[:220])}</p>
+              <div class="pills">{pills_html}</div>
+              <div class="card-cta">📖 开始在线阅读 →</div>
+            </a>""")
+
+    empty_html = '<div class="empty">暂无电子书，请将生成的电子书放入 <code>books/&lt;name&gt;/</code> 后重新运行 <code>codebook.py index</code>。</div>'
+    page = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{html.escape(args.title)}</title>
+<style>
+  :root {{
+    --bg: #0d1117; --bg-card: #161b22; --bg-soft: #1c2430;
+    --text: #e6edf3; --muted: #8b949e; --border: #30363d;
+    --accent: #58a6ff; --accent-soft: #1b2f4a;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{
+    margin: 0; font-family: var(--font-sans); background: var(--bg); color: var(--text);
+    line-height: 1.65; min-height: 100vh;
+  }}
+  .wrap {{ max-width: 960px; margin: 0 auto; padding: 48px 24px 80px; }}
+  header {{
+    margin-bottom: 34px; padding-bottom: 24px; border-bottom: 1px solid var(--border);
+  }}
+  .logo {{
+    display: inline-block; font-family: var(--font-mono); font-size: 12px; font-weight: 700;
+    color: var(--accent); background: var(--accent-soft); padding: 3px 10px;
+    border-radius: 999px; margin-bottom: 10px;
+  }}
+  h1 {{ margin: 0 0 8px; font-size: 30px; letter-spacing: -0.02em; }}
+  .lead {{ margin: 0; color: var(--muted); font-size: 15px; }}
+  .grid {{ display: grid; grid-template-columns: 1fr; gap: 18px; }}
+  a.book-card {{
+    display: block; text-decoration: none; color: inherit;
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 22px 24px; transition: border-color 0.16s, transform 0.16s, box-shadow 0.16s;
+  }}
+  a.book-card:hover {{
+    border-color: var(--accent); transform: translateY(-2px);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  }}
+  .card-top {{ display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }}
+  .badge {{ font-family: var(--font-mono); font-size: 11.5px; color: #7ee787; background: #12261e; border: 1px solid #238636; padding: 2px 9px; border-radius: 999px; }}
+  .stats {{ font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); }}
+  .book-card h2 {{ margin: 4px 0 8px; font-size: 20px; color: var(--text); }}
+  .book-card p {{ margin: 0 0 12px; font-size: 14px; color: var(--muted); }}
+  .pills {{ display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }}
+  .pill {{ font-family: var(--font-mono); font-size: 11px; background: var(--bg-soft); border: 1px solid var(--border); color: #c9d1d9; padding: 2px 8px; border-radius: 999px; }}
+  .card-cta {{ font-size: 13.5px; font-weight: 600; color: var(--accent); }}
+  .empty {{ padding: 24px; border: 1px dashed var(--border); border-radius: 10px; color: var(--muted); }}
+  footer {{ margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }}
+  footer a {{ color: var(--accent); text-decoration: none; }}
+  footer a:hover {{ text-decoration: underline; }}
+  code {{ font-family: var(--font-mono); background: var(--bg-soft); padding: 1px 5px; border-radius: 4px; }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="logo">📚 CODEBOOK · INTERACTIVE SOURCE READING</span>
+    <h1>{html.escape(args.title)}</h1>
+    <p class="lead">全源码内嵌交互式精读电子书库 — 支持函数/Closure/变量悬浮注释与点击跳转、引用反查、并列精讲专栏与图解。克隆仓库后运行 <code>codebook.py serve</code> 还可开启本机 Copilot CLI 实时问答与在线改书。</p>
+  </header>
+  <div class="grid">
+    {"".join(cards) if cards else empty_html}
+  </div>
+  <footer>
+    <span>Powered by <a href="https://github.com/tingqli/codebook" target="_blank" rel="noopener">tingqli/codebook</a></span>
+    <span>在线版为纯静态模式；克隆后运行 <code>codebook.py serve</code> 解锁 Copilot 实时问答与改书</span>
+  </footer>
+</div>
+</body>
+</html>
+"""
+    out_path.write_text(page, encoding="utf-8")
+    print(f"Generated index {out_path} ({len(cards)} book(s))")
+
+
 def main():
     ap = argparse.ArgumentParser(prog="codebook.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1951,6 +2074,12 @@ def main():
     p_srv.add_argument("--port", type=int, default=8080, help="Bind port (default: 8080)")
     p_srv.add_argument("--model", default="", help="Optional --model passed to copilot CLI")
     p_srv.set_defaults(func=cmd_serve)
+
+    p_idx = sub.add_parser("index", help="Generate GitHub Pages index.html from books/*")
+    p_idx.add_argument("--books-dir", default="books", help="Directory containing book subdirectories (default: books)")
+    p_idx.add_argument("--out", default="index.html", help="Output index HTML path (default: index.html)")
+    p_idx.add_argument("--title", default="Codebook · 源码精读电子书库", help="Landing page title")
+    p_idx.set_defaults(func=cmd_index)
 
     args = ap.parse_args()
     args.func(args)
