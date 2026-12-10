@@ -1,0 +1,11 @@
+{
+  "name": "codebook",
+  "version": "1.0.0",
+  "description": "Generate and interactively refine self-contained, offline HTML source-code reading books with embedded source, sleek inline notes, unified hover docs & click-to-jump for all functions/closures/variables, side-by-side deep dives, architecture/GEMM SVG diagrams, and live Copilot CLI Q&A + editing.",
+  "author": {
+    "name": "tingqli"
+  },
+  "skills": [
+    "skills/codebook"
+  ]
+}
