@@ -1914,12 +1914,14 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           bDiv.className = "qa-msg qa-msg-err";
           bDiv.textContent = "⚠️ 写入失败（已自动保持原书不变）：" + (data.error || ("HTTP " + r.status));
         } else {
-          bDiv.innerHTML = renderMd(data.reply || "已完成更新并重新生成电子书。");
-          const relBtn = document.createElement("button");
-          relBtn.className = "qa-reload-btn";
-          relBtn.textContent = "🔄 电子书已重新生成 · 点击刷新查看最新内容";
-          relBtn.onclick = () => location.reload();
-          bDiv.appendChild(relBtn);
+          const applied = applyLiveOps(data.ops || []);
+          bDiv.innerHTML = renderMd(data.reply || "已完成更新。");
+          const badge = document.createElement("div");
+          badge.style.cssText = "margin-top:8px;font-size:11.8px;color:#7ee787;font-family:var(--font-mono);";
+          badge.textContent = applied > 0
+            ? `⚡ 已实时热更新 ${applied} 处到当前页面（无需刷新，后台已持久化到 HTML）`
+            : "✓ 已更新 spec.json（后台已持久化到 HTML）";
+          bDiv.appendChild(badge);
         }
       } catch (err) {
         bDiv.className = "qa-msg qa-msg-err";
@@ -1937,6 +1939,107 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     });
     if (copilotStatus.available) ta.focus();
     return box;
+  }
+
+  function applyLiveOps(ops) {
+    let count = 0;
+    for (const op of ops) {
+      if (!op || !op.op) continue;
+      if (op.op === "set_var_meta" && op.name && Array.isArray(op.entry)) {
+        const key = op.file ? `${op.file}::${op.name}` : op.name;
+        const old = VAR_META[key] || VAR_META[op.name];
+        const merged = [...op.entry];
+        while (merged.length < 4) merged.push(null);
+        if (old && old[4] && !merged[4]) merged[4] = old[4];
+        if (old && old[5] && !merged[5]) merged[5] = old[5];
+        VAR_META[key] = merged;
+        // Upgrade matching jtok tokens in the DOM to vtok so hover works immediately
+        const scope = op.file ? document.getElementById(fileSlug(op.file)) : document;
+        if (scope) {
+          scope.querySelectorAll(".jtok, .vtok").forEach(el => {
+            if (el.textContent === op.name) {
+              el.classList.remove("jtok");
+              el.classList.add("vtok");
+              if (merged[3]) el.classList.add("has-svg");
+              el.dataset.v = key;
+            }
+          });
+        }
+        count++;
+      } else if (op.op === "set_func_doc" && op.key) {
+        const cur = FUNC_DOCS[op.key] || { qname: op.key, kind: "def", summary: "", params: [], ret: "" };
+        if (op.summary) cur.summary = op.summary;
+        if (op.ret !== undefined) cur.ret = op.ret;
+        if (Array.isArray(op.params)) cur.params = op.params;
+        FUNC_DOCS[op.key] = cur;
+        count++;
+      } else if (op.op === "set_deep_dive" && op.key) {
+        const cur = FUNC_DEEP[op.key] || { title: op.title || op.key, subtitle: op.subtitle || "", html: "" };
+        if (op.title) cur.title = op.title;
+        if (op.subtitle) cur.subtitle = op.subtitle;
+        cur.html = op.mode === "append" ? (cur.html + "\\n" + (op.html || "")) : (op.html || cur.html);
+        FUNC_DEEP[op.key] = cur;
+        const [rel, ln] = op.key.split("::");
+        const lineEl = document.getElementById(`L-${fileSlug(rel)}-${ln}`);
+        if (lineEl) {
+          const lc = lineEl.querySelector(".lc");
+          if (lc && !lc.querySelector(".deep-pill")) {
+            const pill = document.createElement("span");
+            pill.className = "deep-pill";
+            pill.dataset.deep = op.key;
+            pill.textContent = "📖 精讲";
+            lc.appendChild(pill);
+          }
+          flashLine(lineEl);
+        }
+        if (currentDeepKey === op.key) {
+          drawerTitle.textContent = cur.title;
+          drawerBody.innerHTML = cur.html;
+        }
+        count++;
+      } else if (op.op === "add_inline_note" && op.file && op.needle) {
+        const cell = document.getElementById(fileSlug(op.file));
+        if (cell) {
+          const lines = cell.querySelectorAll(".code-line");
+          for (const lineEl of lines) {
+            const lc = lineEl.querySelector(".lc");
+            if (lc && lc.textContent.includes(op.needle)) {
+              const rawTxt = lc.textContent;
+              const indent = rawTxt.length - rawTxt.trimStart().length;
+              const div = document.createElement("div");
+              div.className = "nb-annot";
+              div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
+              div.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(op.title || "补充精注")}：</span>${op.body || ""}`;
+              lineEl.insertAdjacentElement("beforebegin", div);
+              flashLine(lineEl);
+              count++;
+              break;
+            }
+          }
+        }
+      } else if (op.op === "append_principles" && op.html) {
+        const sec = document.getElementById("principles");
+        if (sec) {
+          const wrap = document.createElement("div");
+          wrap.innerHTML = op.html;
+          sec.appendChild(wrap);
+          flashLine(wrap);
+          count++;
+        }
+      } else if (op.op === "append_chapter_intro" && op.chapter_id && op.html) {
+        const sec = document.getElementById(op.chapter_id);
+        if (sec) {
+          const srcHead = sec.querySelector(".src-section-title");
+          const wrap = document.createElement("div");
+          wrap.innerHTML = op.html;
+          if (srcHead) srcHead.insertAdjacentElement("beforebegin", wrap);
+          else sec.appendChild(wrap);
+          flashLine(wrap);
+          count++;
+        }
+      }
+    }
+    return count;
   }
 
   function openCodeQA(key, lineEl) {
@@ -2016,6 +2119,87 @@ def detect_default_model() -> str:
     return "default"
 
 
+def _extract_json_object(text: str) -> dict:
+    """Extract a JSON object from LLM output (with or without ```json fences)."""
+    s = text.strip()
+    m = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", s)
+    if m:
+        return json.loads(m.group(1))
+    start = s.find("{")
+    end = s.rfind("}")
+    if start != -1 and end > start:
+        return json.loads(s[start : end + 1])
+    return json.loads(s)
+
+
+def apply_spec_ops(spec: dict, ops: list) -> int:
+    """Apply structured patch operations directly to spec dict in memory."""
+    applied = 0
+    for op in ops:
+        if not isinstance(op, dict):
+            continue
+        kind = op.get("op")
+        if kind == "add_inline_note":
+            rel, needle, title, body = op.get("file"), op.get("needle"), op.get("title", "精注"), op.get("body", "")
+            if rel and needle and body:
+                notes = spec.setdefault("inline_notes", {}).setdefault(rel, [])
+                if not any(n[0] == needle and n[1] == title for n in notes):
+                    notes.append([needle, title, body])
+                    applied += 1
+        elif kind == "set_var_meta":
+            name, entry = op.get("name"), op.get("entry")
+            if name and isinstance(entry, list) and len(entry) >= 3:
+                e = list(entry[:4])
+                while len(e) < 4:
+                    e.append(None)
+                if op.get("file"):
+                    spec.setdefault("file_var_overrides", {}).setdefault(op["file"], {})[name] = e
+                else:
+                    spec.setdefault("var_meta", {})[name] = e
+                applied += 1
+        elif kind == "set_func_doc":
+            key = op.get("key")
+            if key and "::" in key:
+                fd = spec.setdefault("func_docs", {}).setdefault(
+                    key, {"qname": key, "kind": "def", "summary": "", "params": [], "ret": ""}
+                )
+                if op.get("summary"):
+                    fd["summary"] = op["summary"]
+                if "ret" in op and op["ret"] is not None:
+                    fd["ret"] = op["ret"]
+                if isinstance(op.get("params"), list):
+                    fd["params"] = op["params"]
+                applied += 1
+        elif kind == "set_deep_dive":
+            key = op.get("key")
+            if key and "::" in key and op.get("html"):
+                dd = spec.setdefault("func_deep_dives", {}).setdefault(
+                    key, {"title": op.get("title", key), "subtitle": op.get("subtitle", ""), "html": ""}
+                )
+                if op.get("title"):
+                    dd["title"] = op["title"]
+                if op.get("subtitle"):
+                    dd["subtitle"] = op["subtitle"]
+                if op.get("mode") == "append" and dd.get("html"):
+                    dd["html"] = dd["html"] + "\n" + op["html"]
+                else:
+                    dd["html"] = op["html"]
+                applied += 1
+        elif kind == "append_principles":
+            if op.get("html"):
+                spec["principles_html"] = (spec.get("principles_html") or "") + "\n" + op["html"]
+                applied += 1
+        elif kind == "append_chapter_intro":
+            cid, html_s = op.get("chapter_id"), op.get("html")
+            if cid and html_s:
+                for ch in spec.get("chapters") or []:
+                    if ch.get("id") == cid:
+                        ch["intro_html"] = (ch.get("intro_html") or "") + "\n" + html_s
+                        applied += 1
+                        break
+    return applied
+
+
 def cmd_serve(args):
     book_path = pathlib.Path(args.book).resolve()
     if not book_path.is_file():
@@ -2030,19 +2214,35 @@ def cmd_serve(args):
     model = args.model
     active_model = model or detect_default_model()
     edit_lock = threading.Lock()
-    script_path = pathlib.Path(__file__).resolve()
+    render_lock = threading.Lock()
 
     # If --src is not provided, extract embedded .py sources from book_path into a temp dir
     # so Copilot CLI always has clean read-only access to the full source tree (e.g. small_m.py).
     tmp_src_ctx = None
     if src_dir and src_dir.exists():
-        effective_src = src_dir if src_dir.is_dir() else src_dir.parent
+        effective_src, all_rels = collect_python_files(src_dir, args.follow_imports)
         src_origin = str(effective_src)
     else:
         tmp_src_ctx = tempfile.TemporaryDirectory(prefix="codebook_serve_src_")
         effective_src = pathlib.Path(tmp_src_ctx.name)
-        extracted = extract_sources_from_html(book_path, effective_src)
-        src_origin = f"extracted {len(extracted)} files from {book_path.name}"
+        all_rels = extract_sources_from_html(book_path, effective_src)
+        src_origin = f"extracted {len(all_rels)} files from {book_path.name}"
+
+    def persist_html_async():
+        def _run():
+            with render_lock:
+                try:
+                    ns = argparse.Namespace(
+                        spec=str(spec_path),
+                        out=str(book_path),
+                        strict=False,
+                        follow_imports=args.follow_imports,
+                    )
+                    _render_with_root(ns, effective_src, all_rels)
+                except Exception as exc:
+                    sys.stderr.write(f"[codebook] background render failed: {exc}\n")
+
+        threading.Thread(target=_run, daemon=True).start()
 
     def build_prompt(location: str, context: str, messages: list) -> str:
         src_hint = (
@@ -2063,30 +2263,30 @@ def cmd_serve(args):
         parts.append("\n请直接给出助手对最后一轮读者问题的中文回答：")
         return "\n".join(parts)
 
-    def build_edit_prompt(location: str, context: str, messages: list, instruction: str) -> str:
+    def build_edit_prompt(location: str, context: str, messages: list, instruction: str, spec_meta: dict) -> str:
         parts = [
-            f"你正在帮读者直接更新电子书配置文件：{spec_path}",
-            "严格安全约束：",
-            f"1) 你**只能修改** `{spec_path}` 这一个 JSON 文件，绝对不要修改任何源码文件或 HTML 文件（HTML 会由后端自动重新渲染）。",
-            "2) 必须保持 JSON 格式严格合法（UTF-8，不破坏现有字段）。建议用 python3 脚本读取、精准增量修改并写回该 JSON。",
-            "3) `spec.json` 的主要可编辑字段：",
-            "   - `inline_notes`: `{rel_path: [[exact_line_substring, 短标题, 精炼HTML中文注解], ...]}`（行间精注，exact_line_substring 必须是该文件目标行的唯一子串）",
-            "   - `var_meta`: `{var_name: [type, shape, desc, svg_key_or_null]}`（变量悬浮卡片）",
-            "   - `func_docs`: `{\"rel::lineno\": {qname, kind, summary, params, ret}}`（函数悬浮中文说明）",
-            "   - `func_deep_dives`: `{\"rel::lineno\": {title, subtitle, html}}`（复杂函数右侧并列精讲专栏）",
-            "   - `principles_html`: 全局原理章节 HTML 字符串",
-            "   - `chapters`: 章节列表（每章含 `id, num, title, files, intro_html`）",
-            f"\n【当前阅读位置】{location}",
+            "你是一个极速电子书 Patch 生成器。**不要调用任何写文件或 shell 工具**，直接只输出一个合法 JSON 对象（不要输出多余解释）：",
+            '格式：{"ops": [...], "summary": "简短中文总结修改了什么"}',
+            "支持的 op 类型（可组合多个）：",
+            '1. {"op":"add_inline_note","file":"相对.py路径","needle":"目标行上的精确唯一子串","title":"短标题","body":"简短HTML中文精注"}',
+            '2. {"op":"set_var_meta","name":"变量名","file":null,"entry":["类型","形状/范围","中文含义",null]}',
+            '3. {"op":"set_func_doc","key":"相对.py路径::定义行号","summary":"中文功能说明","ret":"返回值(可选)"}',
+            '4. {"op":"set_deep_dive","key":"相对.py路径::定义行号","title":"标题","subtitle":"副标题","html":"HTML内容","mode":"append或replace"}',
+            '5. {"op":"append_principles","html":"追加到全局原理章节的HTML"}',
+            '6. {"op":"append_chapter_intro","chapter_id":"ch1..chN","html":"追加到对应章节引言的HTML"}',
+            f"\n【可用文件】{', '.join(spec_meta['files'])}",
+            f"【可用章节】{', '.join(spec_meta['chapters'])}",
+            f"【当前阅读位置】{location}",
         ]
         if context:
             parts.append(f"\n【局部上下文】\n{context[:3000]}")
         if messages:
             parts.append("\n【刚才的讨论历史】")
-            for m in messages[-10:]:
+            for m in messages[-8:]:
                 role = "读者" if m.get("role") == "user" else "助手"
                 parts.append(f"{role}：{m.get('text', '')}")
         parts.append(f"\n【读者的修改指令】\n{instruction}")
-        parts.append("\n请完成对 spec.json 的精准更新，并用简短中文总结你修改了哪个字段及内容：")
+        parts.append("\n请直接输出 JSON Patch：")
         return "\n".join(parts)
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -2176,11 +2376,11 @@ def cmd_serve(args):
                     self._send_json(200, {"ok": True, "reply": reply})
                     return
 
-                # /api/edit — Copilot updates spec.json, backend validates & re-renders book.html
+                # /api/edit — Fast single-turn JSON Patch + instant browser hot-update + async HTML persist
                 if not can_edit:
                     self._send_json(400, {
                         "ok": False,
-                        "error": "未开启改书模式：请在启动 serve 时同时传入 --spec <spec.json> 与 --src <src_dir>。",
+                        "error": "未开启改书模式：请在启动 serve 时传入 --spec <spec.json>。",
                     })
                     return
                 instruction = (body.get("instruction") or "").strip()
@@ -2188,56 +2388,52 @@ def cmd_serve(args):
                     self._send_json(400, {"ok": False, "error": "修改指令不能为空"})
                     return
                 with edit_lock:
-                    orig_bytes = spec_path.read_bytes()
+                    spec_obj = json.loads(spec_path.read_text(encoding="utf-8"))
+                    spec_meta = {
+                        "files": all_rels,
+                        "chapters": [f"{c['id']}({c['title']})" for c in (spec_obj.get("chapters") or [])],
+                    }
                     prompt = build_edit_prompt(
                         body.get("location", ""),
                         body.get("context", ""),
                         body.get("messages") or [],
                         instruction,
+                        spec_meta,
                     )
                     cmd = [
                         copilot_bin, "-p", prompt, "-s",
                         "--no-ask-user", "--no-color", "--no-auto-update",
-                        "--allow-all-tools",
-                        "--add-dir", str(spec_path.parent),
+                        "--deny-tool=write",
+                        "--deny-tool=shell",
+                        "--allow-tool=read",
                         "--add-dir", str(effective_src),
                     ]
                     if model:
                         cmd += ["--model", model]
-                    proc = subprocess.run(cmd, cwd=str(spec_path.parent), capture_output=True, text=True, timeout=180)
-                    reply = (proc.stdout or "").strip()
+                    proc = subprocess.run(cmd, cwd=str(effective_src), capture_output=True, text=True, timeout=120)
+                    raw_out = (proc.stdout or "").strip()
                     err = (proc.stderr or "").strip()
-                    if proc.returncode != 0:
-                        spec_path.write_bytes(orig_bytes)
-                        self._send_json(502, {"ok": False, "error": (err or reply or f"exit {proc.returncode}")[:600]})
+                    if proc.returncode != 0 or not raw_out:
+                        self._send_json(502, {"ok": False, "error": (err or raw_out or f"exit {proc.returncode}")[:600]})
                         return
-                    # Validate updated JSON
                     try:
-                        new_bytes = spec_path.read_bytes()
-                        json.loads(new_bytes.decode("utf-8"))
-                    except Exception as jexc:
-                        spec_path.write_bytes(orig_bytes)
-                        self._send_json(500, {"ok": False, "error": f"spec.json 校验失败（已回滚）：{jexc}"})
+                        patch = _extract_json_object(raw_out)
+                        ops = patch.get("ops") or []
+                        summary = patch.get("summary") or "已完成热更新。"
+                    except Exception as pexc:
+                        self._send_json(502, {"ok": False, "error": f"未能解析 Copilot 返回的 JSON Patch：{pexc} | 原始输出：{raw_out[:240]}"})
                         return
-                    # Re-render HTML (using --src if available, else extracting embedded sources from book_path)
-                    ren_cmd = [sys.executable, str(script_path), "render"]
-                    if src_dir and src_dir.exists():
-                        ren_cmd += ["--src", str(src_dir)]
-                        if args.follow_imports:
-                            ren_cmd.append("--follow-imports")
-                    else:
-                        ren_cmd += ["--from-html", str(book_path)]
-                    ren_cmd += ["--spec", str(spec_path), "--out", str(book_path)]
-                    rproc = subprocess.run(ren_cmd, capture_output=True, text=True, timeout=60)
-                    if rproc.returncode != 0:
-                        spec_path.write_bytes(orig_bytes)
-                        self._send_json(500, {"ok": False, "error": f"重新渲染 HTML 失败（已回滚）：{(rproc.stderr or rproc.stdout)[:500]}"})
+                    applied = apply_spec_ops(spec_obj, ops)
+                    if applied == 0:
+                        self._send_json(200, {"ok": True, "updated": False, "ops": [], "reply": summary + "（未产生实际变更）"})
                         return
+                    spec_path.write_text(json.dumps(spec_obj, ensure_ascii=False), encoding="utf-8")
+                    persist_html_async()
                     self._send_json(200, {
                         "ok": True,
-                        "updated": new_bytes != orig_bytes,
-                        "reply": reply or "已更新 spec.json 并重新渲染电子书。",
-                        "render_log": (rproc.stdout or "").strip(),
+                        "updated": True,
+                        "ops": ops,
+                        "reply": summary,
                     })
             except subprocess.TimeoutExpired:
                 self._send_json(504, {"ok": False, "error": "Copilot CLI 响应超时（>180s），请精简指令后重试。"})

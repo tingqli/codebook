@@ -2120,12 +2120,14 @@
           bDiv.className = "qa-msg qa-msg-err";
           bDiv.textContent = "⚠️ 写入失败（已自动保持原书不变）：" + (data.error || ("HTTP " + r.status));
         } else {
-          bDiv.innerHTML = renderMd(data.reply || "已完成更新并重新生成电子书。");
-          const relBtn = document.createElement("button");
-          relBtn.className = "qa-reload-btn";
-          relBtn.textContent = "🔄 电子书已重新生成 · 点击刷新查看最新内容";
-          relBtn.onclick = () => location.reload();
-          bDiv.appendChild(relBtn);
+          const applied = applyLiveOps(data.ops || []);
+          bDiv.innerHTML = renderMd(data.reply || "已完成更新。");
+          const badge = document.createElement("div");
+          badge.style.cssText = "margin-top:8px;font-size:11.8px;color:#7ee787;font-family:var(--font-mono);";
+          badge.textContent = applied > 0
+            ? `⚡ 已实时热更新 ${applied} 处到当前页面（无需刷新，后台已持久化到 HTML）`
+            : "✓ 已更新 spec.json（后台已持久化到 HTML）";
+          bDiv.appendChild(badge);
         }
       } catch (err) {
         bDiv.className = "qa-msg qa-msg-err";
@@ -2143,6 +2145,107 @@
     });
     if (copilotStatus.available) ta.focus();
     return box;
+  }
+
+  function applyLiveOps(ops) {
+    let count = 0;
+    for (const op of ops) {
+      if (!op || !op.op) continue;
+      if (op.op === "set_var_meta" && op.name && Array.isArray(op.entry)) {
+        const key = op.file ? `${op.file}::${op.name}` : op.name;
+        const old = VAR_META[key] || VAR_META[op.name];
+        const merged = [...op.entry];
+        while (merged.length < 4) merged.push(null);
+        if (old && old[4] && !merged[4]) merged[4] = old[4];
+        if (old && old[5] && !merged[5]) merged[5] = old[5];
+        VAR_META[key] = merged;
+        // Upgrade matching jtok tokens in the DOM to vtok so hover works immediately
+        const scope = op.file ? document.getElementById(fileSlug(op.file)) : document;
+        if (scope) {
+          scope.querySelectorAll(".jtok, .vtok").forEach(el => {
+            if (el.textContent === op.name) {
+              el.classList.remove("jtok");
+              el.classList.add("vtok");
+              if (merged[3]) el.classList.add("has-svg");
+              el.dataset.v = key;
+            }
+          });
+        }
+        count++;
+      } else if (op.op === "set_func_doc" && op.key) {
+        const cur = FUNC_DOCS[op.key] || { qname: op.key, kind: "def", summary: "", params: [], ret: "" };
+        if (op.summary) cur.summary = op.summary;
+        if (op.ret !== undefined) cur.ret = op.ret;
+        if (Array.isArray(op.params)) cur.params = op.params;
+        FUNC_DOCS[op.key] = cur;
+        count++;
+      } else if (op.op === "set_deep_dive" && op.key) {
+        const cur = FUNC_DEEP[op.key] || { title: op.title || op.key, subtitle: op.subtitle || "", html: "" };
+        if (op.title) cur.title = op.title;
+        if (op.subtitle) cur.subtitle = op.subtitle;
+        cur.html = op.mode === "append" ? (cur.html + "\n" + (op.html || "")) : (op.html || cur.html);
+        FUNC_DEEP[op.key] = cur;
+        const [rel, ln] = op.key.split("::");
+        const lineEl = document.getElementById(`L-${fileSlug(rel)}-${ln}`);
+        if (lineEl) {
+          const lc = lineEl.querySelector(".lc");
+          if (lc && !lc.querySelector(".deep-pill")) {
+            const pill = document.createElement("span");
+            pill.className = "deep-pill";
+            pill.dataset.deep = op.key;
+            pill.textContent = "📖 精讲";
+            lc.appendChild(pill);
+          }
+          flashLine(lineEl);
+        }
+        if (currentDeepKey === op.key) {
+          drawerTitle.textContent = cur.title;
+          drawerBody.innerHTML = cur.html;
+        }
+        count++;
+      } else if (op.op === "add_inline_note" && op.file && op.needle) {
+        const cell = document.getElementById(fileSlug(op.file));
+        if (cell) {
+          const lines = cell.querySelectorAll(".code-line");
+          for (const lineEl of lines) {
+            const lc = lineEl.querySelector(".lc");
+            if (lc && lc.textContent.includes(op.needle)) {
+              const rawTxt = lc.textContent;
+              const indent = rawTxt.length - rawTxt.trimStart().length;
+              const div = document.createElement("div");
+              div.className = "nb-annot";
+              div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
+              div.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(op.title || "补充精注")}：</span>${op.body || ""}`;
+              lineEl.insertAdjacentElement("beforebegin", div);
+              flashLine(lineEl);
+              count++;
+              break;
+            }
+          }
+        }
+      } else if (op.op === "append_principles" && op.html) {
+        const sec = document.getElementById("principles");
+        if (sec) {
+          const wrap = document.createElement("div");
+          wrap.innerHTML = op.html;
+          sec.appendChild(wrap);
+          flashLine(wrap);
+          count++;
+        }
+      } else if (op.op === "append_chapter_intro" && op.chapter_id && op.html) {
+        const sec = document.getElementById(op.chapter_id);
+        if (sec) {
+          const srcHead = sec.querySelector(".src-section-title");
+          const wrap = document.createElement("div");
+          wrap.innerHTML = op.html;
+          if (srcHead) srcHead.insertAdjacentElement("beforebegin", wrap);
+          else sec.appendChild(wrap);
+          flashLine(wrap);
+          count++;
+        }
+      }
+    }
+    return count;
   }
 
   function openCodeQA(key, lineEl) {
