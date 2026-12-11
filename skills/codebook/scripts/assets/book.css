@@ -96,6 +96,7 @@
     border-radius: 4px; cursor: pointer; line-height: 1.5;
   }
   .nb-tool-btn:hover { background: #1f6feb; border-color: #58a6ff; color: #fff; }
+  .nb-tool-del:hover, .np-btn.nb-tool-del:hover { background: #6e262c; border-color: #ff7b72; color: #fff; }
   .nb-edit-only { display: none; }
   body.can-note-edit .nb-edit-only { display: inline-flex; }
   .note-editor {

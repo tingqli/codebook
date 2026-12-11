@@ -399,6 +399,28 @@
       setTimeout(() => { copyRefBtn.textContent = old; }, 1100);
       return;
     }
+    const delNoteBtn = e.target.closest && e.target.closest("[data-del-note]");
+    if (delNoteBtn) {
+      e.preventDefault(); e.stopPropagation();
+      const nid = delNoteBtn.dataset.delNote;
+      const box = delNoteBtn.closest(".nb-annot, .note-popover");
+      let lineEl = null;
+      if (box && box.classList.contains("nb-annot")) {
+        let cur = box.previousElementSibling;
+        while (cur && !cur.classList.contains("code-line")) cur = cur.previousElementSibling;
+        if (!cur) {
+          cur = box.nextElementSibling;
+          while (cur && !cur.classList.contains("code-line")) cur = cur.nextElementSibling;
+        }
+        lineEl = cur;
+      }
+      if (!lineEl && SHORT_NOTES[nid] && SHORT_NOTES[nid][2]) {
+        const [r, l] = SHORT_NOTES[nid][2].split("::");
+        lineEl = document.getElementById(`L-${fileSlug(r)}-${l}`);
+      }
+      deleteNoteById(nid, lineEl, delNoteBtn);
+      return;
+    }
     const editNoteBtn = e.target.closest && e.target.closest("[data-edit-note]");
     if (editNoteBtn) {
       e.preventDefault(); e.stopPropagation();
@@ -564,6 +586,7 @@
         <div class="np-head-btns">
           ${locStr ? `<button class="np-btn" data-copy-ref="${escHtml(locStr)}" title="复制引用 [[${escHtml(locStr)}]]">🔗</button>` : ""}
           <button class="np-btn nb-edit-only" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️</button>
+          <button class="np-btn nb-tool-del nb-edit-only" data-del-note="${escHtml(nid)}" title="删除此精注">🗑</button>
           <button class="np-btn np-pin${pin ? " on" : ""}" title="固定/取消固定">📌</button>
           <button class="np-btn np-close" title="关闭">✕</button>
         </div>
@@ -650,6 +673,69 @@
     togglePinNoteBox(npill);
   }
 
+  function renderNoteToolsHtml(nid, locStr) {
+    return `<span class="nb-annot-tools">`
+      + (locStr ? `<button class="nb-tool-btn" data-copy-ref="${escHtml(locStr)}" title="复制引用 [[${escHtml(locStr)}]]">🔗</button>` : "")
+      + `<button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️</button>`
+      + `<button class="nb-tool-btn nb-tool-del nb-edit-only" data-del-note="${escHtml(nid)}" title="删除此精注">🗑</button></span>`;
+  }
+  async function deleteNoteById(nid, lineEl, triggerBtn) {
+    if (!copilotStatus.can_note_edit) {
+      alert("当前为只读模式。请通过 `python3 codebook.py serve <book.html> --spec <spec.json>` 启动以启用删除。");
+      return false;
+    }
+    const existing = SHORT_NOTES[nid];
+    if (!existing) return false;
+    if (!confirm(`确定要删除精注「${existing[0]}」吗？\n（删除后仍可通过侧边栏「↩ 撤销写入」恢复）`)) return false;
+    const isDeep = nid.startsWith("d::");
+    const [rel] = (existing[2] || "").split("::");
+    const lc = lineEl && lineEl.querySelector(".lc");
+    const lineText = (lc ? lc.textContent : "").trim();
+    if (triggerBtn) triggerBtn.disabled = true;
+    try {
+      const r = await fetch("/api/note", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "delete",
+          file: rel,
+          is_deep: isDeep,
+          deep_key: isDeep ? existing[2] : "",
+          orig_needle: existing[4] || lineText,
+          orig_title: existing[0],
+        }),
+      });
+      if (r.status === 404) {
+        alert("当前运行的 serve 进程版本较旧，请先重启 `codebook.py serve`。");
+        if (triggerBtn) triggerBtn.disabled = false;
+        return false;
+      }
+      const data = await r.json();
+      if (!r.ok || !data.ok) {
+        alert("删除失败：" + (data.error || r.status));
+        if (triggerBtn) triggerBtn.disabled = false;
+        return false;
+      }
+      updateUndoBtn(data.undo_count || 0);
+      closePopFrom(0, true);
+      if (hoverNotePill && hoverNotePill.dataset.note === nid) { hoverNotePill = null; hoverNoteBox = null; }
+      if (lineEl) {
+        const pill = lineEl.querySelector(`.note-pill[data-note="${CSS.escape(nid)}"]`);
+        if (pill) pill.remove();
+        const box = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(nid)}"], .nb-annot[data-static-note="${CSS.escape(nid)}"]`);
+        if (box) box.remove();
+      } else {
+        document.querySelectorAll(`.note-pill[data-note="${CSS.escape(nid)}"], .nb-annot[data-note-box="${CSS.escape(nid)}"], .nb-annot[data-static-note="${CSS.escape(nid)}"]`).forEach(el => el.remove());
+      }
+      delete SHORT_NOTES[nid];
+      return true;
+    } catch (err) {
+      alert("删除请求失败：" + err.message);
+      if (triggerBtn) triggerBtn.disabled = false;
+      return false;
+    }
+  }
+
   // Unified inline note pills: hover temporarily opens, click pins open / closes
   let hoverNotePill = null, hoverNoteBox = null, noteHideTimer = null;
   function createNoteBoxEl(npill, nid, note) {
@@ -663,10 +749,7 @@
     div.dataset.noteBox = nid;
     div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
     const locStr = note[5] || "";
-    const toolsHtml = `<span class="nb-annot-tools">`
-      + (locStr ? `<button class="nb-tool-btn" data-copy-ref="${escHtml(locStr)}" title="复制引用 [[${escHtml(locStr)}]]">🔗</button>` : "")
-      + `<button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️</button></span>`;
-    div.innerHTML = `${toolsHtml}<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(note[0]))}：</span>${compileNoteRefsJS(note[1])}`;
+    div.innerHTML = `${renderNoteToolsHtml(nid, locStr)}<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(note[0]))}：</span>${compileNoteRefsJS(note[1])}`;
     let anchor = lineEl;
     while (anchor.nextElementSibling && anchor.nextElementSibling.classList.contains("nb-annot-below")) {
       anchor = anchor.nextElementSibling;
@@ -986,10 +1069,7 @@
           const openBox = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(nid)}"], .nb-annot[data-static-note="${CSS.escape(nid)}"]`);
           if (openBox) {
             const ls = existing[5] || "";
-            const tools = `<span class="nb-annot-tools">`
-              + (ls ? `<button class="nb-tool-btn" data-copy-ref="${escHtml(ls)}" title="复制引用 [[${escHtml(ls)}]]">🔗</button>` : "")
-              + `<button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️</button></span>`;
-            openBox.innerHTML = `${tools}<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
+            openBox.innerHTML = `${renderNoteToolsHtml(nid, ls)}<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
             linkifySymbols(openBox, rel);
           }
           flashLine(lineEl);
@@ -1007,7 +1087,7 @@
             div.className = "nb-annot";
             div.dataset.staticNote = newNid;
             div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
-            div.innerHTML = `<span class="nb-annot-tools"><button class="nb-tool-btn" data-copy-ref="${escHtml(locStr)}" title="复制引用 [[${escHtml(locStr)}]]">🔗</button><button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(newNid)}" title="编辑此精注">✏️</button></span><span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
+            div.innerHTML = `${renderNoteToolsHtml(newNid, locStr)}<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
             lineEl.insertAdjacentElement("beforebegin", div);
             linkifySymbols(div, rel);
           } else {
@@ -1030,34 +1110,8 @@
     };
 
     if (delBtn) delBtn.onclick = async () => {
-      if (!confirm(`确定删除精注「${existing[0]}」吗？`)) return;
-      delBtn.disabled = true;
-      try {
-        const r = await fetch("/api/note", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "delete",
-            file: rel,
-            is_deep: isDeep,
-            deep_key: isDeep ? existing[2] : "",
-            orig_needle: existing[4] || lineText,
-            orig_title: existing[0],
-          }),
-        });
-        const data = await r.json();
-        if (!r.ok || !data.ok) { alert("删除失败：" + (data.error || r.status)); delBtn.disabled = false; return; }
-        updateUndoBtn(data.undo_count || 0);
-        const pill = lineEl.querySelector(`.note-pill[data-note="${CSS.escape(nid)}"]`);
-        if (pill) pill.remove();
-        const box = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(nid)}"], .nb-annot[data-static-note="${CSS.escape(nid)}"]`);
-        if (box) box.remove();
-        delete SHORT_NOTES[nid];
-        ed.remove();
-      } catch (err) {
-        alert("删除请求失败：" + err.message);
-        delBtn.disabled = false;
-      }
+      const ok = await deleteNoteById(nid, lineEl, delBtn);
+      if (ok) ed.remove();
     };
   }
   function setPillTitle(npill, open, title) {

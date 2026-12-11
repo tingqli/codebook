@@ -338,6 +338,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                         f'<span class="nb-annot-tools">'
                         f'<button class="nb-tool-btn" data-copy-ref="{html.escape(loc_str)}" title="复制引用 [[{html.escape(loc_str)}]]">🔗</button>'
                         f'<button class="nb-tool-btn nb-edit-only" data-edit-note="{html.escape(bnid)}" title="编辑此精注">✏️</button>'
+                        f'<button class="nb-tool-btn nb-tool-del nb-edit-only" data-del-note="{html.escape(bnid)}" title="删除此精注">🗑</button>'
                         f'</span>'
                         f'<span class="nb-annot-t">▸ {html.escape(ntitle)}：</span>{nbody}</div>'
                     )
