@@ -861,8 +861,8 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                     rows_html.append(
                         f'<div class="nb-annot" data-static-note="{html.escape(bnid)}" style="margin-left: calc(58px + {pad_ch}ch);">'
                         f'<span class="nb-annot-tools">'
-                        f'<button class="nb-tool-btn" data-copy-ref="{html.escape(loc_str)}" title="复制引用地址">🔗 {html.escape(loc_str)}</button>'
-                        f'<button class="nb-tool-btn nb-edit-only" data-edit-note="{html.escape(bnid)}" title="编辑此精注">✏️ 编辑</button>'
+                        f'<button class="nb-tool-btn" data-copy-ref="{html.escape(loc_str)}" title="复制引用 [[{html.escape(loc_str)}]]">🔗</button>'
+                        f'<button class="nb-tool-btn nb-edit-only" data-edit-note="{html.escape(bnid)}" title="编辑此精注">✏️</button>'
                         f'</span>'
                         f'<span class="nb-annot-t">▸ {html.escape(ntitle)}：</span>{nbody}</div>'
                     )
@@ -1129,12 +1129,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   body.can-note-edit .add-note-btn { display: inline-block; }
   .code-line:hover .ask-line-btn, .ask-line-btn:hover,
   .code-line:hover .add-note-btn, .add-note-btn:hover { opacity: 0.95; }
-  .nb-annot-tools { float: right; display: inline-flex; gap: 5px; margin-left: 10px; opacity: 0.72; }
+  .nb-annot-tools { float: right; display: inline-flex; gap: 4px; margin-left: 8px; opacity: 0.68; }
   .nb-annot:hover .nb-annot-tools { opacity: 1; }
   .nb-tool-btn {
-    border: 1px solid rgba(88, 166, 255, 0.30); background: rgba(22, 27, 34, 0.72);
-    color: #8cc8ff; font-family: var(--font-mono); font-size: 10.5px; padding: 0 6px;
-    border-radius: 4px; cursor: pointer; line-height: 1.55;
+    border: 1px solid rgba(88, 166, 255, 0.28); background: rgba(22, 27, 34, 0.72);
+    color: #8cc8ff; font-size: 11px; padding: 0 5px;
+    border-radius: 4px; cursor: pointer; line-height: 1.5;
   }
   .nb-tool-btn:hover { background: #1f6feb; border-color: #58a6ff; color: #fff; }
   .nb-edit-only { display: none; }
@@ -1690,8 +1690,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       const refTxt = `[[${copyRefBtn.dataset.copyRef}]]`;
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(refTxt).catch(() => {});
       const old = copyRefBtn.textContent;
-      copyRefBtn.textContent = "✓ 已复制 " + refTxt;
-      setTimeout(() => { copyRefBtn.textContent = old; }, 1300);
+      copyRefBtn.textContent = "✓";
+      setTimeout(() => { copyRefBtn.textContent = old; }, 1100);
       return;
     }
     const editNoteBtn = e.target.closest && e.target.closest("[data-edit-note]");
@@ -1958,8 +1958,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
     const locStr = note[5] || "";
     const toolsHtml = `<span class="nb-annot-tools">`
-      + (locStr ? `<button class="nb-tool-btn" data-copy-ref="${escHtml(locStr)}" title="复制引用 [[${escHtml(locStr)}]]">🔗 ${escHtml(locStr)}</button>` : "")
-      + `<button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️ 编辑</button></span>`;
+      + (locStr ? `<button class="nb-tool-btn" data-copy-ref="${escHtml(locStr)}" title="复制引用 [[${escHtml(locStr)}]]">🔗</button>` : "")
+      + `<button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️</button></span>`;
     div.innerHTML = `${toolsHtml}<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(note[0]))}：</span>${compileNoteRefsJS(note[1])}`;
     let anchor = lineEl;
     while (anchor.nextElementSibling && anchor.nextElementSibling.classList.contains("nb-annot-below")) {
@@ -2108,8 +2108,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           if (openBox) {
             const ls = existing[5] || "";
             const tools = `<span class="nb-annot-tools">`
-              + (ls ? `<button class="nb-tool-btn" data-copy-ref="${escHtml(ls)}" title="复制引用 [[${escHtml(ls)}]]">🔗 ${escHtml(ls)}</button>` : "")
-              + `<button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️ 编辑</button></span>`;
+              + (ls ? `<button class="nb-tool-btn" data-copy-ref="${escHtml(ls)}" title="复制引用 [[${escHtml(ls)}]]">🔗</button>` : "")
+              + `<button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️</button></span>`;
             openBox.innerHTML = `${tools}<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
           }
           flashLine(lineEl);
@@ -2127,7 +2127,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             div.className = "nb-annot";
             div.dataset.staticNote = newNid;
             div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
-            div.innerHTML = `<span class="nb-annot-tools"><button class="nb-tool-btn" data-copy-ref="${escHtml(locStr)}">🔗 ${escHtml(locStr)}</button><button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(newNid)}">✏️ 编辑</button></span><span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
+            div.innerHTML = `<span class="nb-annot-tools"><button class="nb-tool-btn" data-copy-ref="${escHtml(locStr)}" title="复制引用 [[${escHtml(locStr)}]]">🔗</button><button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(newNid)}" title="编辑此精注">✏️</button></span><span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
             lineEl.insertAdjacentElement("beforebegin", div);
           } else {
             const pill = document.createElement("span");
