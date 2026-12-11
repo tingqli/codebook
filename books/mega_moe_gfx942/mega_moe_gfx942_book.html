@@ -117,7 +117,39 @@
     font-family: var(--font-sans); font-size: 12.5px; padding: 5px 9px;
   }
   .ne-input { flex: 1; min-width: 200px; }
-  .ne-textarea { width: 100%; min-height: 76px; resize: vertical; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; }
+  .ne-toolbar {
+    display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+    padding: 5px 8px; background: #141c29; border: 1px solid #30415d;
+    border-bottom: none; border-radius: 6px 6px 0 0;
+  }
+  .ne-tb-btn {
+    border: 1px solid #30415d; background: #1c2430; color: #c9d1d9;
+    font-family: var(--font-sans); font-size: 11.5px; font-weight: 600;
+    padding: 2px 8px; border-radius: 4px; cursor: pointer; line-height: 1.45;
+  }
+  .ne-tb-btn:hover { border-color: #58a6ff; background: #1f6feb; color: #fff; }
+  .ne-tb-btn.active { border-color: #79c0ff; background: #1f6feb; color: #fff; }
+  .ne-tb-code { font-family: var(--font-mono); color: #a5d6ff; }
+  .ne-tb-sep { width: 1px; height: 15px; background: #30415d; margin: 0 3px; }
+  .ne-tb-right { margin-left: auto; }
+  .ne-rich {
+    width: 100%; min-height: 88px; max-height: 320px; overflow-y: auto;
+    padding: 8px 11px; background: #161b22; color: #d0d7de;
+    border: 1px solid #30415d; border-radius: 0 0 6px 6px;
+    font-family: var(--font-sans); font-size: 12.8px; line-height: 1.62;
+    outline: none; white-space: normal; word-break: break-word;
+  }
+  .ne-rich:focus { border-color: #58a6ff; }
+  .ne-rich:empty::before { content: attr(data-placeholder); color: #6e7681; pointer-events: none; }
+  .ne-rich code { background: rgba(56, 139, 253, 0.18); border: 1px solid rgba(88, 166, 255, 0.28); color: #a5d6ff; padding: 0 4px; border-radius: 3px; font-family: var(--font-mono); font-size: 0.92em; }
+  .ne-rich b, .ne-rich strong { color: #f0f6fc; }
+  .ne-rich ul, .ne-rich ol { margin: 4px 0 6px; padding-left: 20px; }
+  .ne-rich h4 { margin: 8px 0 4px; font-size: 13px; color: #79c0ff; }
+  .ne-rich table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 12px; background: #101620; border: 1px solid #2b3648; }
+  .ne-rich th, .ne-rich td { padding: 4px 8px; border: 1px solid #222c3c; text-align: left; }
+  .ne-rich th { background: #182232; color: #79c0ff; }
+  .ne-textarea { width: 100%; min-height: 88px; resize: vertical; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; border-radius: 0 0 6px 6px; }
+  .ne-textarea.hidden, .ne-rich.hidden { display: none; }
   .ne-input:focus, .ne-textarea:focus, .ne-select:focus { outline: none; border-color: #58a6ff; }
   .ne-lbl { font-size: 11.5px; color: #8b949e; }
   .ne-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
@@ -2221,7 +2253,83 @@
     return div;
   }
 
-  // ===== Direct In-Page Note Editor (no LLM required; works whenever served with --spec) =====
+  // ===== Clean HTML serializer & WYSIWYG helpers for the In-Page Note Editor =====
+  const ALLOWED_NOTE_TAGS = new Set([
+    "code", "b", "strong", "em", "i", "br", "p", "ul", "ol", "li",
+    "h4", "table", "thead", "tbody", "tr", "th", "td", "a"
+  ]);
+  function sanitizeEditorHtml(rootEl) {
+    function walk(node, inCode) {
+      if (node.nodeType === 3) {
+        return node.nodeValue.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      }
+      if (node.nodeType !== 1) return "";
+      const tag = node.tagName.toLowerCase();
+      if (tag === "br") return "<br>";
+      if (tag === "div") {
+        let inner = "";
+        node.childNodes.forEach(ch => { inner += walk(ch, inCode); });
+        if (!inner || inner === "<br>") return "<br>";
+        return (node.previousSibling ? "<br>" : "") + inner;
+      }
+      if (tag === "code") {
+        let inner = "";
+        node.childNodes.forEach(ch => { inner += walk(ch, true); });
+        if (!inner) return "";
+        return inCode ? inner : `<code>${inner}</code>`;
+      }
+      let inner = "";
+      node.childNodes.forEach(ch => { inner += walk(ch, inCode); });
+      if (!ALLOWED_NOTE_TAGS.has(tag)) return inner;
+      if (tag === "a") {
+        const dj = node.getAttribute("data-jump");
+        if (dj) return `<a class="line-jump" data-jump="${escHtml(dj)}">${inner}</a>`;
+        return inner;
+      }
+      if (tag === "strong") return `<b>${inner}</b>`;
+      return `<${tag}>${inner}</${tag}>`;
+    }
+    let out = "";
+    rootEl.childNodes.forEach(ch => { out += walk(ch, false); });
+    return out.replace(/(?:<br>\s*)+$/, "").trim();
+  }
+  function toggleCodeSelection(richEl) {
+    richEl.focus();
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    if (!richEl.contains(range.commonAncestorContainer)) return;
+    const anc = range.commonAncestorContainer.nodeType === 1
+      ? range.commonAncestorContainer
+      : range.commonAncestorContainer.parentElement;
+    const existingCode = anc && anc.closest ? anc.closest("code") : null;
+    if (existingCode && richEl.contains(existingCode)) {
+      const txt = document.createTextNode(existingCode.textContent || "");
+      existingCode.parentNode.replaceChild(txt, existingCode);
+      const nr = document.createRange();
+      nr.selectNodeContents(txt);
+      sel.removeAllRanges();
+      sel.addRange(nr);
+      return;
+    }
+    const text = range.toString();
+    const code = document.createElement("code");
+    code.textContent = text || "code";
+    range.deleteContents();
+    range.insertNode(code);
+    const nr = document.createRange();
+    if (text) {
+      // Place caret after the newly created <code> so user can keep typing normal text
+      nr.setStartAfter(code);
+      nr.collapse(true);
+    } else {
+      nr.selectNodeContents(code);
+    }
+    sel.removeAllRanges();
+    sel.addRange(nr);
+  }
+
+  // ===== Direct In-Page Note Editor (WYSIWYG + HTML mode; works whenever served with --spec) =====
   function openNoteEditor({ mode, nid, lineEl, lineKey }) {
     if (!copilotStatus.can_note_edit) {
       alert("当前为只读模式。请通过 `python3 codebook.py serve <book.html> --spec <spec.json>` 启动以启用网页直接编辑精注。");
@@ -2250,7 +2358,16 @@
         <span class="ne-lbl">标题</span>
         <input class="ne-input ne-title" type="text" placeholder="简短标题（可含 [[file:line:0]]）" />
       </div>
-      <textarea class="ne-textarea ne-body" placeholder="精注内容（支持 HTML 与 [[small_m.py:72:0|自定义文字]] 悬浮引用）"></textarea>
+      <div class="ne-toolbar">
+        <button class="ne-tb-btn ne-tb-code" type="button" data-tb="code" title="将选中文字设为/取消行内代码 (Ctrl+E)">&lt;/&gt; Code</button>
+        <button class="ne-tb-btn" type="button" data-tb="bold" title="加粗 / 取消加粗 (Ctrl+B)"><b>B</b></button>
+        <button class="ne-tb-btn" type="button" data-tb="ul" title="无序列表">• 列表</button>
+        <span class="ne-tb-sep"></span>
+        <button class="ne-tb-btn" type="button" data-tb="ref" title="插入精注悬浮引用 [[file:line:0]]">🔗 插入引用</button>
+        <button class="ne-tb-btn ne-tb-right" type="button" data-tb="html" title="切换所见即所得 / 原始 HTML 源码">HTML</button>
+      </div>
+      <div class="ne-rich" contenteditable="true" spellcheck="false" data-placeholder="输入精注内容（选中文字后点上方 </> Code 即可变为代码胶囊，或 Ctrl+E）..."></div>
+      <textarea class="ne-textarea ne-body hidden" spellcheck="false" placeholder="原始 HTML 内容..."></textarea>
       ${isDeep ? "" : `<div class="ne-row" style="margin-top:6px;">
         <span class="ne-lbl">显示</span>
         <select class="ne-select ne-disp">
@@ -2272,7 +2389,7 @@
         </select>
       </div>`}
       <div class="ne-foot">
-        <span class="ne-hint">Ctrl+Enter 保存 · Esc 取消</span>
+        <span class="ne-hint">Ctrl+E 代码 · Ctrl+B 加粗 · Ctrl+Enter 保存 · Esc 取消</span>
         <div class="ne-btns">
           ${isEdit ? `<button class="ne-del" type="button">🗑 删除</button>` : ""}
           <button class="ne-cancel" type="button">取消</button>
@@ -2281,18 +2398,100 @@
       </div>`;
     lineEl.insertAdjacentElement("afterend", ed);
     const titleIn = ed.querySelector(".ne-title");
+    const richEl = ed.querySelector(".ne-rich");
     const bodyIn = ed.querySelector(".ne-body");
     const dispSel = ed.querySelector(".ne-disp");
     const trigSel = ed.querySelector(".ne-trig");
     const clickSel = ed.querySelector(".ne-click");
+    const htmlToggleBtn = ed.querySelector('[data-tb="html"]');
+    let isHtmlMode = false;
+
     if (isEdit) {
       titleIn.value = existing[0] || "";
+      richEl.innerHTML = existing[1] || "";
       bodyIn.value = existing[1] || "";
     }
     if (dispSel) dispSel.value = curDisp;
     if (trigSel) trigSel.value = curTrig;
     if (clickSel) clickSel.value = curClick;
-    titleIn.focus();
+    if (isEdit) richEl.focus(); else titleIn.focus();
+
+    function getBodyHtml() {
+      return isHtmlMode ? bodyIn.value.trim() : sanitizeEditorHtml(richEl);
+    }
+
+    // Plain-text paste in WYSIWYG mode to keep HTML clean
+    richEl.addEventListener("paste", ev => {
+      ev.preventDefault();
+      const txt = (ev.clipboardData || window.clipboardData).getData("text/plain");
+      document.execCommand("insertText", false, txt);
+    });
+
+    // Toolbar interactions (preventDefault on mousedown keeps editor text selection intact)
+    ed.querySelectorAll(".ne-tb-btn").forEach(btn => {
+      btn.addEventListener("mousedown", ev => ev.preventDefault());
+      btn.addEventListener("click", () => {
+        const act = btn.dataset.tb;
+        if (act === "html") {
+          isHtmlMode = !isHtmlMode;
+          htmlToggleBtn.classList.toggle("active", isHtmlMode);
+          if (isHtmlMode) {
+            bodyIn.value = sanitizeEditorHtml(richEl);
+            richEl.classList.add("hidden");
+            bodyIn.classList.remove("hidden");
+            bodyIn.focus();
+          } else {
+            richEl.innerHTML = bodyIn.value;
+            bodyIn.classList.add("hidden");
+            richEl.classList.remove("hidden");
+            richEl.focus();
+          }
+          return;
+        }
+        if (act === "code") {
+          if (isHtmlMode) {
+            const s = bodyIn.selectionStart, e = bodyIn.selectionEnd;
+            const selTxt = bodyIn.value.slice(s, e) || "code";
+            bodyIn.setRangeText(`<code>${selTxt}</code>`, s, e, "end");
+            bodyIn.focus();
+          } else {
+            toggleCodeSelection(richEl);
+          }
+        } else if (act === "bold") {
+          if (isHtmlMode) {
+            const s = bodyIn.selectionStart, e = bodyIn.selectionEnd;
+            const selTxt = bodyIn.value.slice(s, e) || "粗体";
+            bodyIn.setRangeText(`<b>${selTxt}</b>`, s, e, "end");
+            bodyIn.focus();
+          } else {
+            richEl.focus();
+            document.execCommand("bold");
+          }
+        } else if (act === "ul") {
+          if (!isHtmlMode) {
+            richEl.focus();
+            document.execCommand("insertUnorderedList");
+          }
+        } else if (act === "ref") {
+          const target = prompt("输入目标精注地址（例如 small_m.py:72:0，可先点目标精注的 🔗 复制）：", `${rel}:${ln}:0`);
+          if (!target) return;
+          const clean = target.trim().replace(/^\[\[|\]\]$/g, "");
+          if (isHtmlMode) {
+            const s = bodyIn.selectionStart, e = bodyIn.selectionEnd;
+            const selTxt = bodyIn.value.slice(s, e).trim();
+            const token = selTxt ? `[[${clean}|${selTxt}]]` : `[[${clean}]]`;
+            bodyIn.setRangeText(token, s, e, "end");
+            bodyIn.focus();
+          } else {
+            richEl.focus();
+            const sel = window.getSelection();
+            const selTxt = sel ? sel.toString().trim() : "";
+            const token = selTxt ? `[[${clean}|${selTxt}]]` : `[[${clean}]]`;
+            document.execCommand("insertText", false, token);
+          }
+        }
+      });
+    });
 
     const saveBtn = ed.querySelector(".ne-save");
     const delBtn = ed.querySelector(".ne-del");
@@ -2300,11 +2499,15 @@
     ed.addEventListener("keydown", ev => {
       if (ev.key === "Escape") { ev.stopPropagation(); ed.remove(); }
       if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") { ev.preventDefault(); saveBtn.click(); }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "e" && !isHtmlMode && document.activeElement === richEl) {
+        ev.preventDefault();
+        toggleCodeSelection(richEl);
+      }
     });
 
     saveBtn.onclick = async () => {
       const newTitle = titleIn.value.trim();
-      const newBody = bodyIn.value.trim();
+      const newBody = getBodyHtml();
       if (!newTitle || !newBody) { alert("标题和内容不能为空"); return; }
       const opts = {};
       if (dispSel && dispSel.value !== "below") opts.display = dispSel.value;

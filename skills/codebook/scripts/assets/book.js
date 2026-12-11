@@ -1,0 +1,1800 @@
+  const VAR_META = __VAR_META_JSON__;
+  const LOCAL_DEFS = __LOCAL_DEFS_JSON__;
+  const LAYOUT_SVGS = __LAYOUT_SVGS_JSON__;
+  const FUNC_DOCS = __FUNC_DOCS_JSON__;
+  const FUNC_REFS = __FUNC_REFS_JSON__;
+  const SHORT_NOTES = __SHORT_NOTES_JSON__;
+  const NOTE_BY_LOC = __NOTE_BY_LOC_JSON__;
+  const MOD_DOCS = __MOD_DOCS_JSON__;
+  const root = document.documentElement;
+  if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) root.setAttribute("data-theme", "dark");
+  document.getElementById("theme-toggle").onclick = () => root.setAttribute("data-theme", root.getAttribute("data-theme") === "dark" ? "light" : "dark");
+  const annotBtn = document.getElementById("annot-toggle");
+  annotBtn.onclick = () => { const h = document.body.classList.toggle("hide-annots"); annotBtn.textContent = h ? "▸ 显示精注" : "▸ 隐藏精注"; };
+  document.getElementById("open-all-src").onclick = () => document.querySelectorAll("details.src-cell").forEach(d => d.open = true);
+  document.getElementById("close-all-src").onclick = () => document.querySelectorAll("details.src-cell").forEach(d => d.open = false);
+  const tabCh = document.getElementById("tab-ch"), tabFl = document.getElementById("tab-fl");
+  const tocCh = document.getElementById("toc-ch"), tocFl = document.getElementById("toc-fl");
+  tabCh.onclick = () => { tabCh.classList.add("active"); tabFl.classList.remove("active"); tocCh.classList.remove("hidden"); tocFl.classList.add("hidden"); };
+  tabFl.onclick = () => { tabFl.classList.add("active"); tabCh.classList.remove("active"); tocFl.classList.remove("hidden"); tocCh.classList.add("hidden"); };
+  function openFile(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.open = true; el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+    setTimeout(() => el.classList.remove("flash"), 1400);
+  }
+  function escHtml(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/`([^`]+)`/g, "<code>$1</code>");
+  }
+
+  // ===== Auto Symbol & File:Line Linkifier for Notes, Popovers & Copilot Q&A =====
+  const ALL_FILES = new Set();
+  const FILE_BY_BASE = {};
+  document.querySelectorAll("details.src-cell .src-path").forEach(el => {
+    const rel = el.textContent.replace(/^📄\s*/, "").trim();
+    if (!rel) return;
+    ALL_FILES.add(rel);
+    const base = rel.split("/").pop();
+    if (!FILE_BY_BASE[base]) FILE_BY_BASE[base] = rel;
+  });
+  const FUNC_BY_FILE = {};
+  const FUNC_BY_NAME = {};
+  for (const [fkey, info] of Object.entries(FUNC_DOCS)) {
+    const rel = fkey.split("::")[0];
+    const bare = (info.qname || "").split(".").pop();
+    if (!bare) continue;
+    (FUNC_BY_FILE[rel] = FUNC_BY_FILE[rel] || {})[bare] = fkey;
+    if (!FUNC_BY_NAME[bare] || info.kind === "def" || info.kind === "class") {
+      FUNC_BY_NAME[bare] = fkey;
+    }
+  }
+  const LOCAL_BY_FILE = {};
+  for (const k of Object.keys(LOCAL_DEFS)) {
+    const parts = k.split("::");
+    if (parts.length === 3) {
+      const [rel, ln, nm] = parts;
+      const m = (LOCAL_BY_FILE[rel] = LOCAL_BY_FILE[rel] || {});
+      if (!m[nm]) m[nm] = `${rel}::${ln}`;
+    }
+  }
+  const VAR_DEF_GLOBAL = {};
+  for (const [k, v] of Object.entries(VAR_META)) {
+    if (v && typeof v[5] === "string" && v[5].startsWith("global · ")) {
+      const defLoc = v[5].slice("global · ".length).trim();
+      const nm = k.includes("::") ? k.split("::")[1] : k;
+      if (!VAR_DEF_GLOBAL[nm]) VAR_DEF_GLOBAL[nm] = defLoc;
+      VAR_DEF_GLOBAL[k] = defLoc;
+    }
+  }
+  const PY_KW_SET = new Set([
+    "and","as","assert","async","await","break","class","continue","def","del","elif","else",
+    "except","False","finally","for","from","global","if","import","in","is","lambda","None",
+    "nonlocal","not","or","pass","raise","return","True","try","while","with","yield"
+  ]);
+  function resolveRelFile(name) {
+    if (ALL_FILES.has(name)) return name;
+    return FILE_BY_BASE[name] || "";
+  }
+  function linkifyCodeText(raw, currentFile) {
+    const re = /([A-Za-z0-9_./-]+\.py):L?(\d+)|(?<![A-Za-z0-9_])L(\d+)(?![A-Za-z0-9_])|"[^"\n]*"|'[^'\n]*'|\b[A-Za-z_][A-Za-z0-9_]*\b/g;
+    let out = "", pos = 0, m;
+    while ((m = re.exec(raw)) !== null) {
+      if (m.index > pos) out += escHtml(raw.slice(pos, m.index));
+      const full = m[0];
+      if (m[1] && m[2]) {
+        const rel = resolveRelFile(m[1]);
+        if (rel) {
+          out += `<a class="line-jump" data-jump="${escHtml(rel)}::${m[2]}">${escHtml(full)}</a>`;
+        } else {
+          out += escHtml(full);
+        }
+      } else if (m[3]) {
+        if (currentFile && ALL_FILES.has(currentFile)) {
+          out += `<a class="line-jump" data-jump="${escHtml(currentFile)}::${m[3]}">${escHtml(full)}</a>`;
+        } else {
+          out += escHtml(full);
+        }
+      } else if (full[0] === '"' || full[0] === "'") {
+        out += escHtml(full);
+      } else if (PY_KW_SET.has(full)) {
+        out += escHtml(full);
+      } else {
+        const nxt = raw[re.lastIndex] === "(";
+        const fInFile = currentFile && FUNC_BY_FILE[currentFile] && FUNC_BY_FILE[currentFile][full];
+        const fGlob = FUNC_BY_NAME[full];
+        const vFileKey = currentFile ? `${currentFile}::${full}` : "";
+        const hasVFile = !!(vFileKey && VAR_META[vFileKey]);
+        const hasVGlob = !!VAR_META[full];
+        const lDef = currentFile && LOCAL_BY_FILE[currentFile] && LOCAL_BY_FILE[currentFile][full];
+        if (fInFile && (nxt || (!hasVFile && !hasVGlob))) {
+          out += `<span class="ftok" data-f="${escHtml(fInFile)}">${escHtml(full)}</span>`;
+        } else if (fGlob && (nxt || (!hasVFile && !hasVGlob && !lDef))) {
+          out += `<span class="ftok" data-f="${escHtml(fGlob)}">${escHtml(full)}</span>`;
+        } else if (hasVFile) {
+          const def = VAR_DEF_GLOBAL[vFileKey] || lDef || VAR_DEF_GLOBAL[full] || "";
+          const cls = VAR_META[vFileKey][3] ? "vtok has-svg" : "vtok";
+          out += `<span class="${cls}" data-v="${escHtml(vFileKey)}"${def ? ` data-def="${escHtml(def)}"` : ""}>${escHtml(full)}</span>`;
+        } else if (hasVGlob) {
+          const def = lDef || VAR_DEF_GLOBAL[full] || "";
+          const cls = VAR_META[full][3] ? "vtok has-svg" : "vtok";
+          out += `<span class="${cls}" data-v="${escHtml(full)}"${def ? ` data-def="${escHtml(def)}"` : ""}>${escHtml(full)}</span>`;
+        } else if (lDef) {
+          out += `<span class="jtok" data-def="${escHtml(lDef)}">${escHtml(full)}</span>`;
+        } else {
+          out += escHtml(full);
+        }
+      }
+      pos = re.lastIndex;
+    }
+    if (pos < raw.length) out += escHtml(raw.slice(pos));
+    return out;
+  }
+  function linkifySymbols(rootEl, currentFile) {
+    if (!rootEl) return;
+    if (!currentFile) {
+      const cell = rootEl.closest && rootEl.closest("details.src-cell");
+      const sp = cell && cell.querySelector(".src-path");
+      if (sp) currentFile = sp.textContent.replace(/^📄\s*/, "").trim();
+    }
+    // 1. Enhance <code> elements with interactive .ftok / .vtok / .jtok / .line-jump
+    rootEl.querySelectorAll("code").forEach(codeEl => {
+      if (codeEl.closest(".nb-annot-tools, .ref-pill, .line-jump")) return;
+      if (codeEl.querySelector(".ftok, .vtok, .jtok, .line-jump, .ref-pill")) return;
+      const raw = codeEl.textContent || "";
+      if (!raw || raw.length > 4000) return;
+      const htmlRes = linkifyCodeText(raw, currentFile);
+      if (htmlRes !== escHtml(raw)) codeEl.innerHTML = htmlRes;
+    });
+    // 2. Linkify explicit file.py:123 and same-file L524/L555 in plain text nodes
+    const locRe = /([A-Za-z0-9_./-]+\.py):L?(\d+)|(?<![A-Za-z0-9_])L(\d+)(?![A-Za-z0-9_])/g;
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+    const tnodes = [];
+    let tn;
+    while ((tn = walker.nextNode())) {
+      if (!tn.nodeValue || (!tn.nodeValue.includes(".py:") && !tn.nodeValue.includes("L"))) continue;
+      const p = tn.parentElement;
+      if (!p || p.closest("code, pre, a, button, .nb-annot-tools, .nb-annot-t, .ftok, .vtok, .jtok, .line-jump, .ref-pill")) continue;
+      tnodes.push(tn);
+    }
+    for (const node of tnodes) {
+      const txt = node.nodeValue;
+      locRe.lastIndex = 0;
+      let last = 0, m, changed = false;
+      const frag = document.createDocumentFragment();
+      while ((m = locRe.exec(txt)) !== null) {
+        let target = "";
+        if (m[1] && m[2]) {
+          const rel = resolveRelFile(m[1]);
+          if (rel) target = `${rel}::${m[2]}`;
+        } else if (m[3] && currentFile && ALL_FILES.has(currentFile)) {
+          target = `${currentFile}::${m[3]}`;
+        }
+        if (!target) continue;
+        if (m.index > last) frag.appendChild(document.createTextNode(txt.slice(last, m.index)));
+        const a = document.createElement("a");
+        a.className = "line-jump";
+        a.dataset.jump = target;
+        a.textContent = m[0];
+        frag.appendChild(a);
+        last = locRe.lastIndex;
+        changed = true;
+      }
+      if (changed) {
+        if (last < txt.length) frag.appendChild(document.createTextNode(txt.slice(last)));
+        node.parentNode.replaceChild(frag, node);
+      }
+    }
+  }
+  function fileFromLocation(locLabel) {
+    if (!locLabel) return "";
+    const m = String(locLabel).match(/([A-Za-z0-9_./-]+\.py)/);
+    return m ? resolveRelFile(m[1]) : "";
+  }
+  // Enhance all statically rendered inline notes on page load
+  document.querySelectorAll(".nb-annot").forEach(el => linkifySymbols(el, ""));
+  const tip = document.getElementById("var-tooltip");
+  let activeTok = null;
+  function moveTip(e) {
+    const pad = 14, tw = tip.offsetWidth, th = tip.offsetHeight;
+    let x = e.clientX + pad, y = e.clientY + pad;
+    if (x + tw > window.innerWidth - 10) x = Math.max(10, e.clientX - tw - pad);
+    if (y + th > window.innerHeight - 10) y = Math.max(10, e.clientY - th - pad);
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+  }
+  function showVarTip(tok, e) {
+    const key = tok.dataset.v, meta = VAR_META[key];
+    if (!meta) return;
+    let [vtype, vshape, vdesc, svgKey, assignExpr, scopeTag] = meta;
+    const disp = key.includes("::") ? key.split("::")[1] : key;
+    if (!assignExpr && tok.dataset.def) {
+      const ld = LOCAL_DEFS[tok.dataset.def + "::" + disp];
+      if (ld) {
+        assignExpr = ld[1];
+        if (!scopeTag) scopeTag = ld[3];
+      }
+    }
+    tip.className = "";
+    const shapeBadge = (vshape && vshape !== "global") ? `<span class="vt-badge vt-shape">${escHtml(vshape)}</span>` : "";
+    const scopeBadge = scopeTag ? `<span class="vt-badge" style="color:#f5c451;border-color:#5c4414;background:#2c220e;">${escHtml(scopeTag)}</span>` : "";
+    let h = `<div class="vt-head"><span class="vt-name">${escHtml(disp)}</span><span class="vt-badge">${escHtml(vtype)}</span>${shapeBadge}${scopeBadge}</div>`;
+    if (assignExpr) {
+      h += `<div class="vt-assign"><span class="vt-assign-k">赋值</span>= ${escHtml(assignExpr)}</div>`;
+    }
+    h += `<div class="vt-desc">${escHtml(vdesc)}</div>`;
+    if (svgKey && LAYOUT_SVGS[svgKey]) h += `<div class="vt-svg">${LAYOUT_SVGS[svgKey]}</div>`;
+    if (tok.dataset.def) {
+      const [dr, dl] = tok.dataset.def.split("::");
+      h += `<div class="vt-jump-hint">↵ 点击跳转到定义 · ${escHtml(dr)}:L${dl}</div>`;
+    }
+    tip.innerHTML = h; tip.style.display = "block"; moveTip(e);
+  }
+  function showFuncTip(tok, e) {
+    if (tok.dataset.mod) {
+      const rel = tok.dataset.mod, summary = MOD_DOCS[rel];
+      if (!summary) return;
+      tip.className = "mod-tip";
+      tip.innerHTML = `<div class="vt-head"><span class="vt-name">📄 ${escHtml(rel)}</span><span class="vt-badge vt-shape">模块中文说明</span></div><div class="vt-desc">${escHtml(summary)}</div>`;
+      tip.style.display = "block"; moveTip(e); return;
+    }
+    const fkey = tok.dataset.f, info = FUNC_DOCS[fkey];
+    if (!info) return;
+    const [rel, ln] = fkey.split("::");
+    tip.className = "func-tip";
+    let h = `<div class="vt-head"><span class="vt-name">${escHtml(info.qname)}</span><span class="vt-badge">${escHtml(info.kind || "def")}</span><span class="vt-badge vt-shape">${escHtml(rel)}:L${ln}</span></div><div class="vt-desc">${escHtml(info.summary)}</div>`;
+    if (info.params && info.params.length) {
+      const shown = info.params.slice(0, 10);
+      h += `<div class="ft-params">` + shown.map(([pn, pt, pd]) => `<div class="ft-param-row"><span class="ft-pname">${escHtml(pn)}</span><span class="ft-ptype">${escHtml(pt)}</span><span class="ft-pdesc">${escHtml(pd)}</span></div>`).join("") + (info.params.length > 10 ? `<div class="ft-pdesc">… 其余 ${info.params.length - 10} 个参数见定义</div>` : "") + `</div>`;
+    }
+    if (info.ret) h += `<div class="ft-ret">→ 返回: ${escHtml(info.ret)}</div>`;
+    const isDefTok = tok.classList.contains("fdef") || tok.classList.contains("fdoc-pin");
+    const refCnt = (FUNC_REFS[fkey] || []).length;
+    if (isDefTok) {
+      h += `<div class="vt-jump-hint" style="color:#d2a8ff;">🔍 点击查看全部 ${refCnt} 处引用/调用位置` + (SHORT_NOTES["d::" + fkey] ? ` · 悬浮/点击行尾精注胶囊展开` : "") + `</div>`;
+    } else {
+      h += `<div class="vt-jump-hint">↵ 点击跳转到定义 · ${escHtml(rel)}:L${ln}</div>`;
+    }
+    tip.innerHTML = h; tip.style.display = "block"; moveTip(e);
+  }
+
+  // Function References / Call Sites Popover (on clicking a function definition)
+  const refsPop = document.getElementById("refs-popover");
+  let refsOriginEl = null;
+  function closeRefsPop() {
+    refsPop.style.display = "none";
+    refsOriginEl = null;
+  }
+  function openRefsPop(fkey, anchorEl, clickEvt) {
+    const info = FUNC_DOCS[fkey];
+    const refs = FUNC_REFS[fkey] || [];
+    refsOriginEl = anchorEl;
+    const title = info ? info.qname : fkey;
+    const deepBtn = SHORT_NOTES["d::" + fkey]
+      ? `<button class="qa-mini-btn" id="refs-open-deep" style="border-color:#58a6ff;color:#8cc8ff;">▸ 展开精注</button>`
+      : "";
+    let listHtml = "";
+    if (!refs.length) {
+      listHtml = `<div class="refs-empty">暂无内部调用/引用位置（可能为外部公共 API 或入口函数）。</div>`;
+    } else {
+      listHtml = `<div class="refs-list">` + refs.map(([rfile, rln, rcode]) =>
+        `<div class="refs-item" data-ref-jump="${escHtml(rfile)}::${rln}">`
+        + `<span class="refs-loc">${escHtml(rfile)}:L${rln}</span>`
+        + `<span class="refs-code">${escHtml(rcode)}</span></div>`
+      ).join("") + `</div>`;
+    }
+    refsPop.innerHTML = `
+      <div class="refs-head">
+        <span class="refs-title">🔍 ${escHtml(title)} · 引用/调用 (${refs.length})</span>
+        <div class="qa-head-btns">${deepBtn}<button class="qa-mini-btn" id="refs-close">✕</button></div>
+      </div>${listHtml}`;
+    tip.style.display = "none";
+    activeTok = null;
+    refsPop.style.display = "block";
+    const pw = refsPop.offsetWidth, ph = refsPop.offsetHeight;
+    let x = (clickEvt ? clickEvt.clientX : 200) + 10;
+    let y = (clickEvt ? clickEvt.clientY : 160) + 12;
+    if (x + pw > window.innerWidth - 12) x = Math.max(12, window.innerWidth - pw - 12);
+    if (y + ph > window.innerHeight - 12) y = Math.max(12, (clickEvt ? clickEvt.clientY : 160) - ph - 12);
+    refsPop.style.left = x + "px";
+    refsPop.style.top = y + "px";
+    const cbtn = document.getElementById("refs-close");
+    if (cbtn) cbtn.onclick = closeRefsPop;
+    const dbtn = document.getElementById("refs-open-deep");
+    if (dbtn) dbtn.onclick = () => {
+      closeRefsPop();
+      const pill = document.querySelector(`.note-pill[data-note="${CSS.escape("d::" + fkey)}"]`);
+      if (pill) {
+        const cell = pill.closest("details.src-cell");
+        if (cell) cell.open = true;
+        if (!pill.classList.contains("pinned")) togglePinNoteBox(pill);
+        pill.closest(".code-line").scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    };
+  }
+
+  // Click-to-jump-to-definition + jump history stack
+  const jumpHistory = [];
+  const backBtn = document.getElementById("jump-back-btn");
+  function updateBackBtn() {
+    backBtn.style.display = jumpHistory.length ? "block" : "none";
+    backBtn.textContent = `↩ 返回上一处 (${jumpHistory.length}) · Alt+←`;
+  }
+  function fileSlug(rel) {
+    return "file-" + rel.replace(/[^A-Za-z0-9_-]/g, "-");
+  }
+  function flashLine(el) {
+    el.classList.remove("jump-hit");
+    void el.offsetWidth;
+    el.classList.add("jump-hit");
+    setTimeout(() => el.classList.remove("jump-hit"), 1800);
+  }
+  function jumpToTarget(targetKey, originEl) {
+    if (!targetKey || !targetKey.includes("::")) return;
+    const [rel, ln] = targetKey.split("::");
+    const fid = fileSlug(rel);
+    const cell = document.getElementById(fid);
+    const lineEl = document.getElementById(`L-${fid}-${ln}`);
+    if (!cell || !lineEl) return;
+    if (originEl && originEl.closest && originEl.closest(".code-line") === lineEl) {
+      flashLine(lineEl);
+      return;
+    }
+    const curLine = originEl && originEl.closest ? originEl.closest(".code-line") : null;
+    jumpHistory.push({ y: window.scrollY, lineId: curLine ? curLine.id : null });
+    updateBackBtn();
+    cell.open = true;
+    tip.style.display = "none";
+    activeTok = null;
+    clearSymHi();
+    lineEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    flashLine(lineEl);
+  }
+  function jumpBack() {
+    if (!jumpHistory.length) return;
+    const prev = jumpHistory.pop();
+    updateBackBtn();
+    if (prev.lineId) {
+      const el = document.getElementById(prev.lineId);
+      if (el) {
+        const cell = el.closest("details.src-cell");
+        if (cell) cell.open = true;
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        flashLine(el);
+        return;
+      }
+    }
+    window.scrollTo({ top: prev.y, behavior: "smooth" });
+  }
+  backBtn.onclick = jumpBack;
+  document.addEventListener("keydown", e => {
+    if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); jumpBack(); }
+    if (e.key === "Escape") {
+      if (popStack.length) { closePopFrom(0, true); return; }
+      if (refsPop.style.display === "block") { closeRefsPop(); return; }
+      hideHoverNoteBox();
+    }
+  });
+  document.addEventListener("click", e => {
+    const rItem = e.target.closest && e.target.closest(".refs-item[data-ref-jump]");
+    if (rItem) {
+      e.preventDefault(); e.stopPropagation();
+      const origin = refsOriginEl;
+      closeRefsPop();
+      jumpToTarget(rItem.dataset.refJump, origin);
+      return;
+    }
+    if (refsPop.style.display === "block" && !refsPop.contains(e.target)) {
+      closeRefsPop();
+    }
+    const askLine = e.target.closest && e.target.closest(".ask-line-btn[data-ask-line]");
+    if (askLine) { e.preventDefault(); e.stopPropagation(); openCodeQA(askLine.dataset.askLine, askLine.closest(".code-line")); return; }
+    const addNoteBtn = e.target.closest && e.target.closest(".add-note-btn[data-add-note]");
+    if (addNoteBtn) { e.preventDefault(); e.stopPropagation(); openNoteEditor({ mode: "add", lineEl: addNoteBtn.closest(".code-line"), lineKey: addNoteBtn.dataset.addNote }); return; }
+    const copyRefBtn = e.target.closest && e.target.closest("[data-copy-ref]");
+    if (copyRefBtn) {
+      e.preventDefault(); e.stopPropagation();
+      const refTxt = `[[${copyRefBtn.dataset.copyRef}]]`;
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(refTxt).catch(() => {});
+      const old = copyRefBtn.textContent;
+      copyRefBtn.textContent = "✓";
+      setTimeout(() => { copyRefBtn.textContent = old; }, 1100);
+      return;
+    }
+    const editNoteBtn = e.target.closest && e.target.closest("[data-edit-note]");
+    if (editNoteBtn) {
+      e.preventDefault(); e.stopPropagation();
+      const nid = editNoteBtn.dataset.editNote;
+      const box = editNoteBtn.closest(".nb-annot, .note-popover");
+      let lineEl = null;
+      if (box && box.classList.contains("nb-annot")) {
+        let cur = box.previousElementSibling;
+        while (cur && !cur.classList.contains("code-line")) cur = cur.previousElementSibling;
+        if (!cur) {
+          cur = box.nextElementSibling;
+          while (cur && !cur.classList.contains("code-line")) cur = cur.nextElementSibling;
+        }
+        lineEl = cur;
+      }
+      if (!lineEl && SHORT_NOTES[nid] && SHORT_NOTES[nid][2]) {
+        const [r, l] = SHORT_NOTES[nid][2].split("::");
+        lineEl = document.getElementById(`L-${fileSlug(r)}-${l}`);
+      }
+      closePopFrom(0, true);
+      if (lineEl) openNoteEditor({ mode: "edit", nid, lineEl });
+      return;
+    }
+    const askSec = e.target.closest && e.target.closest(".ask-sec-btn[data-ask-sec]");
+    if (askSec) { e.preventDefault(); e.stopPropagation(); openSectionQA(askSec.dataset.askSec, askSec.closest(".sec-head-row")); return; }
+    const lj = e.target.closest && e.target.closest(".line-jump[data-jump]");
+    if (lj) { e.preventDefault(); e.stopPropagation(); jumpToTarget(lj.dataset.jump, null); return; }
+    const refPill = e.target.closest && e.target.closest(".ref-pill[data-ref-note]");
+    if (refPill) {
+      e.preventDefault(); e.stopPropagation();
+      handleRefPillClick(refPill);
+      return;
+    }
+    const npill = e.target.closest && e.target.closest(".note-pill[data-note]");
+    if (npill) {
+      e.preventDefault(); e.stopPropagation();
+      handleNotePillClick(npill);
+      return;
+    }
+    const fdefTok = e.target.closest && e.target.closest(".ftok.fdef[data-f], .fdoc-pin[data-f]");
+    if (fdefTok) { e.preventDefault(); e.stopPropagation(); openRefsPop(fdefTok.dataset.f, fdefTok, e); return; }
+    const ftok = e.target.closest && e.target.closest(".ftok[data-f]");
+    if (ftok) { e.preventDefault(); e.stopPropagation(); jumpToTarget(ftok.dataset.f, ftok); return; }
+    const vdef = e.target.closest && e.target.closest("[data-def]");
+    if (vdef) { e.preventDefault(); e.stopPropagation(); jumpToTarget(vdef.dataset.def, vdef); }
+  });
+
+  // Highlight all occurrences (definitions + references) of the hovered symbol
+  let hiNodes = [];
+  function clearSymHi() {
+    for (const n of hiNodes) n.classList.remove("sym-hi-ref", "sym-hi-def");
+    hiNodes = [];
+  }
+  function highlightSymbol(tok) {
+    clearSymHi();
+    if (!tok || tok.dataset.mod) return;
+    let nodes = [];
+    if (tok.dataset.f) {
+      const sel = `details.src-cell[open] .ftok[data-f="${CSS.escape(tok.dataset.f)}"]:not(.fdoc-pin)`;
+      nodes = Array.from(document.querySelectorAll(sel));
+      for (const n of nodes) n.classList.add(n.classList.contains("fdef") ? "sym-hi-def" : "sym-hi-ref");
+    } else if (tok.dataset.def) {
+      const sel = `details.src-cell[open] [data-def="${CSS.escape(tok.dataset.def)}"]`;
+      nodes = Array.from(document.querySelectorAll(sel));
+      for (const n of nodes) n.classList.add(n.classList.contains("vdef") ? "sym-hi-def" : "sym-hi-ref");
+    } else if (tok.dataset.v) {
+      const cell = tok.closest("details.src-cell");
+      if (cell) {
+        const sel = `.vtok[data-v="${CSS.escape(tok.dataset.v)}"]`;
+        nodes = Array.from(cell.querySelectorAll(sel));
+        for (const n of nodes) n.classList.add("sym-hi-ref");
+      }
+    }
+    hiNodes = nodes;
+  }
+
+  // ===== Floating Note Popover Stack (supports [[file:line:idx]] nested up to 3 levels) =====
+  const popStack = []; // [{level, triggerEl, popEl, nid, pinned, hideTimer}]
+  function compileNoteRefsJS(htmlStr) {
+    if (!htmlStr || !htmlStr.includes("[[")) return htmlStr;
+    const segs = htmlStr.split(/(<[^>]+>)/g);
+    for (let s = 0; s < segs.length; s += 2) {
+      if (!segs[s] || !segs[s].includes("[[")) continue;
+      segs[s] = segs[s].replace(/\[\[([^\[\]]+)\]\]/g, (m, inner) => {
+        const parts = inner.trim().split("|").map(x => x.trim());
+        const target = parts[0];
+        if (!target.includes(":")) return m;
+        let label = "";
+        const opts = {};
+        for (let i = 1; i < parts.length; i++) {
+          const p = parts[i];
+          const eq = p.indexOf("=");
+          if (eq > 0) opts[p.slice(0, eq).trim().toLowerCase()] = p.slice(eq + 1).trim().toLowerCase();
+          else if (!label) label = p;
+        }
+        let nid = NOTE_BY_LOC[target];
+        if (!nid && target.split(":").length === 2) nid = NOTE_BY_LOC[target + ":0"];
+        if (!nid || !SHORT_NOTES[nid]) return m;
+        if (!label) label = SHORT_NOTES[nid][0];
+        const disp = opts.display || "float";
+        const trig = opts.trigger || "both";
+        const clk = opts.click || "jump";
+        return `<a class="ref-pill" href="javascript:void(0)" data-ref-note="${escHtml(nid)}" data-ref-loc="${escHtml(target)}" data-display="${escHtml(disp)}" data-trigger="${escHtml(trig)}" data-click="${escHtml(clk)}">↗ ${escHtml(label)}</a>`;
+      });
+    }
+    return segs.join("");
+  }
+  function popoverLevelOf(el) {
+    const p = el && el.closest && el.closest(".note-popover");
+    return p ? (parseInt(p.dataset.level, 10) + 1) : 0;
+  }
+  function clearPopTimersUpTo(lvl) {
+    for (let i = 0; i < popStack.length && i <= lvl; i++) {
+      if (popStack[i].hideTimer) { clearTimeout(popStack[i].hideTimer); popStack[i].hideTimer = null; }
+    }
+  }
+  function closePopFrom(fromLevel, includePinned = false) {
+    for (let i = popStack.length - 1; i >= fromLevel; i--) {
+      const it = popStack[i];
+      if (!includePinned && it.pinned) continue;
+      if (it.hideTimer) clearTimeout(it.hideTimer);
+      it.popEl.remove();
+      if (it.triggerEl) it.triggerEl.classList.remove("active", "open", "pinned");
+      popStack.splice(i, 1);
+    }
+  }
+  function scheduleClosePopFrom(fromLevel) {
+    if (fromLevel >= popStack.length) return;
+    const it = popStack[fromLevel];
+    if (it.pinned) return;
+    if (it.hideTimer) clearTimeout(it.hideTimer);
+    it.hideTimer = setTimeout(() => closePopFrom(fromLevel, false), 140);
+  }
+  function openFloatPopover(triggerEl, nid, pin = false) {
+    const note = SHORT_NOTES[nid];
+    if (!note) return null;
+    const level = Math.min(2, popoverLevelOf(triggerEl));
+    clearPopTimersUpTo(level);
+    const existing = popStack[level];
+    if (existing && existing.triggerEl === triggerEl && existing.nid === nid) {
+      if (pin) {
+        existing.pinned = true;
+        existing.popEl.classList.add("pinned");
+        const pb = existing.popEl.querySelector(".np-pin");
+        if (pb) pb.classList.add("on");
+        triggerEl.classList.add("pinned");
+      }
+      return existing;
+    }
+    closePopFrom(level, false);
+    const [ntitle, nbody, nloc, _nopts, _nneedle, locStr] = note;
+    const locDisp = nloc ? nloc.replace("::", ":L") : "";
+    const pop = document.createElement("div");
+    pop.className = "note-popover" + (pin ? " pinned" : "");
+    pop.dataset.level = String(level);
+    pop.style.zIndex = String(9920 + level * 10);
+    pop.innerHTML = `
+      <div class="np-head">
+        <div class="np-head-left">
+          <span class="vt-name">▸ ${compileNoteRefsJS(escHtml(ntitle))}</span>
+          ${locDisp ? `<span class="vt-badge vt-shape">${escHtml(locDisp)}</span>` : ""}
+        </div>
+        <div class="np-head-btns">
+          ${locStr ? `<button class="np-btn" data-copy-ref="${escHtml(locStr)}" title="复制引用 [[${escHtml(locStr)}]]">🔗</button>` : ""}
+          <button class="np-btn nb-edit-only" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️</button>
+          <button class="np-btn np-pin${pin ? " on" : ""}" title="固定/取消固定">📌</button>
+          <button class="np-btn np-close" title="关闭">✕</button>
+        </div>
+      </div>
+      <div class="np-body">${compileNoteRefsJS(nbody)}</div>
+      ${nloc ? `<div class="np-foot" data-jump="${escHtml(nloc)}">↵ 点击跳转到源码 · ${escHtml(locDisp)}</div>` : ""}`;
+    linkifySymbols(pop.querySelector(".np-body"), nloc ? nloc.split("::")[0] : "");
+    document.body.appendChild(pop);
+    const rect = triggerEl.getBoundingClientRect();
+    const pw = pop.offsetWidth, ph = pop.offsetHeight;
+    let x = level === 0 ? rect.left : rect.right + 10;
+    let y = level === 0 ? rect.bottom + 6 : rect.top - 8;
+    if (x + pw > window.innerWidth - 12) x = Math.max(12, window.innerWidth - pw - 12);
+    if (y + ph > window.innerHeight - 12) y = Math.max(12, rect.top - ph - 6);
+    pop.style.left = x + "px";
+    pop.style.top = y + "px";
+    triggerEl.classList.add("active");
+    if (pin) triggerEl.classList.add("pinned");
+
+    const entry = { level, triggerEl, popEl: pop, nid, pinned: !!pin, hideTimer: null };
+    popStack[level] = entry;
+
+    pop.addEventListener("mouseenter", () => clearPopTimersUpTo(level));
+    pop.addEventListener("mouseleave", e => {
+      const rt = e.relatedTarget;
+      const inChild = popStack.some((p, idx) => idx > level && p.popEl.contains(rt));
+      if (!inChild && (!rt || !triggerEl.contains(rt))) scheduleClosePopFrom(level);
+    });
+    const pinBtn = pop.querySelector(".np-pin");
+    if (pinBtn) pinBtn.onclick = ev => {
+      ev.stopPropagation();
+      entry.pinned = !entry.pinned;
+      pop.classList.toggle("pinned", entry.pinned);
+      pinBtn.classList.toggle("on", entry.pinned);
+      triggerEl.classList.toggle("pinned", entry.pinned);
+    };
+    const closeBtn = pop.querySelector(".np-close");
+    if (closeBtn) closeBtn.onclick = ev => { ev.stopPropagation(); closePopFrom(level, true); };
+    const foot = pop.querySelector(".np-foot[data-jump]");
+    if (foot) foot.onclick = ev => {
+      ev.stopPropagation();
+      const dst = foot.dataset.jump;
+      closePopFrom(0, false);
+      jumpToTarget(dst, triggerEl);
+    };
+    return entry;
+  }
+  function handleRefPillClick(refPill) {
+    const nid = refPill.dataset.refNote;
+    const note = SHORT_NOTES[nid];
+    if (!note) return;
+    const clk = refPill.dataset.click || "jump";
+    if (clk === "none") return;
+    if (clk === "pin") {
+      const level = Math.min(2, popoverLevelOf(refPill));
+      const ex = popStack[level];
+      if (ex && ex.triggerEl === refPill && ex.pinned) {
+        closePopFrom(level, true);
+      } else {
+        openFloatPopover(refPill, nid, true);
+      }
+      return;
+    }
+    if (note[2]) {
+      closePopFrom(0, false);
+      jumpToTarget(note[2], refPill);
+    }
+  }
+  function handleNotePillClick(npill) {
+    const nid = npill.dataset.note;
+    const note = SHORT_NOTES[nid];
+    if (!note) return;
+    const disp = npill.dataset.display || (note[3] && note[3].display) || "below";
+    const trig = npill.dataset.trigger || (note[3] && note[3].trigger) || "both";
+    const clk = npill.dataset.click || (note[3] && note[3].click) || "pin";
+    if (trig === "hover" || clk === "none") return;
+    if (clk === "jump" && note[2]) { jumpToTarget(note[2], npill); return; }
+    if (disp === "float") {
+      const ex = popStack[0];
+      if (ex && ex.triggerEl === npill && ex.pinned) closePopFrom(0, true);
+      else openFloatPopover(npill, nid, true);
+      return;
+    }
+    togglePinNoteBox(npill);
+  }
+
+  // Unified inline note pills: hover temporarily opens, click pins open / closes
+  let hoverNotePill = null, hoverNoteBox = null, noteHideTimer = null;
+  function createNoteBoxEl(npill, nid, note) {
+    const lineEl = npill.closest(".code-line");
+    if (!lineEl || !lineEl.parentElement) return null;
+    const lc = lineEl.querySelector(".lc");
+    const rawTxt = lc ? lc.textContent : "";
+    const indent = rawTxt.length - rawTxt.trimStart().length;
+    const div = document.createElement("div");
+    div.className = "nb-annot nb-annot-below";
+    div.dataset.noteBox = nid;
+    div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
+    const locStr = note[5] || "";
+    const toolsHtml = `<span class="nb-annot-tools">`
+      + (locStr ? `<button class="nb-tool-btn" data-copy-ref="${escHtml(locStr)}" title="复制引用 [[${escHtml(locStr)}]]">🔗</button>` : "")
+      + `<button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️</button></span>`;
+    div.innerHTML = `${toolsHtml}<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(note[0]))}：</span>${compileNoteRefsJS(note[1])}`;
+    let anchor = lineEl;
+    while (anchor.nextElementSibling && anchor.nextElementSibling.classList.contains("nb-annot-below")) {
+      anchor = anchor.nextElementSibling;
+    }
+    anchor.insertAdjacentElement("afterend", div);
+    linkifySymbols(div, note[2] ? note[2].split("::")[0] : "");
+    return div;
+  }
+
+  // ===== Clean HTML serializer & WYSIWYG helpers for the In-Page Note Editor =====
+  const ALLOWED_NOTE_TAGS = new Set([
+    "code", "b", "strong", "em", "i", "br", "p", "ul", "ol", "li",
+    "h4", "table", "thead", "tbody", "tr", "th", "td", "a"
+  ]);
+  function sanitizeEditorHtml(rootEl) {
+    function walk(node, inCode) {
+      if (node.nodeType === 3) {
+        return node.nodeValue.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      }
+      if (node.nodeType !== 1) return "";
+      const tag = node.tagName.toLowerCase();
+      if (tag === "br") return "<br>";
+      if (tag === "div") {
+        let inner = "";
+        node.childNodes.forEach(ch => { inner += walk(ch, inCode); });
+        if (!inner || inner === "<br>") return "<br>";
+        return (node.previousSibling ? "<br>" : "") + inner;
+      }
+      if (tag === "code") {
+        let inner = "";
+        node.childNodes.forEach(ch => { inner += walk(ch, true); });
+        if (!inner) return "";
+        return inCode ? inner : `<code>${inner}</code>`;
+      }
+      let inner = "";
+      node.childNodes.forEach(ch => { inner += walk(ch, inCode); });
+      if (!ALLOWED_NOTE_TAGS.has(tag)) return inner;
+      if (tag === "a") {
+        const dj = node.getAttribute("data-jump");
+        if (dj) return `<a class="line-jump" data-jump="${escHtml(dj)}">${inner}</a>`;
+        return inner;
+      }
+      if (tag === "strong") return `<b>${inner}</b>`;
+      return `<${tag}>${inner}</${tag}>`;
+    }
+    let out = "";
+    rootEl.childNodes.forEach(ch => { out += walk(ch, false); });
+    return out.replace(/(?:<br>\s*)+$/, "").trim();
+  }
+  function toggleCodeSelection(richEl) {
+    richEl.focus();
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    if (!richEl.contains(range.commonAncestorContainer)) return;
+    const anc = range.commonAncestorContainer.nodeType === 1
+      ? range.commonAncestorContainer
+      : range.commonAncestorContainer.parentElement;
+    const existingCode = anc && anc.closest ? anc.closest("code") : null;
+    if (existingCode && richEl.contains(existingCode)) {
+      const txt = document.createTextNode(existingCode.textContent || "");
+      existingCode.parentNode.replaceChild(txt, existingCode);
+      const nr = document.createRange();
+      nr.selectNodeContents(txt);
+      sel.removeAllRanges();
+      sel.addRange(nr);
+      return;
+    }
+    const text = range.toString();
+    const code = document.createElement("code");
+    code.textContent = text || "code";
+    range.deleteContents();
+    range.insertNode(code);
+    const nr = document.createRange();
+    if (text) {
+      // Place caret after the newly created <code> so user can keep typing normal text
+      nr.setStartAfter(code);
+      nr.collapse(true);
+    } else {
+      nr.selectNodeContents(code);
+    }
+    sel.removeAllRanges();
+    sel.addRange(nr);
+  }
+
+  // ===== Direct In-Page Note Editor (WYSIWYG + HTML mode; works whenever served with --spec) =====
+  function openNoteEditor({ mode, nid, lineEl, lineKey }) {
+    if (!copilotStatus.can_note_edit) {
+      alert("当前为只读模式。请通过 `python3 codebook.py serve <book.html> --spec <spec.json>` 启动以启用网页直接编辑精注。");
+      return;
+    }
+    document.querySelectorAll(".note-editor").forEach(e => e.remove());
+    const isEdit = mode === "edit" && nid && SHORT_NOTES[nid];
+    const existing = isEdit ? SHORT_NOTES[nid] : null;
+    const isDeep = isEdit && nid.startsWith("d::");
+    const [rel, ln] = (isEdit ? existing[2] : lineKey).split("::");
+    const lc = lineEl.querySelector(".lc");
+    const lineText = (lc ? lc.textContent : "").trim();
+    const curOpts = (existing && existing[3]) || {};
+    const curDisp = curOpts.display || (isEdit && nid.startsWith("b::") ? "static" : "below");
+    const curTrig = curOpts.trigger || "both";
+    const curClick = curOpts.click || "pin";
+
+    const ed = document.createElement("div");
+    ed.className = "note-editor";
+    ed.innerHTML = `
+      <div class="ne-head">
+        <span>${isEdit ? `✏️ 编辑精注 · ${escHtml(existing[5] || (rel + ":L" + ln))}` : `＋ 新增精注 · ${escHtml(rel)}:L${escHtml(ln)}`}</span>
+        <span class="ne-hint">支持 [[文件名:行号:序号]] 或 [[文件名:行号:序号|显示文字|click=pin]]</span>
+      </div>
+      <div class="ne-row">
+        <span class="ne-lbl">标题</span>
+        <input class="ne-input ne-title" type="text" placeholder="简短标题（可含 [[file:line:0]]）" />
+      </div>
+      <div class="ne-toolbar">
+        <button class="ne-tb-btn ne-tb-code" type="button" data-tb="code" title="将选中文字设为/取消行内代码 (Ctrl+E)">&lt;/&gt; Code</button>
+        <button class="ne-tb-btn" type="button" data-tb="bold" title="加粗 / 取消加粗 (Ctrl+B)"><b>B</b></button>
+        <button class="ne-tb-btn" type="button" data-tb="ul" title="无序列表">• 列表</button>
+        <span class="ne-tb-sep"></span>
+        <button class="ne-tb-btn" type="button" data-tb="ref" title="插入精注悬浮引用 [[file:line:0]]">🔗 插入引用</button>
+        <button class="ne-tb-btn ne-tb-right" type="button" data-tb="html" title="切换所见即所得 / 原始 HTML 源码">HTML</button>
+      </div>
+      <div class="ne-rich" contenteditable="true" spellcheck="false" data-placeholder="输入精注内容（选中文字后点上方 </> Code 即可变为代码胶囊，或 Ctrl+E）..."></div>
+      <textarea class="ne-textarea ne-body hidden" spellcheck="false" placeholder="原始 HTML 内容..."></textarea>
+      ${isDeep ? "" : `<div class="ne-row" style="margin-top:6px;">
+        <span class="ne-lbl">显示</span>
+        <select class="ne-select ne-disp">
+          <option value="below">行尾胶囊 → 下方卡片</option>
+          <option value="float">行尾胶囊 → 暗色浮窗</option>
+          <option value="static">常驻展开卡片</option>
+        </select>
+        <span class="ne-lbl">触发</span>
+        <select class="ne-select ne-trig">
+          <option value="both">悬浮预览 + 点击固定</option>
+          <option value="hover">仅悬浮</option>
+          <option value="click">仅点击</option>
+        </select>
+        <span class="ne-lbl">点击</span>
+        <select class="ne-select ne-click">
+          <option value="pin">固定开关</option>
+          <option value="jump">跳转源码</option>
+          <option value="none">无动作</option>
+        </select>
+      </div>`}
+      <div class="ne-foot">
+        <span class="ne-hint">Ctrl+E 代码 · Ctrl+B 加粗 · Ctrl+Enter 保存 · Esc 取消</span>
+        <div class="ne-btns">
+          ${isEdit ? `<button class="ne-del" type="button">🗑 删除</button>` : ""}
+          <button class="ne-cancel" type="button">取消</button>
+          <button class="ne-save" type="button">💾 保存</button>
+        </div>
+      </div>`;
+    lineEl.insertAdjacentElement("afterend", ed);
+    const titleIn = ed.querySelector(".ne-title");
+    const richEl = ed.querySelector(".ne-rich");
+    const bodyIn = ed.querySelector(".ne-body");
+    const dispSel = ed.querySelector(".ne-disp");
+    const trigSel = ed.querySelector(".ne-trig");
+    const clickSel = ed.querySelector(".ne-click");
+    const htmlToggleBtn = ed.querySelector('[data-tb="html"]');
+    let isHtmlMode = false;
+
+    if (isEdit) {
+      titleIn.value = existing[0] || "";
+      richEl.innerHTML = existing[1] || "";
+      bodyIn.value = existing[1] || "";
+    }
+    if (dispSel) dispSel.value = curDisp;
+    if (trigSel) trigSel.value = curTrig;
+    if (clickSel) clickSel.value = curClick;
+    if (isEdit) richEl.focus(); else titleIn.focus();
+
+    function getBodyHtml() {
+      return isHtmlMode ? bodyIn.value.trim() : sanitizeEditorHtml(richEl);
+    }
+
+    // Plain-text paste in WYSIWYG mode to keep HTML clean
+    richEl.addEventListener("paste", ev => {
+      ev.preventDefault();
+      const txt = (ev.clipboardData || window.clipboardData).getData("text/plain");
+      document.execCommand("insertText", false, txt);
+    });
+
+    // Toolbar interactions (preventDefault on mousedown keeps editor text selection intact)
+    ed.querySelectorAll(".ne-tb-btn").forEach(btn => {
+      btn.addEventListener("mousedown", ev => ev.preventDefault());
+      btn.addEventListener("click", () => {
+        const act = btn.dataset.tb;
+        if (act === "html") {
+          isHtmlMode = !isHtmlMode;
+          htmlToggleBtn.classList.toggle("active", isHtmlMode);
+          if (isHtmlMode) {
+            bodyIn.value = sanitizeEditorHtml(richEl);
+            richEl.classList.add("hidden");
+            bodyIn.classList.remove("hidden");
+            bodyIn.focus();
+          } else {
+            richEl.innerHTML = bodyIn.value;
+            bodyIn.classList.add("hidden");
+            richEl.classList.remove("hidden");
+            richEl.focus();
+          }
+          return;
+        }
+        if (act === "code") {
+          if (isHtmlMode) {
+            const s = bodyIn.selectionStart, e = bodyIn.selectionEnd;
+            const selTxt = bodyIn.value.slice(s, e) || "code";
+            bodyIn.setRangeText(`<code>${selTxt}</code>`, s, e, "end");
+            bodyIn.focus();
+          } else {
+            toggleCodeSelection(richEl);
+          }
+        } else if (act === "bold") {
+          if (isHtmlMode) {
+            const s = bodyIn.selectionStart, e = bodyIn.selectionEnd;
+            const selTxt = bodyIn.value.slice(s, e) || "粗体";
+            bodyIn.setRangeText(`<b>${selTxt}</b>`, s, e, "end");
+            bodyIn.focus();
+          } else {
+            richEl.focus();
+            document.execCommand("bold");
+          }
+        } else if (act === "ul") {
+          if (!isHtmlMode) {
+            richEl.focus();
+            document.execCommand("insertUnorderedList");
+          }
+        } else if (act === "ref") {
+          const target = prompt("输入目标精注地址（例如 small_m.py:72:0，可先点目标精注的 🔗 复制）：", `${rel}:${ln}:0`);
+          if (!target) return;
+          const clean = target.trim().replace(/^\[\[|\]\]$/g, "");
+          if (isHtmlMode) {
+            const s = bodyIn.selectionStart, e = bodyIn.selectionEnd;
+            const selTxt = bodyIn.value.slice(s, e).trim();
+            const token = selTxt ? `[[${clean}|${selTxt}]]` : `[[${clean}]]`;
+            bodyIn.setRangeText(token, s, e, "end");
+            bodyIn.focus();
+          } else {
+            richEl.focus();
+            const sel = window.getSelection();
+            const selTxt = sel ? sel.toString().trim() : "";
+            const token = selTxt ? `[[${clean}|${selTxt}]]` : `[[${clean}]]`;
+            document.execCommand("insertText", false, token);
+          }
+        }
+      });
+    });
+
+    const saveBtn = ed.querySelector(".ne-save");
+    const delBtn = ed.querySelector(".ne-del");
+    ed.querySelector(".ne-cancel").onclick = () => ed.remove();
+    ed.addEventListener("keydown", ev => {
+      if (ev.key === "Escape") { ev.stopPropagation(); ed.remove(); }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") { ev.preventDefault(); saveBtn.click(); }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "e" && !isHtmlMode && document.activeElement === richEl) {
+        ev.preventDefault();
+        toggleCodeSelection(richEl);
+      }
+    });
+
+    saveBtn.onclick = async () => {
+      const newTitle = titleIn.value.trim();
+      const newBody = getBodyHtml();
+      if (!newTitle || !newBody) { alert("标题和内容不能为空"); return; }
+      const opts = {};
+      if (dispSel && dispSel.value !== "below") opts.display = dispSel.value;
+      if (trigSel && trigSel.value !== "both") opts.trigger = trigSel.value;
+      if (clickSel && clickSel.value !== "pin") opts.click = clickSel.value;
+      saveBtn.disabled = true;
+      try {
+        const payload = isEdit
+          ? {
+              action: "update",
+              file: rel,
+              is_deep: isDeep,
+              deep_key: isDeep ? existing[2] : "",
+              orig_needle: existing[4] || lineText,
+              orig_title: existing[0],
+              title: newTitle,
+              body: newBody,
+              opts,
+            }
+          : {
+              action: "add",
+              file: rel,
+              needle: lineText,
+              title: newTitle,
+              body: newBody,
+              opts,
+            };
+        const r = await fetch("/api/note", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (r.status === 404) {
+          alert("当前运行的 serve 进程版本较旧，请先 Ctrl+C 重启终端里的 `codebook.py serve` 再保存。");
+          saveBtn.disabled = false;
+          return;
+        }
+        const data = await r.json();
+        if (!r.ok || !data.ok) { alert("保存失败：" + (data.error || r.status)); saveBtn.disabled = false; return; }
+        updateUndoBtn(data.undo_count || 0);
+        if (isEdit) {
+          existing[0] = newTitle;
+          existing[1] = newBody;
+          existing[3] = opts;
+          const pill = lineEl.querySelector(`.note-pill[data-note="${CSS.escape(nid)}"]`);
+          if (pill) {
+            if (opts.display) pill.dataset.display = opts.display; else delete pill.dataset.display;
+            if (opts.trigger) pill.dataset.trigger = opts.trigger; else delete pill.dataset.trigger;
+            if (opts.click) pill.dataset.click = opts.click; else delete pill.dataset.click;
+            setPillTitle(pill, pill.classList.contains("open"), newTitle);
+          }
+          const openBox = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(nid)}"], .nb-annot[data-static-note="${CSS.escape(nid)}"]`);
+          if (openBox) {
+            const ls = existing[5] || "";
+            const tools = `<span class="nb-annot-tools">`
+              + (ls ? `<button class="nb-tool-btn" data-copy-ref="${escHtml(ls)}" title="复制引用 [[${escHtml(ls)}]]">🔗</button>` : "")
+              + `<button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️</button></span>`;
+            openBox.innerHTML = `${tools}<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
+            linkifySymbols(openBox, rel);
+          }
+          flashLine(lineEl);
+        } else {
+          const existingPills = lineEl.querySelectorAll(".note-pill").length;
+          const locStr = `${rel}:${ln}:${existingPills}`;
+          const newNid = "nu" + Date.now().toString(36);
+          SHORT_NOTES[newNid] = [newTitle, newBody, `${rel}::${ln}`, opts, lineText, locStr];
+          NOTE_BY_LOC[locStr] = newNid;
+          if (existingPills === 0) NOTE_BY_LOC[`${rel}:${ln}`] = newNid;
+          if (opts.display === "static") {
+            const rawTxt = lc ? lc.textContent : "";
+            const indent = rawTxt.length - rawTxt.trimStart().length;
+            const div = document.createElement("div");
+            div.className = "nb-annot";
+            div.dataset.staticNote = newNid;
+            div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
+            div.innerHTML = `<span class="nb-annot-tools"><button class="nb-tool-btn" data-copy-ref="${escHtml(locStr)}" title="复制引用 [[${escHtml(locStr)}]]">🔗</button><button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(newNid)}" title="编辑此精注">✏️</button></span><span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
+            lineEl.insertAdjacentElement("beforebegin", div);
+            linkifySymbols(div, rel);
+          } else {
+            const pill = document.createElement("span");
+            pill.className = "note-pill";
+            pill.dataset.note = newNid;
+            if (opts.display) pill.dataset.display = opts.display;
+            if (opts.trigger) pill.dataset.trigger = opts.trigger;
+            if (opts.click) pill.dataset.click = opts.click;
+            setPillTitle(pill, false, newTitle);
+            lineEl.appendChild(pill);
+          }
+          flashLine(lineEl);
+        }
+        ed.remove();
+      } catch (err) {
+        alert("保存请求失败：" + err.message);
+        saveBtn.disabled = false;
+      }
+    };
+
+    if (delBtn) delBtn.onclick = async () => {
+      if (!confirm(`确定删除精注「${existing[0]}」吗？`)) return;
+      delBtn.disabled = true;
+      try {
+        const r = await fetch("/api/note", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "delete",
+            file: rel,
+            is_deep: isDeep,
+            deep_key: isDeep ? existing[2] : "",
+            orig_needle: existing[4] || lineText,
+            orig_title: existing[0],
+          }),
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) { alert("删除失败：" + (data.error || r.status)); delBtn.disabled = false; return; }
+        updateUndoBtn(data.undo_count || 0);
+        const pill = lineEl.querySelector(`.note-pill[data-note="${CSS.escape(nid)}"]`);
+        if (pill) pill.remove();
+        const box = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(nid)}"], .nb-annot[data-static-note="${CSS.escape(nid)}"]`);
+        if (box) box.remove();
+        delete SHORT_NOTES[nid];
+        ed.remove();
+      } catch (err) {
+        alert("删除请求失败：" + err.message);
+        delBtn.disabled = false;
+      }
+    };
+  }
+  function setPillTitle(npill, open, title) {
+    npill.innerHTML = (open ? "▾ " : "▸ ") + compileNoteRefsJS(escHtml(title));
+  }
+  function hideHoverNoteBox() {
+    if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
+    if (hoverNotePill && !hoverNotePill.classList.contains("pinned")) {
+      if (hoverNoteBox) hoverNoteBox.remove();
+      const note = SHORT_NOTES[hoverNotePill.dataset.note];
+      hoverNotePill.classList.remove("open");
+      if (note) setPillTitle(hoverNotePill, false, note[0]);
+    }
+    hoverNotePill = null;
+    hoverNoteBox = null;
+  }
+  function scheduleHideNoteBox() {
+    if (noteHideTimer) clearTimeout(noteHideTimer);
+    noteHideTimer = setTimeout(hideHoverNoteBox, 80);
+  }
+  function previewNoteBox(npill) {
+    if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
+    if (npill.classList.contains("pinned") || hoverNotePill === npill) return;
+    hideHoverNoteBox();
+    const nid = npill.dataset.note;
+    const note = SHORT_NOTES[nid];
+    if (!note) return;
+    const div = createNoteBoxEl(npill, nid, note);
+    if (!div) return;
+    npill.classList.add("open");
+    setPillTitle(npill, true, note[0]);
+    hoverNotePill = npill;
+    hoverNoteBox = div;
+  }
+  function togglePinNoteBox(npill) {
+    if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
+    const nid = npill.dataset.note;
+    const note = SHORT_NOTES[nid];
+    const lineEl = npill.closest(".code-line");
+    if (!note || !lineEl || !lineEl.parentElement) return;
+    const existing = lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(nid)}"]`);
+    if (npill.classList.contains("pinned")) {
+      if (existing) existing.remove();
+      npill.classList.remove("pinned", "open");
+      setPillTitle(npill, false, note[0]);
+      if (hoverNotePill === npill) { hoverNotePill = null; hoverNoteBox = null; }
+    } else {
+      if (!existing) createNoteBoxEl(npill, nid, note);
+      npill.classList.add("pinned", "open");
+      setPillTitle(npill, true, note[0]);
+      if (hoverNotePill === npill) { hoverNotePill = null; hoverNoteBox = null; }
+    }
+  }
+
+  document.addEventListener("mouseover", e => {
+    const refPill = e.target.closest && e.target.closest(".ref-pill[data-ref-note]");
+    if (refPill) {
+      const trig = refPill.dataset.trigger || "both";
+      if (trig !== "click") openFloatPopover(refPill, refPill.dataset.refNote, false);
+      return;
+    }
+    const npill = e.target.closest && e.target.closest(".note-pill[data-note]");
+    if (npill) {
+      const note = SHORT_NOTES[npill.dataset.note];
+      const disp = npill.dataset.display || (note && note[3] && note[3].display) || "below";
+      const trig = npill.dataset.trigger || (note && note[3] && note[3].trigger) || "both";
+      if (trig === "click") return;
+      if (disp === "float") openFloatPopover(npill, npill.dataset.note, false);
+      else previewNoteBox(npill);
+      return;
+    }
+    if (hoverNoteBox && hoverNoteBox.contains(e.target)) {
+      if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
+      return;
+    }
+    const ftok = e.target.closest && e.target.closest(".ftok");
+    if (ftok) { activeTok = ftok; showFuncTip(ftok, e); highlightSymbol(ftok); return; }
+    const vtok = e.target.closest && e.target.closest(".vtok");
+    if (vtok) { activeTok = vtok; showVarTip(vtok, e); highlightSymbol(vtok); return; }
+    const jtok = e.target.closest && e.target.closest(".jtok[data-def]");
+    if (jtok) {
+      activeTok = jtok;
+      const [dr, dl] = jtok.dataset.def.split("::");
+      const ld = LOCAL_DEFS[jtok.dataset.def + "::" + jtok.textContent];
+      tip.className = "";
+      if (ld) {
+        const [vtype, assignExpr, cmt, scopeTag] = ld;
+        let h = `<div class="vt-head"><span class="vt-name">${escHtml(jtok.textContent)}</span>`
+          + `<span class="vt-badge">${escHtml(vtype)}</span>`
+          + `<span class="vt-badge" style="color:#f5c451;border-color:#5c4414;background:#2c220e;">${escHtml(scopeTag)}</span></div>`;
+        if (assignExpr) {
+          h += `<div class="vt-assign"><span class="vt-assign-k">赋值</span>= ${escHtml(assignExpr)}</div>`;
+        }
+        if (cmt) {
+          h += `<div class="vt-desc">${escHtml(cmt)}</div>`;
+        }
+        h += `<div class="vt-jump-hint">↵ 点击跳转到定义 · ${escHtml(dr)}:L${dl}</div>`;
+        tip.innerHTML = h;
+      } else {
+        tip.innerHTML = `<div class="vt-head"><span class="vt-name">${escHtml(jtok.textContent)}</span><span class="vt-badge vt-shape">${escHtml(dr)}:L${dl}</span></div><div class="vt-jump-hint" style="margin-top:0;border-top:none;padding-top:0;">↵ 点击跳转到定义</div>`;
+      }
+      tip.style.display = "block";
+      moveTip(e);
+      highlightSymbol(jtok);
+    }
+  });
+  document.addEventListener("mousemove", e => { if (activeTok) moveTip(e); });
+  document.addEventListener("mouseout", e => {
+    const leftRef = e.target.closest && e.target.closest(".ref-pill[data-ref-note], .note-pill[data-display='float']");
+    if (leftRef) {
+      const rt = e.relatedTarget;
+      const lvl = Math.min(2, popoverLevelOf(leftRef));
+      const entry = popStack[lvl];
+      if (entry && entry.triggerEl === leftRef && !entry.pinned) {
+        if (!rt || (!leftRef.contains(rt) && !entry.popEl.contains(rt))) {
+          scheduleClosePopFrom(lvl);
+        }
+      }
+    }
+    if (hoverNotePill && (hoverNotePill.contains(e.target) || (hoverNoteBox && hoverNoteBox.contains(e.target)))) {
+      const rt = e.relatedTarget;
+      const inPop = popStack.some(p => p.popEl.contains(rt));
+      if (!inPop && (!rt || (!hoverNotePill.contains(rt) && !(hoverNoteBox && hoverNoteBox.contains(rt))))) {
+        scheduleHideNoteBox();
+      }
+    }
+    if (activeTok && (!e.relatedTarget || !activeTok.contains(e.relatedTarget))) {
+      activeTok = null; tip.style.display = "none"; clearSymHi();
+    }
+  });
+  const bar = document.getElementById("progress-bar");
+  window.addEventListener("scroll", () => { const h = document.documentElement; bar.style.width = Math.min(100, Math.max(0, (h.scrollTop / (h.scrollHeight - h.clientHeight || 1)) * 100)) + "%"; }, { passive: true });
+
+  // ===== Inline Multi-Turn Copilot CLI Q&A (Mode 2) =====
+  let copilotStatus = { available: false, checked: false, reason: "当前为离线静态模式（未通过 codebook.py serve 启动）。请运行：python3 codebook.py serve <book.html> --src <src_dir>" };
+  const statusEl = document.getElementById("copilot-status");
+  async function checkBackend() {
+    if (location.protocol === "file:") {
+      copilotStatus.checked = true;
+      statusEl.className = "offline";
+      statusEl.textContent = "○ 离线模式（启动 serve 开启问答）";
+      return;
+    }
+    try {
+      const r = await fetch("/api/status", { cache: "no-store" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const data = await r.json();
+      copilotStatus = { ...data, checked: true };
+      const noteEditOn = !!(data.can_note_edit || data.can_edit || data.spec);
+      copilotStatus.can_note_edit = noteEditOn;
+      document.body.classList.toggle("can-note-edit", noteEditOn);
+      updateUndoBtn(data.undo_count || 0);
+      if (data.available) {
+        statusEl.className = "online";
+        const modeTxt = data.can_edit ? "问答 + 编辑" : "实时问答";
+        const mdlTxt = data.model && data.model !== "default" ? data.model : "CLI 默认";
+        const roTxt = data.src ? " · 源码只读" : "";
+        statusEl.textContent = `● ${modeTxt} (${mdlTxt}${roTxt})`;
+      } else if (data.can_note_edit) {
+        statusEl.className = "online";
+        statusEl.textContent = "● 本地精注编辑已开启";
+      } else {
+        statusEl.className = "offline";
+        statusEl.textContent = "○ Copilot CLI 不可用";
+      }
+    } catch (_) {
+      copilotStatus.checked = true;
+      statusEl.className = "offline";
+      statusEl.textContent = "○ 静态预览（用 codebook.py serve 开启问答）";
+    }
+  }
+  checkBackend();
+
+  function renderMd(raw) {
+    const src = String(raw || "").replace(/\r\n?/g, "\n");
+    const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    function renderInline(txt) {
+      const codes = [];
+      let s = esc(txt).replace(/`([^`\n]+)`/g, (_, c) => {
+        codes.push(`<code>${c}</code>`);
+        return `\x00C${codes.length - 1}\x00`;
+      });
+      s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+      s = s.replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>");
+      s = s.replace(/__([^_\n]+?)__/g, "<strong>$1</strong>");
+      s = s.replace(/(^|[^\w*])\*([^*\n]+?)\*(?!\*)/g, "$1<em>$2</em>");
+      s = s.replace(/~~([^~\n]+?)~~/g, "<del>$1</del>");
+      s = s.replace(/\x00C(\d+)\x00/g, (_, idx) => codes[+idx]);
+      return s;
+    }
+    const lines = src.split("\n");
+    const out = [];
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      // Fenced code block
+      const fm = line.match(/^\s*```([a-zA-Z0-9_+-]*)/);
+      if (fm) {
+        const lang = fm[1];
+        const buf = [];
+        i++;
+        while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+          buf.push(lines[i]);
+          i++;
+        }
+        if (i < lines.length) i++;
+        const cls = lang ? ` class="lang-${esc(lang)}"` : "";
+        out.push(`<pre><code${cls}>${esc(buf.join("\n"))}</code></pre>`);
+        continue;
+      }
+      // Blank line
+      if (/^\s*$/.test(line)) { i++; continue; }
+      // Horizontal rule
+      if (/^\s*(?:---|\*\*\*|___)\s*$/.test(line)) { out.push("<hr/>"); i++; continue; }
+      // Heading
+      const hm = line.match(/^\s*(#{1,4})\s+(.+)$/);
+      if (hm) {
+        const lvl = hm[1].length;
+        out.push(`<h${lvl}>${renderInline(hm[2].trim())}</h${lvl}>`);
+        i++; continue;
+      }
+      // Blockquote
+      if (/^\s*>\s?/.test(line)) {
+        const q = [];
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+          q.push(lines[i].replace(/^\s*>\s?/, ""));
+          i++;
+        }
+        out.push(`<blockquote>${q.map(renderInline).join("<br/>")}</blockquote>`);
+        continue;
+      }
+      // Markdown table
+      if (line.includes("|") && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+        const splitRow = r => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+        const headers = splitRow(line);
+        i += 2;
+        const rows = [];
+        while (i < lines.length && lines[i].includes("|") && !/^\s*$/.test(lines[i])) {
+          rows.push(splitRow(lines[i]));
+          i++;
+        }
+        let th = "<thead><tr>" + headers.map(h => `<th>${renderInline(h)}</th>`).join("") + "</tr></thead>";
+        let tb = "<tbody>" + rows.map(r => "<tr>" + headers.map((_, ci) => `<td>${renderInline(r[ci] || "")}</td>`).join("") + "</tr>").join("") + "</tbody>";
+        out.push(`<table>${th}${tb}</table>`);
+        continue;
+      }
+      // Unordered list
+      if (/^\s*[-*+]\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+          items.push(lines[i].replace(/^\s*[-*+]\s+/, ""));
+          i++;
+        }
+        out.push("<ul>" + items.map(it => `<li>${renderInline(it)}</li>`).join("") + "</ul>");
+        continue;
+      }
+      // Ordered list
+      if (/^\s*\d+\.\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          items.push(lines[i].replace(/^\s*\d+\.\s+/, ""));
+          i++;
+        }
+        out.push("<ol>" + items.map(it => `<li>${renderInline(it)}</li>`).join("") + "</ol>");
+        continue;
+      }
+      // Paragraph
+      const p = [];
+      while (
+        i < lines.length
+        && !/^\s*$/.test(lines[i])
+        && !/^\s*(?:```|#{1,4}\s|>\s?|[-*+]\s+|\d+\.\s+|(?:---|\*\*\*|___)\s*$)/.test(lines[i])
+      ) {
+        p.push(lines[i]);
+        i++;
+      }
+      out.push(`<p>${p.map(renderInline).join("<br/>")}</p>`);
+    }
+    return out.join("");
+  }
+
+  function gatherCodeContext(rel, ln) {
+    const fid = fileSlug(rel), lineNum = parseInt(ln, 10);
+    const out = [];
+    for (let i = Math.max(1, lineNum - 12); i <= lineNum + 12; i++) {
+      const el = document.getElementById(`L-${fid}-${i}`);
+      if (!el) continue;
+      const lc = el.querySelector(".lc");
+      const marker = i === lineNum ? ">>> " : "    ";
+      out.push(`${marker}${i}: ${lc ? lc.textContent : ""}`);
+    }
+    return out.join("\n");
+  }
+
+  function insertQABox(anchorEl, locationLabel, contextText, initialQuote) {
+    const next = anchorEl.nextElementSibling;
+    if (next && next.classList.contains("qa-box") && next.dataset.loc === locationLabel) {
+      next.classList.remove("collapsed");
+      const ta = next.querySelector(".qa-input");
+      if (initialQuote && ta && !ta.value) ta.value = `关于「${initialQuote.slice(0, 80)}」：`;
+      if (ta) ta.focus();
+      return next;
+    }
+    const box = document.createElement("div");
+    box.className = "qa-box";
+    box.dataset.loc = locationLabel;
+    const messages = [];
+    const warnHtml = copilotStatus.available
+      ? ""
+      : `<div class="qa-warn">⚠️ <strong>实时问答当前不可用</strong>：${escHtml(copilotStatus.reason || "未连接 codebook.py serve 后台或本机未安装/登录 copilot CLI。")}<br/>启用方式：<code>python3 codebook.py serve &lt;book.html&gt; --src &lt;源码目录&gt;</code>（需先安装并 <code>/login</code> 本机 <code>copilot</code> CLI）。</div>`;
+    box.innerHTML = `
+      <div class="qa-head">
+        <span class="qa-loc">💬 Copilot 问答 · ${escHtml(locationLabel)}</span>
+        <div class="qa-head-btns">
+          <button class="qa-mini-btn qa-toggle">收起</button>
+          <button class="qa-mini-btn qa-close">✕ 关闭</button>
+        </div>
+      </div>
+      ${warnHtml}
+      <div class="qa-msgs"></div>
+      <div class="qa-input-row">
+        <textarea class="qa-input" rows="2" placeholder="${copilotStatus.available ? "输入疑问，或输入改书指令点击「✏️ 写入电子书」..." : "当前未连接 Copilot CLI 后台（见上方启用提示）"}" ${copilotStatus.available ? "" : "disabled"}></textarea>
+        <div class="qa-action-bar">
+          <span class="qa-hint">Enter 发送 · Shift+Enter 换行</span>
+          <div class="qa-actions">
+            <button class="qa-send" ${copilotStatus.available ? "" : "disabled"}>发送</button>
+            <button class="qa-edit-btn" title="${copilotStatus.can_edit ? "让 Copilot 修改 spec.json 并自动重新生成本电子书（留空则自动提炼上方对话沉淀到此处）" : "需在 serve 时传入 --spec <spec.json> --src <src_dir> 开启"}" ${copilotStatus.available ? "" : "disabled"}>✏️ 写入电子书</button>
+          </div>
+        </div>
+      </div>`;
+    anchorEl.insertAdjacentElement("afterend", box);
+    const msgsEl = box.querySelector(".qa-msgs");
+    const ta = box.querySelector(".qa-input");
+    const sendBtn = box.querySelector(".qa-send");
+    const editBtn = box.querySelector(".qa-edit-btn");
+    if (initialQuote && copilotStatus.available) ta.value = `关于「${initialQuote.slice(0, 80)}」，`;
+    box.querySelector(".qa-close").onclick = () => box.remove();
+    const tog = box.querySelector(".qa-toggle");
+    tog.onclick = () => { const c = box.classList.toggle("collapsed"); tog.textContent = c ? "展开" : "收起"; };
+
+    function setBusy(busy) {
+      sendBtn.disabled = busy;
+      editBtn.disabled = busy;
+      ta.disabled = busy;
+    }
+
+    async function doSend() {
+      const q = ta.value.trim();
+      if (!q || sendBtn.disabled) return;
+      messages.push({ role: "user", text: q });
+      const uDiv = document.createElement("div");
+      uDiv.className = "qa-msg qa-msg-user";
+      uDiv.textContent = q;
+      msgsEl.appendChild(uDiv);
+      ta.value = "";
+      const bDiv = document.createElement("div");
+      bDiv.className = "qa-msg qa-msg-bot";
+      bDiv.textContent = "⏳ Copilot 思考中...";
+      msgsEl.appendChild(bDiv);
+      msgsEl.scrollTop = msgsEl.scrollHeight;
+      setBusy(true);
+      try {
+        const r = await fetch("/api/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ location: locationLabel, context: contextText, messages })
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) {
+          bDiv.className = "qa-msg qa-msg-err";
+          bDiv.textContent = "⚠️ " + (data.error || ("请求失败 HTTP " + r.status));
+          messages.pop();
+        } else {
+          messages.push({ role: "assistant", text: data.reply });
+          bDiv.innerHTML = compileNoteRefsJS(renderMd(data.reply));
+          linkifySymbols(bDiv, fileFromLocation(locationLabel));
+        }
+      } catch (err) {
+        bDiv.className = "qa-msg qa-msg-err";
+        bDiv.textContent = "⚠️ 无法连接后台服务：" + err.message;
+        messages.pop();
+      } finally {
+        setBusy(false);
+        msgsEl.scrollTop = msgsEl.scrollHeight;
+        ta.focus();
+      }
+    }
+
+    async function doEdit() {
+      if (editBtn.disabled) return;
+      if (!copilotStatus.can_edit) {
+        const wDiv = document.createElement("div");
+        wDiv.className = "qa-msg qa-msg-err";
+        wDiv.innerHTML = "⚠️ 当前未开启改书模式。请使用 <code>--spec &lt;spec.json&gt; --src &lt;源码目录&gt;</code> 重新启动 <code>codebook.py serve</code>。";
+        msgsEl.appendChild(wDiv);
+        msgsEl.scrollTop = msgsEl.scrollHeight;
+        return;
+      }
+      let instr = ta.value.trim();
+      if (!instr) {
+        if (!messages.length) {
+          ta.placeholder = "请先输入修改指令（或先进行一轮问答后再点此沉淀）...";
+          ta.focus();
+          return;
+        }
+        instr = `请把上方对话中的核心结论提炼精简后，以最合适的形式（如 inline_notes 行间精注、var_meta 变量悬浮、func_deep_dives 函数精注或章节正文）写入电子书对应位置（${locationLabel}）。`;
+      }
+      const uDiv = document.createElement("div");
+      uDiv.className = "qa-msg qa-msg-user";
+      uDiv.textContent = "✏️ [写入电子书] " + instr;
+      msgsEl.appendChild(uDiv);
+      ta.value = "";
+      const bDiv = document.createElement("div");
+      bDiv.className = "qa-msg qa-msg-bot";
+      bDiv.textContent = "⏳ Copilot 正在更新 spec.json 并自动重新渲染电子书...";
+      msgsEl.appendChild(bDiv);
+      msgsEl.scrollTop = msgsEl.scrollHeight;
+      setBusy(true);
+      try {
+        const r = await fetch("/api/edit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            location: locationLabel,
+            context: contextText,
+            messages,
+            instruction: instr
+          })
+        });
+        const data = await r.json();
+        if (!r.ok || !data.ok) {
+          bDiv.className = "qa-msg qa-msg-err";
+          bDiv.textContent = "⚠️ 写入失败（已自动保持原书不变）：" + (data.error || ("HTTP " + r.status));
+        } else {
+          const res = applyLiveOps(data.ops || []);
+          bDiv.innerHTML = compileNoteRefsJS(renderMd(data.reply || "已完成更新。"));
+          linkifySymbols(bDiv, fileFromLocation(locationLabel));
+          const row = document.createElement("div");
+          row.className = "qa-status-row";
+          const txtSpan = document.createElement("span");
+          txtSpan.textContent = res.count > 0
+            ? `⚡ 已实时热更新 ${res.count} 处（后台已持久化）`
+            : "✓ 已更新 spec.json（后台已持久化）";
+          row.appendChild(txtSpan);
+          if (data.updated) {
+            const editId = data.edit_id || 0;
+            const ubtn = document.createElement("button");
+            ubtn.className = "qa-undo-btn";
+            ubtn.textContent = "↩ 撤销本次写入";
+            liveReverts.push({ editId, revert: res.revert, btn: ubtn, txtSpan });
+            updateUndoBtn(data.undo_count || liveReverts.length);
+            ubtn.onclick = () => doUndoLast(ubtn);
+            row.appendChild(ubtn);
+          }
+          bDiv.appendChild(row);
+        }
+      } catch (err) {
+        bDiv.className = "qa-msg qa-msg-err";
+        bDiv.textContent = "⚠️ 无法连接后台服务：" + err.message;
+      } finally {
+        setBusy(false);
+        msgsEl.scrollTop = msgsEl.scrollHeight;
+      }
+    }
+
+    sendBtn.onclick = doSend;
+    editBtn.onclick = doEdit;
+    ta.addEventListener("keydown", e => {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend(); }
+    });
+    if (copilotStatus.available) ta.focus();
+    return box;
+  }
+
+  const liveReverts = [];
+  const undoSidebarBtn = document.getElementById("undo-edit-btn");
+  function updateUndoBtn(n) {
+    if (!undoSidebarBtn) return;
+    if (n > 0) {
+      undoSidebarBtn.style.display = "block";
+      undoSidebarBtn.textContent = `↩ 撤销写入 (${n})`;
+    } else {
+      undoSidebarBtn.style.display = "none";
+    }
+  }
+  async function doUndoLast(triggerBtn) {
+    if (triggerBtn) triggerBtn.disabled = true;
+    if (undoSidebarBtn) undoSidebarBtn.disabled = true;
+    try {
+      const r = await fetch("/api/undo", { method: "POST" });
+      const data = await r.json();
+      if (!r.ok || !data.ok) {
+        alert("撤销失败：" + (data.error || ("HTTP " + r.status)));
+        if (triggerBtn) triggerBtn.disabled = false;
+        return;
+      }
+      updateUndoBtn(data.undo_count || 0);
+      const top = liveReverts.length ? liveReverts[liveReverts.length - 1] : null;
+      if (top && (!data.undone_id || top.editId === data.undone_id)) {
+        liveReverts.pop();
+        try { top.revert(); } catch (_) {}
+        if (top.btn) { top.btn.textContent = "✓ 已撤销"; top.btn.disabled = true; }
+        if (top.txtSpan) {
+          top.txtSpan.style.color = "#ffa198";
+          top.txtSpan.textContent = "↩ 已实时撤销该写入（spec.json 与 HTML 已回滚）";
+        }
+      } else {
+        // Snapshot came from before a page reload; reload cleanly after disk restore
+        location.reload();
+      }
+    } catch (err) {
+      alert("撤销请求失败：" + err.message);
+      if (triggerBtn) triggerBtn.disabled = false;
+    } finally {
+      if (undoSidebarBtn) undoSidebarBtn.disabled = false;
+    }
+  }
+  if (undoSidebarBtn) undoSidebarBtn.onclick = () => doUndoLast(null);
+
+  function applyLiveOps(ops) {
+    let count = 0;
+    const undoFns = [];
+    for (const op of ops) {
+      if (!op || !op.op) continue;
+      if (op.op === "set_var_meta" && op.name && Array.isArray(op.entry)) {
+        const key = op.file ? `${op.file}::${op.name}` : op.name;
+        const hadPrev = Object.prototype.hasOwnProperty.call(VAR_META, key);
+        const prevVal = hadPrev ? VAR_META[key] : undefined;
+        const old = VAR_META[key] || VAR_META[op.name];
+        const merged = [...op.entry];
+        while (merged.length < 4) merged.push(null);
+        if (old && old[4] && !merged[4]) merged[4] = old[4];
+        if (old && old[5] && !merged[5]) merged[5] = old[5];
+        VAR_META[key] = merged;
+        const touched = [];
+        const scope = op.file ? document.getElementById(fileSlug(op.file)) : document;
+        if (scope) {
+          scope.querySelectorAll(".jtok, .vtok").forEach(el => {
+            if (el.textContent === op.name) {
+              touched.push([el, el.className, el.dataset.v]);
+              el.classList.remove("jtok");
+              el.classList.add("vtok");
+              if (merged[3]) el.classList.add("has-svg");
+              el.dataset.v = key;
+            }
+          });
+        }
+        undoFns.push(() => {
+          if (hadPrev) VAR_META[key] = prevVal; else delete VAR_META[key];
+          for (const [el, cls, dv] of touched) {
+            el.className = cls;
+            if (dv === undefined) delete el.dataset.v; else el.dataset.v = dv;
+          }
+        });
+        count++;
+      } else if (op.op === "set_func_doc" && op.key) {
+        const hadPrev = Object.prototype.hasOwnProperty.call(FUNC_DOCS, op.key);
+        const prevVal = hadPrev ? JSON.parse(JSON.stringify(FUNC_DOCS[op.key])) : undefined;
+        const cur = FUNC_DOCS[op.key] || { qname: op.key, kind: "def", summary: "", params: [], ret: "" };
+        if (op.summary) cur.summary = op.summary;
+        if (op.ret !== undefined) cur.ret = op.ret;
+        if (Array.isArray(op.params)) cur.params = op.params;
+        FUNC_DOCS[op.key] = cur;
+        undoFns.push(() => { if (hadPrev) FUNC_DOCS[op.key] = prevVal; else delete FUNC_DOCS[op.key]; });
+        count++;
+      } else if (op.op === "set_deep_dive" && op.key) {
+        const dnid = "d::" + op.key;
+        const hadPrev = Object.prototype.hasOwnProperty.call(SHORT_NOTES, dnid);
+        const prevVal = hadPrev ? SHORT_NOTES[dnid].slice() : undefined;
+        let label = op.title || (prevVal ? prevVal[0] : op.key);
+        if (label.includes("：")) label = label.split("：").slice(1).join("：").trim() || label;
+        else if (label.includes(": ")) label = label.split(": ").slice(1).join(": ").trim() || label;
+        const prevBody = prevVal ? prevVal[1] : "";
+        const bodyHtml = op.mode === "append" ? (prevBody + "\n" + (op.html || "")) : (op.html || prevBody);
+        SHORT_NOTES[dnid] = [label, bodyHtml];
+        let createdPill = null;
+        const [rel, ln] = op.key.split("::");
+        const lineEl = document.getElementById(`L-${fileSlug(rel)}-${ln}`);
+        if (lineEl) {
+          let pill = lineEl.querySelector(`.note-pill[data-note="${CSS.escape(dnid)}"]`);
+          if (!pill) {
+            createdPill = document.createElement("span");
+            createdPill.className = "note-pill";
+            createdPill.dataset.note = dnid;
+            createdPill.textContent = "▸ " + label;
+            lineEl.appendChild(createdPill);
+          } else {
+            pill.textContent = (pill.classList.contains("open") ? "▾ " : "▸ ") + label;
+          }
+          const openBox = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(dnid)}"]`);
+          if (openBox) openBox.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(label)}：</span>${bodyHtml}`;
+          flashLine(lineEl);
+        }
+        undoFns.push(() => {
+          if (hadPrev) SHORT_NOTES[dnid] = prevVal; else delete SHORT_NOTES[dnid];
+          if (createdPill) createdPill.remove();
+          if (lineEl && lineEl.parentElement) {
+            const box = lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(dnid)}"]`);
+            if (box) {
+              if (hadPrev) box.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(prevVal[0])}：</span>${prevVal[1]}`;
+              else box.remove();
+            }
+          }
+        });
+        count++;
+      } else if (op.op === "add_inline_note" && op.file && op.needle) {
+        const cell = document.getElementById(fileSlug(op.file));
+        if (cell) {
+          const lines = cell.querySelectorAll(".code-line");
+          const bodyHtml = op.body || "";
+          const titleTxt = op.title || "补充精注";
+          const nopts = (op.opts && typeof op.opts === "object") ? op.opts : {};
+          const hasBlock = /<(?:table|ul|ol|p|div|br|pre|blockquote|h[1-6])\b/i.test(bodyHtml) || bodyHtml.includes("\n");
+          const isShort = nopts.display === "float" || (nopts.display !== "static" && !hasBlock);
+          for (const lineEl of lines) {
+            const lc = lineEl.querySelector(".lc");
+            if (lc && lc.textContent.includes(op.needle)) {
+              const lnEl = lineEl.querySelector(".ln");
+              const lnNum = lnEl ? lnEl.textContent.trim() : "";
+              const existingPills = lineEl.querySelectorAll(".note-pill").length;
+              const locKey = lnNum ? `${op.file}:${lnNum}:${existingPills}` : "";
+              const locAlias = (lnNum && existingPills === 0) ? `${op.file}:${lnNum}` : "";
+              if (isShort) {
+                const nid = "nl" + Date.now().toString(36) + "_" + count;
+                SHORT_NOTES[nid] = [titleTxt, bodyHtml, lnNum ? `${op.file}::${lnNum}` : "", nopts];
+                if (locKey) NOTE_BY_LOC[locKey] = nid;
+                if (locAlias) NOTE_BY_LOC[locAlias] = nid;
+                const pill = document.createElement("span");
+                pill.className = "note-pill";
+                pill.dataset.note = nid;
+                if (nopts.display) pill.dataset.display = nopts.display;
+                if (nopts.trigger) pill.dataset.trigger = nopts.trigger;
+                if (nopts.click) pill.dataset.click = nopts.click;
+                setPillTitle(pill, false, titleTxt);
+                lineEl.appendChild(pill);
+                flashLine(lineEl);
+                undoFns.push(() => {
+                  const box = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(nid)}"]`);
+                  if (box) box.remove();
+                  pill.remove();
+                  delete SHORT_NOTES[nid];
+                  if (locKey) delete NOTE_BY_LOC[locKey];
+                  if (locAlias) delete NOTE_BY_LOC[locAlias];
+                });
+              } else {
+                const rawTxt = lc.textContent;
+                const indent = rawTxt.length - rawTxt.trimStart().length;
+                const div = document.createElement("div");
+                div.className = "nb-annot";
+                div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
+                div.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(titleTxt)}：</span>${compileNoteRefsJS(bodyHtml)}`;
+                lineEl.insertAdjacentElement("beforebegin", div);
+                linkifySymbols(div, op.file);
+                flashLine(lineEl);
+                undoFns.push(() => div.remove());
+              }
+              count++;
+              break;
+            }
+          }
+        }
+      } else if (op.op === "append_principles" && op.html) {
+        const sec = document.getElementById("principles");
+        if (sec) {
+          const wrap = document.createElement("div");
+          wrap.innerHTML = op.html;
+          sec.appendChild(wrap);
+          flashLine(wrap);
+          undoFns.push(() => wrap.remove());
+          count++;
+        }
+      } else if (op.op === "append_chapter_intro" && op.chapter_id && op.html) {
+        const sec = document.getElementById(op.chapter_id);
+        if (sec) {
+          const srcHead = sec.querySelector(".src-section-title");
+          const wrap = document.createElement("div");
+          wrap.innerHTML = op.html;
+          if (srcHead) srcHead.insertAdjacentElement("beforebegin", wrap);
+          else sec.appendChild(wrap);
+          flashLine(wrap);
+          undoFns.push(() => wrap.remove());
+          count++;
+        }
+      }
+    }
+    return {
+      count,
+      revert: () => { for (let i = undoFns.length - 1; i >= 0; i--) undoFns[i](); }
+    };
+  }
+
+  function openCodeQA(key, lineEl) {
+    const [rel, ln] = key.split("::");
+    insertQABox(lineEl, `${rel}:L${ln}`, gatherCodeContext(rel, ln), "");
+  }
+  function openSectionQA(secTitle, headRowEl) {
+    const sec = headRowEl.closest("section.chapter");
+    const clone = sec ? sec.cloneNode(true) : null;
+    if (clone) clone.querySelectorAll("details.src-cell, svg, .qa-box").forEach(n => n.remove());
+    const ctx = clone ? clone.textContent.replace(/\s+/g, " ").trim().slice(0, 2400) : secTitle;
+    insertQABox(headRowEl, secTitle, ctx, "");
+  }
+
+  // Floating "💬 问 Copilot" pill on text selection
+  const selBtn = document.getElementById("sel-ask-btn");
+  let selAnchor = null, selQuote = "", selLoc = "", selCtx = "";
+  document.addEventListener("mouseup", () => {
+    const sel = window.getSelection();
+    const txt = sel ? sel.toString().trim() : "";
+    if (!txt || txt.length < 2) { selBtn.style.display = "none"; return; }
+    const node = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+    if (!node || node.closest(".qa-box, aside.sidebar")) { selBtn.style.display = "none"; return; }
+    const codeLine = node.closest(".code-line");
+    const sec = node.closest("section.chapter");
+    if (codeLine) {
+      const btn = codeLine.querySelector(".ask-line-btn[data-ask-line]");
+      if (!btn) return;
+      const [rel, ln] = btn.dataset.askLine.split("::");
+      selAnchor = codeLine; selLoc = `${rel}:L${ln}`; selCtx = gatherCodeContext(rel, ln); selQuote = txt;
+    } else if (sec) {
+      const flowGrid = node.closest(".flow-grid");
+      const listEl = node.closest("ul, ol");
+      const p = node.closest("p, li, table, .callout, .sec-head-row") || sec.querySelector(".sec-head-row");
+      selAnchor = flowGrid || listEl || p;
+      const h2 = sec.querySelector("h2");
+      selLoc = h2 ? h2.textContent.trim() : "章节内容";
+      selCtx = `选中内容：${txt}\n段落上下文：${(p ? p.textContent : "").slice(0, 1600)}`;
+      selQuote = txt;
+    } else {
+      selBtn.style.display = "none"; return;
+    }
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    selBtn.style.left = Math.min(window.innerWidth - 130, Math.max(12, rect.right + 6)) + "px";
+    selBtn.style.top = Math.max(10, rect.top - 34) + "px";
+    selBtn.style.display = "block";
+  });
+  selBtn.addEventListener("mousedown", e => {
+    e.preventDefault();
+    selBtn.style.display = "none";
+    if (selAnchor) insertQABox(selAnchor, selLoc, selCtx, selQuote);
+  });
