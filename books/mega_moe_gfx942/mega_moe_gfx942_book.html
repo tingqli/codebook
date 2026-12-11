@@ -1571,6 +1571,172 @@
   function escHtml(s) {
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/`([^`]+)`/g, "<code>$1</code>");
   }
+
+  // ===== Auto Symbol & File:Line Linkifier for Notes, Popovers & Copilot Q&A =====
+  const ALL_FILES = new Set();
+  const FILE_BY_BASE = {};
+  document.querySelectorAll("details.src-cell .src-path").forEach(el => {
+    const rel = el.textContent.replace(/^📄\s*/, "").trim();
+    if (!rel) return;
+    ALL_FILES.add(rel);
+    const base = rel.split("/").pop();
+    if (!FILE_BY_BASE[base]) FILE_BY_BASE[base] = rel;
+  });
+  const FUNC_BY_FILE = {};
+  const FUNC_BY_NAME = {};
+  for (const [fkey, info] of Object.entries(FUNC_DOCS)) {
+    const rel = fkey.split("::")[0];
+    const bare = (info.qname || "").split(".").pop();
+    if (!bare) continue;
+    (FUNC_BY_FILE[rel] = FUNC_BY_FILE[rel] || {})[bare] = fkey;
+    if (!FUNC_BY_NAME[bare] || info.kind === "def" || info.kind === "class") {
+      FUNC_BY_NAME[bare] = fkey;
+    }
+  }
+  const LOCAL_BY_FILE = {};
+  for (const k of Object.keys(LOCAL_DEFS)) {
+    const parts = k.split("::");
+    if (parts.length === 3) {
+      const [rel, ln, nm] = parts;
+      const m = (LOCAL_BY_FILE[rel] = LOCAL_BY_FILE[rel] || {});
+      if (!m[nm]) m[nm] = `${rel}::${ln}`;
+    }
+  }
+  const VAR_DEF_GLOBAL = {};
+  for (const [k, v] of Object.entries(VAR_META)) {
+    if (v && typeof v[5] === "string" && v[5].startsWith("global · ")) {
+      const defLoc = v[5].slice("global · ".length).trim();
+      const nm = k.includes("::") ? k.split("::")[1] : k;
+      if (!VAR_DEF_GLOBAL[nm]) VAR_DEF_GLOBAL[nm] = defLoc;
+      VAR_DEF_GLOBAL[k] = defLoc;
+    }
+  }
+  const PY_KW_SET = new Set([
+    "and","as","assert","async","await","break","class","continue","def","del","elif","else",
+    "except","False","finally","for","from","global","if","import","in","is","lambda","None",
+    "nonlocal","not","or","pass","raise","return","True","try","while","with","yield"
+  ]);
+  function resolveRelFile(name) {
+    if (ALL_FILES.has(name)) return name;
+    return FILE_BY_BASE[name] || "";
+  }
+  function linkifyCodeText(raw, currentFile) {
+    const re = /([A-Za-z0-9_./-]+\.py):L?(\d+)|(?<![A-Za-z0-9_])L(\d+)(?![A-Za-z0-9_])|"[^"\n]*"|'[^'\n]*'|\b[A-Za-z_][A-Za-z0-9_]*\b/g;
+    let out = "", pos = 0, m;
+    while ((m = re.exec(raw)) !== null) {
+      if (m.index > pos) out += escHtml(raw.slice(pos, m.index));
+      const full = m[0];
+      if (m[1] && m[2]) {
+        const rel = resolveRelFile(m[1]);
+        if (rel) {
+          out += `<a class="line-jump" data-jump="${escHtml(rel)}::${m[2]}">${escHtml(full)}</a>`;
+        } else {
+          out += escHtml(full);
+        }
+      } else if (m[3]) {
+        if (currentFile && ALL_FILES.has(currentFile)) {
+          out += `<a class="line-jump" data-jump="${escHtml(currentFile)}::${m[3]}">${escHtml(full)}</a>`;
+        } else {
+          out += escHtml(full);
+        }
+      } else if (full[0] === '"' || full[0] === "'") {
+        out += escHtml(full);
+      } else if (PY_KW_SET.has(full)) {
+        out += escHtml(full);
+      } else {
+        const nxt = raw[re.lastIndex] === "(";
+        const fInFile = currentFile && FUNC_BY_FILE[currentFile] && FUNC_BY_FILE[currentFile][full];
+        const fGlob = FUNC_BY_NAME[full];
+        const vFileKey = currentFile ? `${currentFile}::${full}` : "";
+        const hasVFile = !!(vFileKey && VAR_META[vFileKey]);
+        const hasVGlob = !!VAR_META[full];
+        const lDef = currentFile && LOCAL_BY_FILE[currentFile] && LOCAL_BY_FILE[currentFile][full];
+        if (fInFile && (nxt || (!hasVFile && !hasVGlob))) {
+          out += `<span class="ftok" data-f="${escHtml(fInFile)}">${escHtml(full)}</span>`;
+        } else if (fGlob && (nxt || (!hasVFile && !hasVGlob && !lDef))) {
+          out += `<span class="ftok" data-f="${escHtml(fGlob)}">${escHtml(full)}</span>`;
+        } else if (hasVFile) {
+          const def = VAR_DEF_GLOBAL[vFileKey] || lDef || VAR_DEF_GLOBAL[full] || "";
+          const cls = VAR_META[vFileKey][3] ? "vtok has-svg" : "vtok";
+          out += `<span class="${cls}" data-v="${escHtml(vFileKey)}"${def ? ` data-def="${escHtml(def)}"` : ""}>${escHtml(full)}</span>`;
+        } else if (hasVGlob) {
+          const def = lDef || VAR_DEF_GLOBAL[full] || "";
+          const cls = VAR_META[full][3] ? "vtok has-svg" : "vtok";
+          out += `<span class="${cls}" data-v="${escHtml(full)}"${def ? ` data-def="${escHtml(def)}"` : ""}>${escHtml(full)}</span>`;
+        } else if (lDef) {
+          out += `<span class="jtok" data-def="${escHtml(lDef)}">${escHtml(full)}</span>`;
+        } else {
+          out += escHtml(full);
+        }
+      }
+      pos = re.lastIndex;
+    }
+    if (pos < raw.length) out += escHtml(raw.slice(pos));
+    return out;
+  }
+  function linkifySymbols(rootEl, currentFile) {
+    if (!rootEl) return;
+    if (!currentFile) {
+      const cell = rootEl.closest && rootEl.closest("details.src-cell");
+      const sp = cell && cell.querySelector(".src-path");
+      if (sp) currentFile = sp.textContent.replace(/^📄\s*/, "").trim();
+    }
+    // 1. Enhance <code> elements with interactive .ftok / .vtok / .jtok / .line-jump
+    rootEl.querySelectorAll("code").forEach(codeEl => {
+      if (codeEl.closest(".nb-annot-tools, .ref-pill, .line-jump")) return;
+      if (codeEl.querySelector(".ftok, .vtok, .jtok, .line-jump, .ref-pill")) return;
+      const raw = codeEl.textContent || "";
+      if (!raw || raw.length > 4000) return;
+      const htmlRes = linkifyCodeText(raw, currentFile);
+      if (htmlRes !== escHtml(raw)) codeEl.innerHTML = htmlRes;
+    });
+    // 2. Linkify explicit file.py:123 and same-file L524/L555 in plain text nodes
+    const locRe = /([A-Za-z0-9_./-]+\.py):L?(\d+)|(?<![A-Za-z0-9_])L(\d+)(?![A-Za-z0-9_])/g;
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+    const tnodes = [];
+    let tn;
+    while ((tn = walker.nextNode())) {
+      if (!tn.nodeValue || (!tn.nodeValue.includes(".py:") && !tn.nodeValue.includes("L"))) continue;
+      const p = tn.parentElement;
+      if (!p || p.closest("code, pre, a, button, .nb-annot-tools, .nb-annot-t, .ftok, .vtok, .jtok, .line-jump, .ref-pill")) continue;
+      tnodes.push(tn);
+    }
+    for (const node of tnodes) {
+      const txt = node.nodeValue;
+      locRe.lastIndex = 0;
+      let last = 0, m, changed = false;
+      const frag = document.createDocumentFragment();
+      while ((m = locRe.exec(txt)) !== null) {
+        let target = "";
+        if (m[1] && m[2]) {
+          const rel = resolveRelFile(m[1]);
+          if (rel) target = `${rel}::${m[2]}`;
+        } else if (m[3] && currentFile && ALL_FILES.has(currentFile)) {
+          target = `${currentFile}::${m[3]}`;
+        }
+        if (!target) continue;
+        if (m.index > last) frag.appendChild(document.createTextNode(txt.slice(last, m.index)));
+        const a = document.createElement("a");
+        a.className = "line-jump";
+        a.dataset.jump = target;
+        a.textContent = m[0];
+        frag.appendChild(a);
+        last = locRe.lastIndex;
+        changed = true;
+      }
+      if (changed) {
+        if (last < txt.length) frag.appendChild(document.createTextNode(txt.slice(last)));
+        node.parentNode.replaceChild(frag, node);
+      }
+    }
+  }
+  function fileFromLocation(locLabel) {
+    if (!locLabel) return "";
+    const m = String(locLabel).match(/([A-Za-z0-9_./-]+\.py)/);
+    return m ? resolveRelFile(m[1]) : "";
+  }
+  // Enhance all statically rendered inline notes on page load
+  document.querySelectorAll(".nb-annot").forEach(el => linkifySymbols(el, ""));
   const tip = document.getElementById("var-tooltip");
   let activeTok = null;
   function moveTip(e) {
@@ -1949,6 +2115,7 @@
       </div>
       <div class="np-body">${compileNoteRefsJS(nbody)}</div>
       ${nloc ? `<div class="np-foot" data-jump="${escHtml(nloc)}">↵ 点击跳转到源码 · ${escHtml(locDisp)}</div>` : ""}`;
+    linkifySymbols(pop.querySelector(".np-body"), nloc ? nloc.split("::")[0] : "");
     document.body.appendChild(pop);
     const rect = triggerEl.getBoundingClientRect();
     const pw = pop.offsetWidth, ph = pop.offsetHeight;
@@ -2050,6 +2217,7 @@
       anchor = anchor.nextElementSibling;
     }
     anchor.insertAdjacentElement("afterend", div);
+    linkifySymbols(div, note[2] ? note[2].split("::")[0] : "");
     return div;
   }
 
@@ -2195,6 +2363,7 @@
               + (ls ? `<button class="nb-tool-btn" data-copy-ref="${escHtml(ls)}" title="复制引用 [[${escHtml(ls)}]]">🔗</button>` : "")
               + `<button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️</button></span>`;
             openBox.innerHTML = `${tools}<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
+            linkifySymbols(openBox, rel);
           }
           flashLine(lineEl);
         } else {
@@ -2213,6 +2382,7 @@
             div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
             div.innerHTML = `<span class="nb-annot-tools"><button class="nb-tool-btn" data-copy-ref="${escHtml(locStr)}" title="复制引用 [[${escHtml(locStr)}]]">🔗</button><button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(newNid)}" title="编辑此精注">✏️</button></span><span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
             lineEl.insertAdjacentElement("beforebegin", div);
+            linkifySymbols(div, rel);
           } else {
             const pill = document.createElement("span");
             pill.className = "note-pill";
@@ -2635,7 +2805,8 @@
           messages.pop();
         } else {
           messages.push({ role: "assistant", text: data.reply });
-          bDiv.innerHTML = renderMd(data.reply);
+          bDiv.innerHTML = compileNoteRefsJS(renderMd(data.reply));
+          linkifySymbols(bDiv, fileFromLocation(locationLabel));
         }
       } catch (err) {
         bDiv.className = "qa-msg qa-msg-err";
@@ -2695,7 +2866,8 @@
           bDiv.textContent = "⚠️ 写入失败（已自动保持原书不变）：" + (data.error || ("HTTP " + r.status));
         } else {
           const res = applyLiveOps(data.ops || []);
-          bDiv.innerHTML = renderMd(data.reply || "已完成更新。");
+          bDiv.innerHTML = compileNoteRefsJS(renderMd(data.reply || "已完成更新。"));
+          linkifySymbols(bDiv, fileFromLocation(locationLabel));
           const row = document.createElement("div");
           row.className = "qa-status-row";
           const txtSpan = document.createElement("span");
@@ -2871,7 +3043,7 @@
           const bodyHtml = op.body || "";
           const titleTxt = op.title || "补充精注";
           const nopts = (op.opts && typeof op.opts === "object") ? op.opts : {};
-          const hasBlock = /<(?:table|ul|ol|p|div|br|pre|blockquote|h[1-6])/i.test(bodyHtml) || bodyHtml.includes("\n");
+          const hasBlock = /<(?:table|ul|ol|p|div|br|pre|blockquote|h[1-6])\b/i.test(bodyHtml) || bodyHtml.includes("\n");
           const isShort = nopts.display === "float" || (nopts.display !== "static" && !hasBlock);
           for (const lineEl of lines) {
             const lc = lineEl.querySelector(".lc");
@@ -2911,6 +3083,7 @@
                 div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
                 div.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(titleTxt)}：</span>${compileNoteRefsJS(bodyHtml)}`;
                 lineEl.insertAdjacentElement("beforebegin", div);
+                linkifySymbols(div, op.file);
                 flashLine(lineEl);
                 undoFns.push(() => div.remove());
               }
