@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: MIT
 """cb_serve.py — Local HTTP server for codebook with Copilot CLI Q&A,
-JSON Patch live edit, direct in-page note CRUD (/api/note), and undo stack.
+JSON Patch live edit and direct in-page note CRUD (/api/note).
+
+Copilot calls (/api/ask, /api/edit) run as background jobs: the POST returns a
+job id at once and the page polls GET /api/job?id=..., so no HTTP request stays
+open for minutes (port forwarders / tunnel proxies drop such idle requests).
 """
 
 import argparse
@@ -15,7 +19,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
+import uuid
 
 from cb_ast import collect_python_files, extract_sources_from_html
 from cb_render import _render_with_root
@@ -172,6 +178,82 @@ def cmd_serve(args):
 
         threading.Thread(target=_run, daemon=True).start()
 
+    ASK_TIMEOUT, EDIT_TIMEOUT, JOB_TTL = 600, 300, 1800
+    jobs: dict = {}
+    jobs_lock = threading.Lock()
+
+    def start_job(kind: str, fn) -> str:
+        """Run fn() (returns a JSON payload dict) in a background thread; return the job id."""
+        jid = uuid.uuid4().hex[:16]
+        now = time.time()
+        with jobs_lock:
+            for k in [k for k, j in jobs.items() if j["status"] == "done" and now - j["t1"] > JOB_TTL]:
+                del jobs[k]
+            jobs[jid] = {"status": "running", "t0": now, "t1": now, "payload": None}
+
+        def _run():
+            try:
+                payload = fn()
+            except subprocess.TimeoutExpired as exc:
+                payload = {"ok": False, "error": f"Copilot CLI 响应超时（>{int(exc.timeout)}s），请精简问题后重试。"}
+            except Exception as exc:
+                payload = {"ok": False, "error": str(exc)}
+            with jobs_lock:
+                job = jobs[jid]
+                job.update(status="done", t1=time.time(), payload=payload)
+                took = job["t1"] - job["t0"]
+            sys.stderr.write(f"[codebook] {kind} job {jid} finished in {took:.1f}s ok={payload.get('ok')}\n")
+
+        threading.Thread(target=_run, daemon=True).start()
+        return jid
+
+    def run_copilot(prompt: str, timeout: int) -> subprocess.CompletedProcess:
+        # Prompt goes through stdin: long multi-turn histories can exceed the 128 KB argv limit.
+        cmd = [
+            copilot_bin, "-s",
+            "--no-ask-user", "--no-color", "--no-auto-update",
+            "--allow-tool=read",
+            "--deny-tool=write",
+            "--deny-tool=shell",
+            "--add-dir", str(effective_src),
+        ]
+        if model:
+            cmd += ["--model", model]
+        return subprocess.run(cmd, input=prompt, cwd=str(effective_src), capture_output=True, text=True, timeout=timeout)
+
+    def ask_job(prompt: str) -> dict:
+        proc = run_copilot(prompt, ASK_TIMEOUT)
+        reply = (proc.stdout or "").strip()
+        err = (proc.stderr or "").strip()
+        if proc.returncode != 0 or not reply:
+            msg = err or reply or f"copilot CLI 退出码 {proc.returncode}"
+            if "No authentication" in msg or "login" in msg.lower():
+                msg = "本机 copilot CLI 尚未登录认证，请在终端运行 `copilot` 后输入 `/login` 完成授权。"
+            return {"ok": False, "error": msg[:600]}
+        return {"ok": True, "reply": reply}
+
+    def edit_job(prompt: str) -> dict:
+        # The Copilot call runs without edit_lock so /api/note stays responsive meanwhile.
+        proc = run_copilot(prompt, EDIT_TIMEOUT)
+        raw_out = (proc.stdout or "").strip()
+        err = (proc.stderr or "").strip()
+        if proc.returncode != 0 or not raw_out:
+            return {"ok": False, "error": (err or raw_out or f"exit {proc.returncode}")[:600]}
+        try:
+            patch = _extract_json_object(raw_out)
+            ops = patch.get("ops") or []
+            summary = patch.get("summary") or "已完成热更新。"
+        except Exception as pexc:
+            return {"ok": False, "error": f"未能解析 Copilot 返回的 JSON Patch：{pexc} | 原始输出：{raw_out[:240]}"}
+        with edit_lock:
+            spec_obj = json.loads(spec_path.read_bytes().decode("utf-8"))
+            applied = apply_spec_ops(spec_obj, ops)
+            if applied == 0:
+                return {"ok": True, "updated": False, "ops": [], "reply": summary + "（未产生实际变更）"}
+            spec_path.write_text(json.dumps(spec_obj, ensure_ascii=False), encoding="utf-8")
+            persist_html_async()
+        return {"ok": True, "updated": True, "ops": ops, "reply": summary}
+
     def build_prompt(location: str, context: str, messages: list) -> str:
         src_hint = (
             f"所有完整原始 `.py` 源码均已就绪在当前工作目录 `{effective_src}` 下（如 `small_m.py`、`mega.py`、`comm.py` 等），"
@@ -243,6 +325,19 @@ def cmd_serve(args):
                     "spec": str(spec_path) if spec_path else "",
                     "reason": reason,
                 })
+                return
+
+            if parsed.path == "/api/job":
+                jid = (urllib.parse.parse_qs(parsed.query).get("id") or [""])[0]
+                with jobs_lock:
+                    job = dict(jobs[jid]) if jid in jobs else None
+                if job is None:
+                    self._send_json(404, {"ok": False, "status": "missing", "error": "任务不存在：codebook serve 可能已重启，请重新发送。"})
+                    return
+                if job["status"] == "running":
+                    self._send_json(200, {"ok": True, "status": "running", "elapsed": int(time.time() - job["t0"])})
+                else:
+                    self._send_json(200, dict(job["payload"], status="done", elapsed=int(job["t1"] - job["t0"])))
                 return
 
             if parsed.path in ("/", "", f"/{book_path.name}"):
@@ -366,29 +461,10 @@ def cmd_serve(args):
                         self._send_json(400, {"ok": False, "error": "问题不能为空"})
                         return
                     prompt = build_prompt(body.get("location", ""), body.get("context", ""), messages)
-                    cmd = [
-                        copilot_bin, "-p", prompt, "-s",
-                        "--no-ask-user", "--no-color", "--no-auto-update",
-                        "--allow-tool=read",
-                        "--deny-tool=write",
-                        "--deny-tool=shell",
-                        "--add-dir", str(effective_src),
-                    ]
-                    if model:
-                        cmd += ["--model", model]
-                    proc = subprocess.run(cmd, cwd=str(effective_src), capture_output=True, text=True, timeout=180)
-                    reply = (proc.stdout or "").strip()
-                    err = (proc.stderr or "").strip()
-                    if proc.returncode != 0 or not reply:
-                        msg = err or reply or f"copilot CLI 退出码 {proc.returncode}"
-                        if "No authentication" in msg or "login" in msg.lower():
-                            msg = "本机 copilot CLI 尚未登录认证，请在终端运行 `copilot` 后输入 `/login` 完成授权。"
-                        self._send_json(502, {"ok": False, "error": msg[:600]})
-                        return
-                    self._send_json(200, {"ok": True, "reply": reply})
+                    self._send_json(202, {"ok": True, "job": start_job("ask", lambda: ask_job(prompt))})
                     return
 
-                # /api/edit — Fast single-turn JSON Patch + instant browser hot-update + async HTML persist
+                # /api/edit — single-turn JSON Patch job; the page hot-applies the returned ops
                 if not can_edit:
                     self._send_json(400, {
                         "ok": False,
@@ -400,61 +476,25 @@ def cmd_serve(args):
                     self._send_json(400, {"ok": False, "error": "修改指令不能为空"})
                     return
                 with edit_lock:
-                    orig_bytes = spec_path.read_bytes()
-                    spec_obj = json.loads(orig_bytes.decode("utf-8"))
-                    spec_meta = {
-                        "files": all_rels,
-                        "chapters": [f"{c['id']}({c['title']})" for c in (spec_obj.get("chapters") or [])],
-                    }
-                    prompt = build_edit_prompt(
-                        body.get("location", ""),
-                        body.get("context", ""),
-                        body.get("messages") or [],
-                        instruction,
-                        spec_meta,
-                    )
-                    cmd = [
-                        copilot_bin, "-p", prompt, "-s",
-                        "--no-ask-user", "--no-color", "--no-auto-update",
-                        "--deny-tool=write",
-                        "--deny-tool=shell",
-                        "--allow-tool=read",
-                        "--add-dir", str(effective_src),
-                    ]
-                    if model:
-                        cmd += ["--model", model]
-                    proc = subprocess.run(cmd, cwd=str(effective_src), capture_output=True, text=True, timeout=120)
-                    raw_out = (proc.stdout or "").strip()
-                    err = (proc.stderr or "").strip()
-                    if proc.returncode != 0 or not raw_out:
-                        self._send_json(502, {"ok": False, "error": (err or raw_out or f"exit {proc.returncode}")[:600]})
-                        return
-                    try:
-                        patch = _extract_json_object(raw_out)
-                        ops = patch.get("ops") or []
-                        summary = patch.get("summary") or "已完成热更新。"
-                    except Exception as pexc:
-                        self._send_json(502, {"ok": False, "error": f"未能解析 Copilot 返回的 JSON Patch：{pexc} | 原始输出：{raw_out[:240]}"})
-                        return
-                    applied = apply_spec_ops(spec_obj, ops)
-                    if applied == 0:
-                        self._send_json(200, {"ok": True, "updated": False, "ops": [], "reply": summary + "（未产生实际变更）"})
-                        return
-                    spec_path.write_text(json.dumps(spec_obj, ensure_ascii=False), encoding="utf-8")
-                    persist_html_async()
-                    self._send_json(200, {
-                        "ok": True,
-                        "updated": True,
-                        "ops": ops,
-                        "reply": summary,
-                    })
-            except subprocess.TimeoutExpired:
-                self._send_json(504, {"ok": False, "error": "Copilot CLI 响应超时（>180s），请精简指令后重试。"})
+                    spec_obj = json.loads(spec_path.read_bytes().decode("utf-8"))
+                spec_meta = {
+                    "files": all_rels,
+                    "chapters": [f"{c['id']}({c['title']})" for c in (spec_obj.get("chapters") or [])],
+                }
+                prompt = build_edit_prompt(
+                    body.get("location", ""),
+                    body.get("context", ""),
+                    body.get("messages") or [],
+                    instruction,
+                    spec_meta,
+                )
+                self._send_json(202, {"ok": True, "job": start_job("edit", lambda: edit_job(prompt))})
             except Exception as exc:
                 self._send_json(500, {"ok": False, "error": str(exc)})
 
         def log_message(self, fmt, *margs):
-            if "/api/" in (margs[0] if margs else ""):
+            line = str(margs[0]) if margs else ""
+            if "/api/" in line and "/api/job" not in line:
                 sys.stderr.write(f"[codebook] {fmt % margs}\n")
 
     server = http.server.ThreadingHTTPServer((args.host, args.port), Handler)

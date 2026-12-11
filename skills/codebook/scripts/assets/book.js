@@ -1587,6 +1587,58 @@
     return out.join("\n");
   }
 
+  async function fetchJson(url, opts, ms) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), ms);
+    try {
+      const r = await fetch(url, { cache: "no-store", ...(opts || {}), signal: ctl.signal });
+      let data = null;
+      try { data = await r.json(); } catch (_) { /* non-JSON body (proxy / login page) */ }
+      return { r, data };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function diagnoseServe() {
+    try {
+      const { r, data } = await fetchJson("/api/status", null, 8000);
+      if (r.ok && data) return "后台 serve 仍在运行，是本次连接被中途断开（多为端口转发/隧道代理的问题），可直接重试。";
+    } catch (_) { /* unreachable */ }
+    return "无法访问 codebook serve：可能已停止/重启，或端口转发/隧道登录已失效。请确认 serve 在运行后刷新本页再试。";
+  }
+
+  // Copilot calls take minutes; holding one HTTP request open that long gets it dropped by
+  // port forwarders / tunnel proxies ("Failed to fetch"). Submit a job, then poll briefly.
+  async function runCopilotJob(url, payload, onTick) {
+    const t0 = Date.now();
+    let start;
+    try {
+      start = await fetchJson(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      }, 30000);
+    } catch (err) {
+      return { ok: false, error: `提交失败（${err.message}）。` + await diagnoseServe() };
+    }
+    if (!start.data) return { ok: false, error: `请求失败 HTTP ${start.r.status}（返回的不是 JSON）。` + await diagnoseServe() };
+    if (!start.r.ok || !start.data.ok || !start.data.job) return start.data;
+    let fails = 0;
+    for (;;) {
+      await new Promise(res => setTimeout(res, 1500));
+      onTick(Math.round((Date.now() - t0) / 1000));
+      try {
+        const { r, data } = await fetchJson("/api/job?id=" + encodeURIComponent(start.data.job), null, 15000);
+        if (!data) throw new Error("HTTP " + r.status);
+        fails = 0;
+        if (data.status !== "running") return data;
+      } catch (err) {
+        if (++fails >= 8) return { ok: false, error: `获取结果失败（${err.message}）。` + await diagnoseServe() };
+      }
+    }
+  }
+
   function insertQABox(anchorEl, locationLabel, contextText, initialQuote) {
     const next = anchorEl.nextElementSibling;
     if (next && next.classList.contains("qa-box") && next.dataset.loc === locationLabel) {
@@ -1655,15 +1707,12 @@
       msgsEl.scrollTop = msgsEl.scrollHeight;
       setBusy(true);
       try {
-        const r = await fetch("/api/ask", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ location: locationLabel, context: contextText, messages })
+        const data = await runCopilotJob("/api/ask", { location: locationLabel, context: contextText, messages }, s => {
+          bDiv.textContent = `⏳ Copilot 思考中... ${s}s`;
         });
-        const data = await r.json();
-        if (!r.ok || !data.ok) {
+        if (!data.ok) {
           bDiv.className = "qa-msg qa-msg-err";
-          bDiv.textContent = "⚠️ " + (data.error || ("请求失败 HTTP " + r.status));
+          bDiv.textContent = "⚠️ " + (data.error || "请求失败");
           messages.pop();
         } else {
           messages.push({ role: "assistant", text: data.reply });
@@ -1672,7 +1721,7 @@
         }
       } catch (err) {
         bDiv.className = "qa-msg qa-msg-err";
-        bDiv.textContent = "⚠️ 无法连接后台服务：" + err.message;
+        bDiv.textContent = "⚠️ 回答渲染失败：" + err.message;
         messages.pop();
       } finally {
         setBusy(false);
@@ -1712,20 +1761,17 @@
       msgsEl.scrollTop = msgsEl.scrollHeight;
       setBusy(true);
       try {
-        const r = await fetch("/api/edit", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            location: locationLabel,
-            context: contextText,
-            messages,
-            instruction: instr
-          })
+        const data = await runCopilotJob("/api/edit", {
+          location: locationLabel,
+          context: contextText,
+          messages,
+          instruction: instr
+        }, s => {
+          bDiv.textContent = `⏳ Copilot 正在更新 spec.json 并自动重新渲染电子书... ${s}s`;
         });
-        const data = await r.json();
-        if (!r.ok || !data.ok) {
+        if (!data.ok) {
           bDiv.className = "qa-msg qa-msg-err";
-          bDiv.textContent = "⚠️ 写入失败（已自动保持原书不变）：" + (data.error || ("HTTP " + r.status));
+          bDiv.textContent = "⚠️ 写入失败（已自动保持原书不变）：" + (data.error || "请求失败");
         } else {
           const appliedCount = applyLiveOps(data.ops || []);
           bDiv.innerHTML = compileNoteRefsJS(renderMd(data.reply || "已完成更新。"));
@@ -1741,7 +1787,7 @@
         }
       } catch (err) {
         bDiv.className = "qa-msg qa-msg-err";
-        bDiv.textContent = "⚠️ 无法连接后台服务：" + err.message;
+        bDiv.textContent = "⚠️ 结果处理失败：" + err.message;
       } finally {
         setBusy(false);
         msgsEl.scrollTop = msgsEl.scrollHeight;
