@@ -372,6 +372,11 @@
   backBtn.onclick = jumpBack;
   document.addEventListener("keydown", e => {
     if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); jumpBack(); }
+    if (e.key === "Control") {
+      tip.style.display = "none";
+      hideHoverNoteBox();
+      closePopFrom(0, false);
+    }
     if (e.key === "Escape") {
       if (popStack.length) { closePopFrom(0, true); return; }
       if (refsPop.style.display === "block") { closeRefsPop(); return; }
@@ -1174,21 +1179,26 @@
   }
 
   document.addEventListener("mouseover", e => {
+    const suppressPopup = !!e.ctrlKey;
     const refPill = e.target.closest && e.target.closest(".ref-pill[data-ref-note]");
     if (refPill) {
-      const trig = refPill.dataset.trigger || "both";
-      if (trig !== "click") openFloatPopover(refPill, refPill.dataset.refNote, false);
+      if (!suppressPopup) {
+        const trig = refPill.dataset.trigger || "both";
+        if (trig !== "click") openFloatPopover(refPill, refPill.dataset.refNote, false);
+      }
       return;
     }
     const npill = e.target.closest && e.target.closest(".note-pill[data-note]");
     if (npill && !npill.classList.contains("title-only")) {
       const note = SHORT_NOTES[npill.dataset.note];
       if (note && note[1] && note[1].trim()) {
-        const disp = npill.dataset.display || (note[3] && note[3].display) || "below";
-        const trig = npill.dataset.trigger || (note[3] && note[3].trigger) || "both";
-        if (trig === "click") return;
-        if (disp === "float") openFloatPopover(npill, npill.dataset.note, false);
-        else previewNoteBox(npill);
+        if (!suppressPopup) {
+          const disp = npill.dataset.display || (note[3] && note[3].display) || "below";
+          const trig = npill.dataset.trigger || (note[3] && note[3].trigger) || "both";
+          if (trig === "click") return;
+          if (disp === "float") openFloatPopover(npill, npill.dataset.note, false);
+          else previewNoteBox(npill);
+        }
         return;
       }
     }
@@ -1197,12 +1207,24 @@
       return;
     }
     const ftok = e.target.closest && e.target.closest(".ftok");
-    if (ftok) { activeTok = ftok; showFuncTip(ftok, e); highlightSymbol(ftok); return; }
+    if (ftok) {
+      activeTok = ftok;
+      highlightSymbol(ftok);
+      if (suppressPopup) tip.style.display = "none"; else showFuncTip(ftok, e);
+      return;
+    }
     const vtok = e.target.closest && e.target.closest(".vtok");
-    if (vtok) { activeTok = vtok; showVarTip(vtok, e); highlightSymbol(vtok); return; }
+    if (vtok) {
+      activeTok = vtok;
+      highlightSymbol(vtok);
+      if (suppressPopup) tip.style.display = "none"; else showVarTip(vtok, e);
+      return;
+    }
     const jtok = e.target.closest && e.target.closest(".jtok[data-def]");
     if (jtok) {
       activeTok = jtok;
+      highlightSymbol(jtok);
+      if (suppressPopup) { tip.style.display = "none"; return; }
       const [dr, dl] = jtok.dataset.def.split("::");
       const ld = LOCAL_DEFS[jtok.dataset.def + "::" + jtok.textContent];
       tip.className = "";
@@ -1224,10 +1246,15 @@
       }
       tip.style.display = "block";
       moveTip(e);
-      highlightSymbol(jtok);
     }
   });
-  document.addEventListener("mousemove", e => { if (activeTok) moveTip(e); });
+  document.addEventListener("mousemove", e => {
+    if (e.ctrlKey) {
+      if (tip.style.display !== "none") tip.style.display = "none";
+      return;
+    }
+    if (activeTok && tip.style.display === "block") moveTip(e);
+  });
   document.addEventListener("mouseout", e => {
     const leftRef = e.target.closest && e.target.closest(".ref-pill[data-ref-note], .note-pill[data-display='float']");
     if (leftRef) {
