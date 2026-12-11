@@ -1798,3 +1798,113 @@
     selBtn.style.display = "none";
     if (selAnchor) insertQABox(selAnchor, selLoc, selCtx, selQuote);
   });
+
+  // ===== Remember & Restore Reading Position (per-book localStorage) =====
+  (function initReadingState() {
+    const bookKey = "codebook:state:" + ((location.pathname || "").replace(/\/+$/, "") || document.title);
+    let saveTimer = null;
+    let restoring = false;
+
+    function findTopAnchor() {
+      // Find the element closest to the top of the viewport (prefer open code lines, then cells/chapters)
+      const cands = document.querySelectorAll("details.src-cell[open] .code-line[id], details.src-cell[id], section.chapter[id]");
+      let bestEl = null, bestDist = Infinity;
+      for (const el of cands) {
+        const r = el.getBoundingClientRect();
+        if (r.height === 0) continue;
+        if (r.bottom < 0) continue;
+        const dist = Math.abs(r.top - 12);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestEl = el;
+          if (r.top >= 0 && r.top <= 24) break;
+        }
+        if (r.top > window.innerHeight) break;
+      }
+      if (!bestEl) return { anchorId: "", anchorTop: 0 };
+      return { anchorId: bestEl.id, anchorTop: Math.round(bestEl.getBoundingClientRect().top) };
+    }
+
+    function saveStateNow() {
+      if (restoring) return;
+      try {
+        const openFiles = [];
+        document.querySelectorAll("details.src-cell[open]").forEach(d => { if (d.id) openFiles.push(d.id); });
+        const { anchorId, anchorTop } = findTopAnchor();
+        const state = {
+          openFiles,
+          scrollY: Math.round(window.scrollY || 0),
+          anchorId,
+          anchorTop,
+          theme: root.getAttribute("data-theme") || "light",
+          hideAnnots: document.body.classList.contains("hide-annots"),
+          ts: Date.now(),
+        };
+        localStorage.setItem(bookKey, JSON.stringify(state));
+      } catch (_) {}
+    }
+
+    function scheduleSave() {
+      if (restoring) return;
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(saveStateNow, 220);
+    }
+
+    function restoreState() {
+      let state = null;
+      try {
+        const raw = localStorage.getItem(bookKey);
+        if (raw) state = JSON.parse(raw);
+      } catch (_) {}
+      if (!state || typeof state !== "object") return;
+      restoring = true;
+      try {
+        if (state.theme === "dark" || state.theme === "light") {
+          root.setAttribute("data-theme", state.theme);
+        }
+        if (typeof state.hideAnnots === "boolean") {
+          document.body.classList.toggle("hide-annots", state.hideAnnots);
+          annotBtn.textContent = state.hideAnnots ? "▸ 显示精注" : "▸ 隐藏精注";
+        }
+        if (Array.isArray(state.openFiles)) {
+          const openSet = new Set(state.openFiles);
+          document.querySelectorAll("details.src-cell").forEach(d => {
+            if (d.id && openSet.has(d.id)) d.open = true;
+          });
+        }
+        if (!location.hash) {
+          if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+          const applyScroll = () => {
+            let targetY = typeof state.scrollY === "number" ? state.scrollY : 0;
+            if (state.anchorId) {
+              const el = document.getElementById(state.anchorId);
+              if (el) {
+                const r = el.getBoundingClientRect();
+                if (r.height > 0) {
+                  targetY = Math.max(0, Math.round(r.top + window.scrollY - (state.anchorTop || 0)));
+                }
+              }
+            }
+            window.scrollTo({ top: targetY, behavior: "instant" });
+            setTimeout(() => { restoring = false; }, 120);
+          };
+          requestAnimationFrame(() => requestAnimationFrame(applyScroll));
+        } else {
+          restoring = false;
+        }
+      } catch (_) {
+        restoring = false;
+      }
+    }
+
+    restoreState();
+    window.addEventListener("scroll", scheduleSave, { passive: true });
+    document.querySelectorAll("details.src-cell").forEach(d => d.addEventListener("toggle", scheduleSave));
+    document.getElementById("theme-toggle").addEventListener("click", scheduleSave);
+    annotBtn.addEventListener("click", scheduleSave);
+    document.getElementById("open-all-src").addEventListener("click", scheduleSave);
+    document.getElementById("close-all-src").addEventListener("click", scheduleSave);
+    window.addEventListener("pagehide", saveStateNow);
+    window.addEventListener("beforeunload", saveStateNow);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveStateNow(); });
+  })();
