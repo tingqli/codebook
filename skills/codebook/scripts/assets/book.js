@@ -501,11 +501,56 @@
     if (vdef) { e.preventDefault(); e.stopPropagation(); jumpToTarget(vdef.dataset.def, vdef); }
   });
 
-  // Highlight all occurrences (definitions + references) of the hovered symbol
+  // Highlight all occurrences (definitions + references) of the hovered symbol + Overview Ruler
   let hiNodes = [];
+  let symRuler = null;
+  function ensureSymRuler() {
+    if (!symRuler) {
+      symRuler = document.createElement("div");
+      symRuler.id = "sym-ruler";
+      document.body.appendChild(symRuler);
+    }
+    return symRuler;
+  }
+  function renderSymRuler() {
+    if (!hiNodes.length) {
+      if (symRuler) { symRuler.style.display = "none"; symRuler.innerHTML = ""; }
+      return;
+    }
+    const ruler = ensureSymRuler();
+    const docH = Math.max(1, document.documentElement.scrollHeight);
+    const winH = window.innerHeight;
+    const scrollY = window.scrollY;
+    const railH = Math.max(1, winH - 12);
+
+    const vpTop = Math.max(0, Math.min(railH - 8, (scrollY / docH) * railH));
+    const vpH = Math.max(8, Math.min(railH - vpTop, (winH / docH) * railH));
+
+    // Bucket ticks by 3px so dense lines stay crisp; def (gold) overrides ref (blue)
+    const buckets = new Map();
+    for (const n of hiNodes) {
+      const r = n.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      const absY = r.top + scrollY;
+      const py = Math.max(1, Math.min(railH - 4, Math.round((absY / docH) * railH)));
+      const bkey = Math.round(py / 3);
+      const isDef = n.classList.contains("sym-hi-def");
+      const prev = buckets.get(bkey);
+      if (!prev || (isDef && !prev.isDef)) {
+        buckets.set(bkey, { py, isDef });
+      }
+    }
+    let html = `<div class="sym-ruler-vp" style="top:${vpTop.toFixed(1)}px;height:${vpH.toFixed(1)}px;"></div>`;
+    for (const { py, isDef } of buckets.values()) {
+      html += `<div class="sym-tick ${isDef ? "sym-tick-def" : "sym-tick-ref"}" style="top:${py}px;"></div>`;
+    }
+    ruler.innerHTML = html;
+    ruler.style.display = "block";
+  }
   function clearSymHi() {
     for (const n of hiNodes) n.classList.remove("sym-hi-ref", "sym-hi-def");
     hiNodes = [];
+    if (symRuler) { symRuler.style.display = "none"; symRuler.innerHTML = ""; }
   }
   function highlightSymbol(tok) {
     clearSymHi();
@@ -528,6 +573,7 @@
       }
     }
     hiNodes = nodes;
+    renderSymRuler();
   }
 
   // ===== Floating Note Popover Stack (supports [[file:line:idx]] nested up to 3 levels) =====

@@ -371,6 +371,19 @@
   .ftok:hover { background: rgba(163, 113, 247, 0.24); border-bottom-color: #d2a8ff; }
   .sym-hi-ref { background: rgba(56, 139, 253, 0.30) !important; box-shadow: 0 0 0 1px rgba(88, 166, 255, 0.78); border-radius: 3px; }
   .sym-hi-def { background: rgba(210, 153, 34, 0.38) !important; box-shadow: 0 0 0 1px rgba(240, 180, 41, 0.95); border-radius: 3px; }
+  #sym-ruler {
+    position: fixed; top: 6px; bottom: 6px; right: 2px; width: 12px; z-index: 9400;
+    pointer-events: none; display: none;
+    background: rgba(13, 17, 23, 0.36); border: 1px solid rgba(48, 54, 61, 0.55); border-radius: 6px;
+  }
+  .sym-ruler-vp {
+    position: absolute; left: 0; right: 0; min-height: 8px;
+    background: rgba(255, 255, 255, 0.11);
+    border-top: 1px solid rgba(139, 148, 158, 0.55); border-bottom: 1px solid rgba(139, 148, 158, 0.55);
+  }
+  .sym-tick { position: absolute; left: 1px; right: 1px; height: 3px; border-radius: 1.5px; }
+  .sym-tick-ref { background: #58a6ff; box-shadow: 0 0 4px rgba(88, 166, 255, 0.8); }
+  .sym-tick-def { background: #f0b429; height: 4px; box-shadow: 0 0 5px rgba(240, 180, 41, 0.95); z-index: 2; }
   .line-jump {
     display: inline-block; font-family: var(--font-mono); font-size: 11.5px; padding: 0 6px;
     border-radius: 4px; background: rgba(56, 139, 253, 0.16); color: #79c0ff;
