@@ -228,7 +228,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             out.append(html.escape(line[pos:]))
         return "".join(out)
 
-    _block_tag_re = re.compile(r"<(?:table|ul|ol|p|div|br|pre|blockquote|h[1-6])\b", re.I)
+    _block_tag_re = re.compile(r"<(?:table|ul|ol|p|div|br|pre|blockquote|svg|h[1-6])\b", re.I)
     _strip_tag_re = re.compile(r"<[^>]+>")
     _note_ref_re = re.compile(r"\[\[([^\[\]]+)\]\]")
     short_notes = {}

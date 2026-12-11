@@ -224,6 +224,11 @@
   .qa-msg-bot pre code { background: none; border: none; padding: 0; color: #e6edf3; }
   .qa-msg-bot code { background: #222b38; border-color: #313d4f; color: #a5d6ff; }
   .qa-msg-bot a { color: #58a6ff; text-decoration: underline; }
+  .qa-svg-box { margin: 8px 0; padding: 10px; border-radius: 8px; background: #0d1117; border: 1px solid #30363d; overflow-x: auto; }
+  .qa-svg-box svg { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 4px; }
+  .qa-svg-src { margin-top: 6px; font-size: 11px; color: #8b949e; }
+  .qa-svg-src summary { cursor: pointer; user-select: none; }
+  .qa-svg-src summary:hover { color: #79c0ff; }
   .qa-msg-err { background: #31161b; border: 1px solid #8b2e3b; color: #ffa198; }
   .qa-input-row { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: #0e141f; border-top: 1px solid #223047; }
   .qa-input {
@@ -377,6 +382,7 @@
   .nb-annot p { margin: 4px 0; }
   .nb-annot ul, .nb-annot ol { margin: 4px 0 6px; padding-left: 18px; }
   .nb-annot code { background: rgba(56, 139, 253, 0.16); border: 1px solid rgba(88, 166, 255, 0.22); color: #a5d6ff; padding: 0 4px; border-radius: 3px; }
+  .nb-annot svg, .np-body svg { display: block; max-width: 100%; height: auto; margin: 8px 0; border-radius: 6px; }
   main.content .nb-annot table { width: 100%; border-collapse: collapse; margin: 7px 0; font-size: 12px; background: #101620; color: #d0d7de; border: 1px solid #2b3648; border-radius: 6px; overflow: hidden; }
   main.content .nb-annot th, main.content .nb-annot td { padding: 5px 9px; border-bottom: 1px solid #222c3c; border-right: 1px solid #1c2533; text-align: left; color: #d0d7de; }
   main.content .nb-annot th:last-child, main.content .nb-annot td:last-child { border-right: none; }
@@ -1715,7 +1721,7 @@
     }
     // 1. Enhance <code> elements with interactive .ftok / .vtok / .jtok / .line-jump
     rootEl.querySelectorAll("code").forEach(codeEl => {
-      if (codeEl.closest(".nb-annot-tools, .ref-pill, .line-jump")) return;
+      if (codeEl.closest(".nb-annot-tools, .ref-pill, .line-jump, svg, .qa-svg-box")) return;
       if (codeEl.querySelector(".ftok, .vtok, .jtok, .line-jump, .ref-pill")) return;
       const raw = codeEl.textContent || "";
       if (!raw || raw.length > 4000) return;
@@ -1730,7 +1736,7 @@
     while ((tn = walker.nextNode())) {
       if (!tn.nodeValue || (!tn.nodeValue.includes(".py:") && !tn.nodeValue.includes("L"))) continue;
       const p = tn.parentElement;
-      if (!p || p.closest("code, pre, a, button, .nb-annot-tools, .nb-annot-t, .ftok, .vtok, .jtok, .line-jump, .ref-pill")) continue;
+      if (!p || p.closest("code, pre, a, button, svg, .qa-svg-box, .nb-annot-tools, .nb-annot-t, .ftok, .vtok, .jtok, .line-jump, .ref-pill")) continue;
       tnodes.push(tn);
     }
     for (const node of tnodes) {
@@ -2266,6 +2272,7 @@
       if (node.nodeType !== 1) return "";
       const tag = node.tagName.toLowerCase();
       if (tag === "br") return "<br>";
+      if (tag === "svg") return node.outerHTML;
       if (tag === "div") {
         let inner = "";
         node.childNodes.forEach(ch => { inner += walk(ch, inCode); });
@@ -2807,6 +2814,12 @@
   }
   checkBackend();
 
+  function sanitizeSvg(rawSvg) {
+    return String(rawSvg || "")
+      .replace(/<script[\s\S]*?<\/script>/gi, "")
+      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+  }
+
   function renderMd(raw) {
     const src = String(raw || "").replace(/\r\n?/g, "\n");
     const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -2824,12 +2837,15 @@
       s = s.replace(/\x00C(\d+)\x00/g, (_, idx) => codes[+idx]);
       return s;
     }
+    function renderSvgBlock(svgStr) {
+      return `<div class="qa-svg-box">${sanitizeSvg(svgStr)}<details class="qa-svg-src"><summary>查看 SVG 源码</summary><pre><code class="lang-svg">${esc(svgStr)}</code></pre></details></div>`;
+    }
     const lines = src.split("\n");
     const out = [];
     let i = 0;
     while (i < lines.length) {
       const line = lines[i];
-      // Fenced code block
+      // Fenced code block (auto-renders SVG blocks inline)
       const fm = line.match(/^\s*```([a-zA-Z0-9_+-]*)/);
       if (fm) {
         const lang = fm[1];
@@ -2840,8 +2856,25 @@
           i++;
         }
         if (i < lines.length) i++;
-        const cls = lang ? ` class="lang-${esc(lang)}"` : "";
-        out.push(`<pre><code${cls}>${esc(buf.join("\n"))}</code></pre>`);
+        const codeTxt = buf.join("\n");
+        const trimmed = codeTxt.trim();
+        if ((lang.toLowerCase() === "svg" && trimmed.startsWith("<svg")) || (/^<svg[\s>]/i.test(trimmed) && /<\/svg>\s*$/i.test(trimmed))) {
+          out.push(renderSvgBlock(trimmed));
+        } else {
+          const cls = lang ? ` class="lang-${esc(lang)}"` : "";
+          out.push(`<pre><code${cls}>${esc(codeTxt)}</code></pre>`);
+        }
+        continue;
+      }
+      // Raw unfenced <svg ...>...</svg> block
+      if (/^\s*<svg[\s>]/i.test(line)) {
+        const buf = [line];
+        i++;
+        while (i < lines.length && !/<\/svg>/i.test(buf[buf.length - 1])) {
+          buf.push(lines[i]);
+          i++;
+        }
+        out.push(renderSvgBlock(buf.join("\n").trim()));
         continue;
       }
       // Blank line

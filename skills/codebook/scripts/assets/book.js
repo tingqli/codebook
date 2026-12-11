@@ -138,7 +138,7 @@
     }
     // 1. Enhance <code> elements with interactive .ftok / .vtok / .jtok / .line-jump
     rootEl.querySelectorAll("code").forEach(codeEl => {
-      if (codeEl.closest(".nb-annot-tools, .ref-pill, .line-jump")) return;
+      if (codeEl.closest(".nb-annot-tools, .ref-pill, .line-jump, svg, .qa-svg-box")) return;
       if (codeEl.querySelector(".ftok, .vtok, .jtok, .line-jump, .ref-pill")) return;
       const raw = codeEl.textContent || "";
       if (!raw || raw.length > 4000) return;
@@ -153,7 +153,7 @@
     while ((tn = walker.nextNode())) {
       if (!tn.nodeValue || (!tn.nodeValue.includes(".py:") && !tn.nodeValue.includes("L"))) continue;
       const p = tn.parentElement;
-      if (!p || p.closest("code, pre, a, button, .nb-annot-tools, .nb-annot-t, .ftok, .vtok, .jtok, .line-jump, .ref-pill")) continue;
+      if (!p || p.closest("code, pre, a, button, svg, .qa-svg-box, .nb-annot-tools, .nb-annot-t, .ftok, .vtok, .jtok, .line-jump, .ref-pill")) continue;
       tnodes.push(tn);
     }
     for (const node of tnodes) {
@@ -689,6 +689,7 @@
       if (node.nodeType !== 1) return "";
       const tag = node.tagName.toLowerCase();
       if (tag === "br") return "<br>";
+      if (tag === "svg") return node.outerHTML;
       if (tag === "div") {
         let inner = "";
         node.childNodes.forEach(ch => { inner += walk(ch, inCode); });
@@ -1230,6 +1231,12 @@
   }
   checkBackend();
 
+  function sanitizeSvg(rawSvg) {
+    return String(rawSvg || "")
+      .replace(/<script[\s\S]*?<\/script>/gi, "")
+      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+  }
+
   function renderMd(raw) {
     const src = String(raw || "").replace(/\r\n?/g, "\n");
     const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -1247,12 +1254,15 @@
       s = s.replace(/\x00C(\d+)\x00/g, (_, idx) => codes[+idx]);
       return s;
     }
+    function renderSvgBlock(svgStr) {
+      return `<div class="qa-svg-box">${sanitizeSvg(svgStr)}<details class="qa-svg-src"><summary>查看 SVG 源码</summary><pre><code class="lang-svg">${esc(svgStr)}</code></pre></details></div>`;
+    }
     const lines = src.split("\n");
     const out = [];
     let i = 0;
     while (i < lines.length) {
       const line = lines[i];
-      // Fenced code block
+      // Fenced code block (auto-renders SVG blocks inline)
       const fm = line.match(/^\s*```([a-zA-Z0-9_+-]*)/);
       if (fm) {
         const lang = fm[1];
@@ -1263,8 +1273,25 @@
           i++;
         }
         if (i < lines.length) i++;
-        const cls = lang ? ` class="lang-${esc(lang)}"` : "";
-        out.push(`<pre><code${cls}>${esc(buf.join("\n"))}</code></pre>`);
+        const codeTxt = buf.join("\n");
+        const trimmed = codeTxt.trim();
+        if ((lang.toLowerCase() === "svg" && trimmed.startsWith("<svg")) || (/^<svg[\s>]/i.test(trimmed) && /<\/svg>\s*$/i.test(trimmed))) {
+          out.push(renderSvgBlock(trimmed));
+        } else {
+          const cls = lang ? ` class="lang-${esc(lang)}"` : "";
+          out.push(`<pre><code${cls}>${esc(codeTxt)}</code></pre>`);
+        }
+        continue;
+      }
+      // Raw unfenced <svg ...>...</svg> block
+      if (/^\s*<svg[\s>]/i.test(line)) {
+        const buf = [line];
+        i++;
+        while (i < lines.length && !/<\/svg>/i.test(buf[buf.length - 1])) {
+          buf.push(lines[i]);
+          i++;
+        }
+        out.push(renderSvgBlock(buf.join("\n").trim()));
         continue;
       }
       // Blank line

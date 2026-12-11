@@ -217,6 +217,11 @@
   .qa-msg-bot pre code { background: none; border: none; padding: 0; color: #e6edf3; }
   .qa-msg-bot code { background: #222b38; border-color: #313d4f; color: #a5d6ff; }
   .qa-msg-bot a { color: #58a6ff; text-decoration: underline; }
+  .qa-svg-box { margin: 8px 0; padding: 10px; border-radius: 8px; background: #0d1117; border: 1px solid #30363d; overflow-x: auto; }
+  .qa-svg-box svg { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 4px; }
+  .qa-svg-src { margin-top: 6px; font-size: 11px; color: #8b949e; }
+  .qa-svg-src summary { cursor: pointer; user-select: none; }
+  .qa-svg-src summary:hover { color: #79c0ff; }
   .qa-msg-err { background: #31161b; border: 1px solid #8b2e3b; color: #ffa198; }
   .qa-input-row { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: #0e141f; border-top: 1px solid #223047; }
   .qa-input {
@@ -370,6 +375,7 @@
   .nb-annot p { margin: 4px 0; }
   .nb-annot ul, .nb-annot ol { margin: 4px 0 6px; padding-left: 18px; }
   .nb-annot code { background: rgba(56, 139, 253, 0.16); border: 1px solid rgba(88, 166, 255, 0.22); color: #a5d6ff; padding: 0 4px; border-radius: 3px; }
+  .nb-annot svg, .np-body svg { display: block; max-width: 100%; height: auto; margin: 8px 0; border-radius: 6px; }
   main.content .nb-annot table { width: 100%; border-collapse: collapse; margin: 7px 0; font-size: 12px; background: #101620; color: #d0d7de; border: 1px solid #2b3648; border-radius: 6px; overflow: hidden; }
   main.content .nb-annot th, main.content .nb-annot td { padding: 5px 9px; border-bottom: 1px solid #222c3c; border-right: 1px solid #1c2533; text-align: left; color: #d0d7de; }
   main.content .nb-annot th:last-child, main.content .nb-annot td:last-child { border-right: none; }
