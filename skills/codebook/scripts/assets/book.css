@@ -256,15 +256,6 @@
     margin-top: 8px; display: flex; align-items: center; justify-content: space-between;
     gap: 8px; flex-wrap: wrap; font-size: 11.8px; color: #7ee787; font-family: var(--font-mono);
   }
-  .qa-undo-btn {
-    padding: 2px 9px; border-radius: 5px; border: 1px solid #8b3a3a; background: #2a1418;
-    color: #ffa198; font-family: var(--font-sans); font-size: 11.5px; font-weight: 600;
-    cursor: pointer; white-space: nowrap;
-  }
-  .qa-undo-btn:hover { background: #6e262c; color: #fff; border-color: #ff7b72; }
-  .qa-undo-btn:disabled { opacity: 0.55; cursor: default; border-color: #30363d; background: #21262d; color: #8b949e; }
-  #undo-edit-btn { display: none; grid-column: span 2; border-color: #8b3a3a; color: #ff7b72; }
-  #undo-edit-btn:hover { border-color: #ff7b72; background: rgba(248, 81, 73, 0.14); color: #ffa198; }
   .qa-box.collapsed .qa-msgs, .qa-box.collapsed .qa-input-row, .qa-box.collapsed .qa-warn { display: none; }
   /* Function References / Callers Popover */
   #refs-popover {

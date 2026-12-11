@@ -140,8 +140,6 @@ def cmd_serve(args):
     active_model = model or detect_default_model()
     edit_lock = threading.Lock()
     render_lock = threading.Lock()
-    undo_stack = []  # [{"id": int, "spec_bytes": bytes, "summary": str}]
-    edit_seq = [0]
 
     # If --src is not provided, extract embedded .py sources from book_path into a temp dir
     # so Copilot CLI always has clean read-only access to the full source tree (e.g. small_m.py).
@@ -240,7 +238,6 @@ def cmd_serve(args):
                     "model": active_model,
                     "src": str(effective_src),
                     "spec": str(spec_path) if spec_path else "",
-                    "undo_count": len(undo_stack),
                     "reason": reason,
                 })
                 return
@@ -259,31 +256,14 @@ def cmd_serve(args):
             self.send_response(200)
             self.send_header("Content-Type", (ctype or "application/octet-stream") + ("; charset=utf-8" if (ctype or "").startswith("text/") else ""))
             self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
 
         def do_POST(self):
             parsed = urllib.parse.urlparse(self.path)
-            if parsed.path not in ("/api/ask", "/api/edit", "/api/undo", "/api/note"):
+            if parsed.path not in ("/api/ask", "/api/edit", "/api/note"):
                 self.send_error(404, "Not Found")
-                return
-            if parsed.path == "/api/undo":
-                if not can_edit:
-                    self._send_json(400, {"ok": False, "error": "未开启改书模式（需 --spec）。"})
-                    return
-                with edit_lock:
-                    if not undo_stack:
-                        self._send_json(400, {"ok": False, "error": "没有可撤销的写入记录"})
-                        return
-                    snap = undo_stack.pop()
-                    spec_path.write_bytes(snap["spec_bytes"])
-                    persist_html_async()
-                    self._send_json(200, {
-                        "ok": True,
-                        "undone_id": snap["id"],
-                        "undone_summary": snap["summary"],
-                        "undo_count": len(undo_stack),
-                    })
                 return
             if parsed.path == "/api/note":
                 if not can_edit:
@@ -329,12 +309,14 @@ def cmd_serve(args):
                                 orig_needle = body.get("orig_needle", "")
                                 orig_title = body.get("orig_title", "")
                                 notes = spec_obj.get("inline_notes", {}).get(rel, [])
-                                for idx_n, n in enumerate(notes):
-                                    if n[0] == orig_needle and n[1] == orig_title:
-                                        notes[idx_n] = [n[0], title, nbody, opts] if opts else [n[0], title, nbody]
-                                        changed = True
-                                        summary = f"更新精注：{title}"
-                                        break
+                                match_idx = next((idx_n for idx_n, n in enumerate(notes) if n[0] == orig_needle and n[1] == orig_title), -1)
+                                if match_idx == -1:
+                                    match_idx = next((idx_n for idx_n, n in enumerate(notes) if n[1] == orig_title), -1)
+                                if match_idx != -1:
+                                    n = notes[match_idx]
+                                    notes[match_idx] = [n[0], title, nbody, opts] if opts else [n[0], title, nbody]
+                                    changed = True
+                                    summary = f"更新精注：{title}"
                         elif action == "delete":
                             if body.get("is_deep"):
                                 dk = body.get("deep_key", "")
@@ -346,22 +328,19 @@ def cmd_serve(args):
                                 orig_needle = body.get("orig_needle", "")
                                 orig_title = body.get("orig_title", "")
                                 notes = spec_obj.get("inline_notes", {}).get(rel, [])
-                                for idx_n, n in enumerate(notes):
-                                    if n[0] == orig_needle and n[1] == orig_title:
-                                        notes.pop(idx_n)
-                                        changed = True
-                                        summary = f"删除精注：{orig_title}"
-                                        break
+                                match_idx = next((idx_n for idx_n, n in enumerate(notes) if n[0] == orig_needle and n[1] == orig_title), -1)
+                                if match_idx == -1:
+                                    match_idx = next((idx_n for idx_n, n in enumerate(notes) if n[1] == orig_title), -1)
+                                if match_idx != -1:
+                                    notes.pop(match_idx)
+                                    changed = True
+                                    summary = f"删除精注：{orig_title}"
                         if not changed:
                             self._send_json(404, {"ok": False, "error": "未找到目标精注条目"})
                             return
-                        edit_seq[0] += 1
-                        undo_stack.append({"id": edit_seq[0], "spec_bytes": orig_bytes, "summary": summary})
-                        if len(undo_stack) > 30:
-                            undo_stack.pop(0)
                         spec_path.write_text(json.dumps(spec_obj, ensure_ascii=False), encoding="utf-8")
                         persist_html_async()
-                        self._send_json(200, {"ok": True, "undo_count": len(undo_stack), "summary": summary})
+                        self._send_json(200, {"ok": True, "summary": summary})
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
                 return
@@ -453,20 +432,13 @@ def cmd_serve(args):
                         return
                     applied = apply_spec_ops(spec_obj, ops)
                     if applied == 0:
-                        self._send_json(200, {"ok": True, "updated": False, "ops": [], "undo_count": len(undo_stack), "reply": summary + "（未产生实际变更）"})
+                        self._send_json(200, {"ok": True, "updated": False, "ops": [], "reply": summary + "（未产生实际变更）"})
                         return
-                    edit_seq[0] += 1
-                    eid = edit_seq[0]
-                    undo_stack.append({"id": eid, "spec_bytes": orig_bytes, "summary": summary})
-                    if len(undo_stack) > 30:
-                        undo_stack.pop(0)
                     spec_path.write_text(json.dumps(spec_obj, ensure_ascii=False), encoding="utf-8")
                     persist_html_async()
                     self._send_json(200, {
                         "ok": True,
                         "updated": True,
-                        "edit_id": eid,
-                        "undo_count": len(undo_stack),
                         "ops": ops,
                         "reply": summary,
                     })

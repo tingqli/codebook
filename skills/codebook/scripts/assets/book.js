@@ -405,20 +405,20 @@
       const nid = delNoteBtn.dataset.delNote;
       const box = delNoteBtn.closest(".nb-annot, .note-popover");
       let lineEl = null;
-      if (box && box.classList.contains("nb-annot")) {
-        let cur = box.previousElementSibling;
-        while (cur && !cur.classList.contains("code-line")) cur = cur.previousElementSibling;
-        if (!cur) {
-          cur = box.nextElementSibling;
-          while (cur && !cur.classList.contains("code-line")) cur = cur.nextElementSibling;
-        }
-        lineEl = cur;
-      }
-      if (!lineEl && SHORT_NOTES[nid] && SHORT_NOTES[nid][2]) {
+      if (SHORT_NOTES[nid] && SHORT_NOTES[nid][2]) {
         const [r, l] = SHORT_NOTES[nid][2].split("::");
         lineEl = document.getElementById(`L-${fileSlug(r)}-${l}`);
       }
-      deleteNoteById(nid, lineEl, delNoteBtn);
+      if (!lineEl && box && box.classList.contains("nb-annot")) {
+        let cur = box.nextElementSibling;
+        while (cur && !cur.classList.contains("code-line")) cur = cur.nextElementSibling;
+        if (!cur) {
+          cur = box.previousElementSibling;
+          while (cur && !cur.classList.contains("code-line")) cur = cur.previousElementSibling;
+        }
+        lineEl = cur;
+      }
+      deleteNoteById(nid, lineEl, delNoteBtn, box);
       return;
     }
     const editNoteBtn = e.target.closest && e.target.closest("[data-edit-note]");
@@ -679,14 +679,14 @@
       + `<button class="nb-tool-btn nb-edit-only" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️</button>`
       + `<button class="nb-tool-btn nb-tool-del nb-edit-only" data-del-note="${escHtml(nid)}" title="删除此精注">🗑</button></span>`;
   }
-  async function deleteNoteById(nid, lineEl, triggerBtn) {
+  async function deleteNoteById(nid, lineEl, triggerBtn, directBox) {
     if (!copilotStatus.can_note_edit) {
       alert("当前为只读模式。请通过 `python3 codebook.py serve <book.html> --spec <spec.json>` 启动以启用删除。");
       return false;
     }
     const existing = SHORT_NOTES[nid];
     if (!existing) return false;
-    if (!confirm(`确定要删除精注「${existing[0]}」吗？\n（删除后仍可通过侧边栏「↩ 撤销写入」恢复）`)) return false;
+    if (!confirm(`确定要删除精注「${existing[0]}」吗？`)) return false;
     const isDeep = nid.startsWith("d::");
     const [rel] = (existing[2] || "").split("::");
     const lc = lineEl && lineEl.querySelector(".lc");
@@ -706,7 +706,7 @@
         }),
       });
       if (r.status === 404) {
-        alert("当前运行的 serve 进程版本较旧，请先重启 `codebook.py serve`。");
+        alert("未找到目标精注条目（或 serve 进程版本较旧，请重启 `codebook.py serve`）。");
         if (triggerBtn) triggerBtn.disabled = false;
         return false;
       }
@@ -716,17 +716,12 @@
         if (triggerBtn) triggerBtn.disabled = false;
         return false;
       }
-      updateUndoBtn(data.undo_count || 0);
       closePopFrom(0, true);
       if (hoverNotePill && hoverNotePill.dataset.note === nid) { hoverNotePill = null; hoverNoteBox = null; }
-      if (lineEl) {
-        const pill = lineEl.querySelector(`.note-pill[data-note="${CSS.escape(nid)}"]`);
-        if (pill) pill.remove();
-        const box = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(nid)}"], .nb-annot[data-static-note="${CSS.escape(nid)}"]`);
-        if (box) box.remove();
-      } else {
-        document.querySelectorAll(`.note-pill[data-note="${CSS.escape(nid)}"], .nb-annot[data-note-box="${CSS.escape(nid)}"], .nb-annot[data-static-note="${CSS.escape(nid)}"]`).forEach(el => el.remove());
-      }
+      if (directBox && directBox.classList.contains("nb-annot")) directBox.remove();
+      document.querySelectorAll(
+        `.note-pill[data-note="${CSS.escape(nid)}"], .nb-annot[data-note-box="${CSS.escape(nid)}"], .nb-annot[data-static-note="${CSS.escape(nid)}"]`
+      ).forEach(el => el.remove());
       delete SHORT_NOTES[nid];
       return true;
     } catch (err) {
@@ -1054,7 +1049,6 @@
         }
         const data = await r.json();
         if (!r.ok || !data.ok) { alert("保存失败：" + (data.error || r.status)); saveBtn.disabled = false; return; }
-        updateUndoBtn(data.undo_count || 0);
         if (isEdit) {
           existing[0] = newTitle;
           existing[1] = newBody;
@@ -1263,7 +1257,6 @@
       const noteEditOn = !!(data.can_note_edit || data.can_edit || data.spec);
       copilotStatus.can_note_edit = noteEditOn;
       document.body.classList.toggle("can-note-edit", noteEditOn);
-      updateUndoBtn(data.undo_count || 0);
       if (data.available) {
         statusEl.className = "online";
         const modeTxt = data.can_edit ? "问答 + 编辑" : "实时问答";
@@ -1572,26 +1565,16 @@
           bDiv.className = "qa-msg qa-msg-err";
           bDiv.textContent = "⚠️ 写入失败（已自动保持原书不变）：" + (data.error || ("HTTP " + r.status));
         } else {
-          const res = applyLiveOps(data.ops || []);
+          const appliedCount = applyLiveOps(data.ops || []);
           bDiv.innerHTML = compileNoteRefsJS(renderMd(data.reply || "已完成更新。"));
           linkifySymbols(bDiv, fileFromLocation(locationLabel));
           const row = document.createElement("div");
           row.className = "qa-status-row";
           const txtSpan = document.createElement("span");
-          txtSpan.textContent = res.count > 0
-            ? `⚡ 已实时热更新 ${res.count} 处（后台已持久化）`
+          txtSpan.textContent = appliedCount > 0
+            ? `⚡ 已实时热更新 ${appliedCount} 处（后台已持久化）`
             : "✓ 已更新 spec.json（后台已持久化）";
           row.appendChild(txtSpan);
-          if (data.updated) {
-            const editId = data.edit_id || 0;
-            const ubtn = document.createElement("button");
-            ubtn.className = "qa-undo-btn";
-            ubtn.textContent = "↩ 撤销本次写入";
-            liveReverts.push({ editId, revert: res.revert, btn: ubtn, txtSpan });
-            updateUndoBtn(data.undo_count || liveReverts.length);
-            ubtn.onclick = () => doUndoLast(ubtn);
-            row.appendChild(ubtn);
-          }
           bDiv.appendChild(row);
         }
       } catch (err) {
@@ -1612,72 +1595,22 @@
     return box;
   }
 
-  const liveReverts = [];
-  const undoSidebarBtn = document.getElementById("undo-edit-btn");
-  function updateUndoBtn(n) {
-    if (!undoSidebarBtn) return;
-    if (n > 0) {
-      undoSidebarBtn.style.display = "block";
-      undoSidebarBtn.textContent = `↩ 撤销写入 (${n})`;
-    } else {
-      undoSidebarBtn.style.display = "none";
-    }
-  }
-  async function doUndoLast(triggerBtn) {
-    if (triggerBtn) triggerBtn.disabled = true;
-    if (undoSidebarBtn) undoSidebarBtn.disabled = true;
-    try {
-      const r = await fetch("/api/undo", { method: "POST" });
-      const data = await r.json();
-      if (!r.ok || !data.ok) {
-        alert("撤销失败：" + (data.error || ("HTTP " + r.status)));
-        if (triggerBtn) triggerBtn.disabled = false;
-        return;
-      }
-      updateUndoBtn(data.undo_count || 0);
-      const top = liveReverts.length ? liveReverts[liveReverts.length - 1] : null;
-      if (top && (!data.undone_id || top.editId === data.undone_id)) {
-        liveReverts.pop();
-        try { top.revert(); } catch (_) {}
-        if (top.btn) { top.btn.textContent = "✓ 已撤销"; top.btn.disabled = true; }
-        if (top.txtSpan) {
-          top.txtSpan.style.color = "#ffa198";
-          top.txtSpan.textContent = "↩ 已实时撤销该写入（spec.json 与 HTML 已回滚）";
-        }
-      } else {
-        // Snapshot came from before a page reload; reload cleanly after disk restore
-        location.reload();
-      }
-    } catch (err) {
-      alert("撤销请求失败：" + err.message);
-      if (triggerBtn) triggerBtn.disabled = false;
-    } finally {
-      if (undoSidebarBtn) undoSidebarBtn.disabled = false;
-    }
-  }
-  if (undoSidebarBtn) undoSidebarBtn.onclick = () => doUndoLast(null);
-
   function applyLiveOps(ops) {
     let count = 0;
-    const undoFns = [];
     for (const op of ops) {
       if (!op || !op.op) continue;
       if (op.op === "set_var_meta" && op.name && Array.isArray(op.entry)) {
         const key = op.file ? `${op.file}::${op.name}` : op.name;
-        const hadPrev = Object.prototype.hasOwnProperty.call(VAR_META, key);
-        const prevVal = hadPrev ? VAR_META[key] : undefined;
         const old = VAR_META[key] || VAR_META[op.name];
         const merged = [...op.entry];
         while (merged.length < 4) merged.push(null);
         if (old && old[4] && !merged[4]) merged[4] = old[4];
         if (old && old[5] && !merged[5]) merged[5] = old[5];
         VAR_META[key] = merged;
-        const touched = [];
         const scope = op.file ? document.getElementById(fileSlug(op.file)) : document;
         if (scope) {
           scope.querySelectorAll(".jtok, .vtok").forEach(el => {
             if (el.textContent === op.name) {
-              touched.push([el, el.className, el.dataset.v]);
               el.classList.remove("jtok");
               el.classList.add("vtok");
               if (merged[3]) el.classList.add("has-svg");
@@ -1685,63 +1618,43 @@
             }
           });
         }
-        undoFns.push(() => {
-          if (hadPrev) VAR_META[key] = prevVal; else delete VAR_META[key];
-          for (const [el, cls, dv] of touched) {
-            el.className = cls;
-            if (dv === undefined) delete el.dataset.v; else el.dataset.v = dv;
-          }
-        });
         count++;
       } else if (op.op === "set_func_doc" && op.key) {
-        const hadPrev = Object.prototype.hasOwnProperty.call(FUNC_DOCS, op.key);
-        const prevVal = hadPrev ? JSON.parse(JSON.stringify(FUNC_DOCS[op.key])) : undefined;
         const cur = FUNC_DOCS[op.key] || { qname: op.key, kind: "def", summary: "", params: [], ret: "" };
         if (op.summary) cur.summary = op.summary;
         if (op.ret !== undefined) cur.ret = op.ret;
         if (Array.isArray(op.params)) cur.params = op.params;
         FUNC_DOCS[op.key] = cur;
-        undoFns.push(() => { if (hadPrev) FUNC_DOCS[op.key] = prevVal; else delete FUNC_DOCS[op.key]; });
         count++;
       } else if (op.op === "set_deep_dive" && op.key) {
         const dnid = "d::" + op.key;
-        const hadPrev = Object.prototype.hasOwnProperty.call(SHORT_NOTES, dnid);
-        const prevVal = hadPrev ? SHORT_NOTES[dnid].slice() : undefined;
+        const prevVal = SHORT_NOTES[dnid];
         let label = op.title || (prevVal ? prevVal[0] : op.key);
         if (label.includes("：")) label = label.split("：").slice(1).join("：").trim() || label;
         else if (label.includes(": ")) label = label.split(": ").slice(1).join(": ").trim() || label;
         const prevBody = prevVal ? prevVal[1] : "";
         const bodyHtml = op.mode === "append" ? (prevBody + "\n" + (op.html || "")) : (op.html || prevBody);
-        SHORT_NOTES[dnid] = [label, bodyHtml];
-        let createdPill = null;
         const [rel, ln] = op.key.split("::");
+        SHORT_NOTES[dnid] = [label, bodyHtml, op.key, {}, "", `${rel}:${ln}:0`];
         const lineEl = document.getElementById(`L-${fileSlug(rel)}-${ln}`);
         if (lineEl) {
           let pill = lineEl.querySelector(`.note-pill[data-note="${CSS.escape(dnid)}"]`);
           if (!pill) {
-            createdPill = document.createElement("span");
-            createdPill.className = "note-pill";
-            createdPill.dataset.note = dnid;
-            createdPill.textContent = "▸ " + label;
-            lineEl.appendChild(createdPill);
+            pill = document.createElement("span");
+            pill.className = "note-pill";
+            pill.dataset.note = dnid;
+            setPillTitle(pill, false, label);
+            lineEl.appendChild(pill);
           } else {
-            pill.textContent = (pill.classList.contains("open") ? "▾ " : "▸ ") + label;
+            setPillTitle(pill, pill.classList.contains("open"), label);
           }
           const openBox = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(dnid)}"]`);
-          if (openBox) openBox.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(label)}：</span>${bodyHtml}`;
+          if (openBox) {
+            openBox.innerHTML = `${renderNoteToolsHtml(dnid, `${rel}:${ln}:0`)}<span class="nb-annot-t">▸ ${escHtml(label)}：</span>${compileNoteRefsJS(bodyHtml)}`;
+            linkifySymbols(openBox, rel);
+          }
           flashLine(lineEl);
         }
-        undoFns.push(() => {
-          if (hadPrev) SHORT_NOTES[dnid] = prevVal; else delete SHORT_NOTES[dnid];
-          if (createdPill) createdPill.remove();
-          if (lineEl && lineEl.parentElement) {
-            const box = lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(dnid)}"]`);
-            if (box) {
-              if (hadPrev) box.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(prevVal[0])}：</span>${prevVal[1]}`;
-              else box.remove();
-            }
-          }
-        });
         count++;
       } else if (op.op === "add_inline_note" && op.file && op.needle) {
         const cell = document.getElementById(fileSlug(op.file));
@@ -1750,7 +1663,7 @@
           const bodyHtml = op.body || "";
           const titleTxt = op.title || "补充精注";
           const nopts = (op.opts && typeof op.opts === "object") ? op.opts : {};
-          const hasBlock = /<(?:table|ul|ol|p|div|br|pre|blockquote|h[1-6])\b/i.test(bodyHtml) || bodyHtml.includes("\n");
+          const hasBlock = /<(?:table|ul|ol|p|div|br|pre|blockquote|svg|h[1-6])\b/i.test(bodyHtml) || bodyHtml.includes("\n");
           const isShort = nopts.display === "float" || (nopts.display !== "static" && !hasBlock);
           for (const lineEl of lines) {
             const lc = lineEl.querySelector(".lc");
@@ -1760,11 +1673,11 @@
               const existingPills = lineEl.querySelectorAll(".note-pill").length;
               const locKey = lnNum ? `${op.file}:${lnNum}:${existingPills}` : "";
               const locAlias = (lnNum && existingPills === 0) ? `${op.file}:${lnNum}` : "";
+              const nid = "nl" + Date.now().toString(36) + "_" + count;
+              SHORT_NOTES[nid] = [titleTxt, bodyHtml, lnNum ? `${op.file}::${lnNum}` : "", nopts, op.needle, locKey];
+              if (locKey) NOTE_BY_LOC[locKey] = nid;
+              if (locAlias) NOTE_BY_LOC[locAlias] = nid;
               if (isShort) {
-                const nid = "nl" + Date.now().toString(36) + "_" + count;
-                SHORT_NOTES[nid] = [titleTxt, bodyHtml, lnNum ? `${op.file}::${lnNum}` : "", nopts];
-                if (locKey) NOTE_BY_LOC[locKey] = nid;
-                if (locAlias) NOTE_BY_LOC[locAlias] = nid;
                 const pill = document.createElement("span");
                 pill.className = "note-pill";
                 pill.dataset.note = nid;
@@ -1774,25 +1687,17 @@
                 setPillTitle(pill, false, titleTxt);
                 lineEl.appendChild(pill);
                 flashLine(lineEl);
-                undoFns.push(() => {
-                  const box = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(nid)}"]`);
-                  if (box) box.remove();
-                  pill.remove();
-                  delete SHORT_NOTES[nid];
-                  if (locKey) delete NOTE_BY_LOC[locKey];
-                  if (locAlias) delete NOTE_BY_LOC[locAlias];
-                });
               } else {
                 const rawTxt = lc.textContent;
                 const indent = rawTxt.length - rawTxt.trimStart().length;
                 const div = document.createElement("div");
                 div.className = "nb-annot";
+                div.dataset.staticNote = nid;
                 div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
-                div.innerHTML = `<span class="nb-annot-t">▸ ${escHtml(titleTxt)}：</span>${compileNoteRefsJS(bodyHtml)}`;
+                div.innerHTML = `${renderNoteToolsHtml(nid, locKey)}<span class="nb-annot-t">▸ ${escHtml(titleTxt)}：</span>${compileNoteRefsJS(bodyHtml)}`;
                 lineEl.insertAdjacentElement("beforebegin", div);
                 linkifySymbols(div, op.file);
                 flashLine(lineEl);
-                undoFns.push(() => div.remove());
               }
               count++;
               break;
@@ -1806,7 +1711,6 @@
           wrap.innerHTML = op.html;
           sec.appendChild(wrap);
           flashLine(wrap);
-          undoFns.push(() => wrap.remove());
           count++;
         }
       } else if (op.op === "append_chapter_intro" && op.chapter_id && op.html) {
@@ -1818,15 +1722,11 @@
           if (srcHead) srcHead.insertAdjacentElement("beforebegin", wrap);
           else sec.appendChild(wrap);
           flashLine(wrap);
-          undoFns.push(() => wrap.remove());
           count++;
         }
       }
     }
-    return {
-      count,
-      revert: () => { for (let i = undoFns.length - 1; i >= 0; i--) undoFns[i](); }
-    };
+    return count;
   }
 
   function openCodeQA(key, lineEl) {
