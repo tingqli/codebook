@@ -153,19 +153,22 @@ def cmd_serve(args):
         all_rels = extract_sources_from_html(book_path, effective_src)
         src_origin = f"extracted {len(all_rels)} files from {book_path.name}"
 
+    def persist_html_sync():
+        with render_lock:
+            ns = argparse.Namespace(
+                spec=str(spec_path),
+                out=str(book_path),
+                strict=False,
+                follow_imports=args.follow_imports,
+            )
+            _render_with_root(ns, effective_src, all_rels)
+
     def persist_html_async():
         def _run():
-            with render_lock:
-                try:
-                    ns = argparse.Namespace(
-                        spec=str(spec_path),
-                        out=str(book_path),
-                        strict=False,
-                        follow_imports=args.follow_imports,
-                    )
-                    _render_with_root(ns, effective_src, all_rels)
-                except Exception as exc:
-                    sys.stderr.write(f"[codebook] background render failed: {exc}\n")
+            try:
+                persist_html_sync()
+            except Exception as exc:
+                sys.stderr.write(f"[codebook] background render failed: {exc}\n")
 
         threading.Thread(target=_run, daemon=True).start()
 
@@ -342,7 +345,7 @@ def cmd_serve(args):
                             self._send_json(404, {"ok": False, "error": "未找到目标精注条目"})
                             return
                         spec_path.write_text(json.dumps(spec_obj, ensure_ascii=False), encoding="utf-8")
-                        persist_html_async()
+                        persist_html_sync()
                         self._send_json(200, {"ok": True, "summary": summary})
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})

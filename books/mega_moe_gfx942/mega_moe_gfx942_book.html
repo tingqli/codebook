@@ -311,6 +311,20 @@
   }
   .npill-mini-btn:hover { background: rgba(31, 111, 235, 0.7); color: #fff; }
   .npill-mini-btn.nb-tool-del:hover { background: #6e262c; color: #fff; }
+  @keyframes cb-spin { to { transform: rotate(360deg); } }
+  .note-spinner {
+    display: inline-block; width: 11px; height: 11px; margin-left: 6px; flex-shrink: 0;
+    border: 2px solid rgba(121, 192, 255, 0.28); border-top-color: #79c0ff;
+    border-radius: 50%; animation: cb-spin 0.65s linear infinite; vertical-align: middle;
+  }
+  .note-pill.saving { opacity: 0.85; border-color: #79c0ff; }
+  #cb-toast {
+    position: fixed; right: 24px; bottom: 68px; z-index: 9999; display: none;
+    max-width: 420px; padding: 8px 14px; border-radius: 8px;
+    background: #161b22; color: #e6edf3; border: 1px solid #388bfd;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.55); font-family: var(--font-sans); font-size: 12.5px;
+  }
+  #cb-toast.err { border-color: #ff7b72; background: #2a1418; color: #ffa198; }
   .ref-pill {
     display: inline-flex; align-items: center; padding: 0 6px; margin: 0 2px; border-radius: 999px;
     background: rgba(56, 139, 253, 0.18); border: 1px solid rgba(88, 166, 255, 0.55);
@@ -1612,6 +1626,29 @@
   function escHtml(s) {
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/`([^`]+)`/g, "<code>$1</code>");
   }
+  let toastTimer = null;
+  function showToast(msg, isError = false) {
+    let el = document.getElementById("cb-toast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "cb-toast";
+      document.body.appendChild(el);
+    }
+    el.className = isError ? "err" : "";
+    el.textContent = msg;
+    el.style.display = "block";
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.style.display = "none"; }, isError ? 4200 : 1800);
+  }
+  function attachPillSpinner(pill) {
+    if (!pill) return null;
+    pill.classList.add("saving");
+    const sp = document.createElement("span");
+    sp.className = "note-spinner";
+    sp.title = "正在保存并更新 HTML...";
+    pill.appendChild(sp);
+    return () => { sp.remove(); pill.classList.remove("saving"); };
+  }
 
   // ===== Auto Symbol & File:Line Linkifier for Notes, Popovers & Copilot Q&A =====
   const ALL_FILES = new Set();
@@ -2277,7 +2314,7 @@
   }
   async function deleteNoteById(nid, lineEl, triggerBtn, directBox) {
     if (!copilotStatus.can_note_edit) {
-      alert("当前为只读模式。请通过 `python3 codebook.py serve <book.html> --spec <spec.json>` 启动以启用删除。");
+      showToast("当前为只读模式，请通过 `codebook.py serve --spec` 启动。", true);
       return false;
     }
     const existing = SHORT_NOTES[nid];
@@ -2288,6 +2325,8 @@
     const lc = lineEl && lineEl.querySelector(".lc");
     const lineText = (lc ? lc.textContent : "").trim();
     if (triggerBtn) triggerBtn.disabled = true;
+    const pillEl = lineEl ? lineEl.querySelector(`.note-pill[data-note="${CSS.escape(nid)}"]`) : null;
+    const stopSpinner = attachPillSpinner(pillEl);
     try {
       const r = await fetch("/api/note", {
         method: "POST",
@@ -2301,14 +2340,15 @@
           orig_title: existing[0],
         }),
       });
+      if (stopSpinner) stopSpinner();
       if (r.status === 404) {
-        alert("未找到目标精注条目（或 serve 进程版本较旧，请重启 `codebook.py serve`）。");
+        showToast("未找到目标精注条目（或 serve 进程版本较旧，请重启 codebook.py serve）。", true);
         if (triggerBtn) triggerBtn.disabled = false;
         return false;
       }
       const data = await r.json();
       if (!r.ok || !data.ok) {
-        alert("删除失败：" + (data.error || r.status));
+        showToast("删除失败：" + (data.error || r.status), true);
         if (triggerBtn) triggerBtn.disabled = false;
         return false;
       }
@@ -2321,7 +2361,8 @@
       delete SHORT_NOTES[nid];
       return true;
     } catch (err) {
-      alert("删除请求失败：" + err.message);
+      if (stopSpinner) stopSpinner();
+      showToast("删除请求失败：" + err.message, true);
       if (triggerBtn) triggerBtn.disabled = false;
       return false;
     }
@@ -2605,91 +2646,115 @@
     saveBtn.onclick = async () => {
       const newTitle = titleIn.value.trim();
       const newBody = getBodyHtml();
-      if (!newTitle) { alert("标题不能为空"); return; }
+      if (!newTitle) { showToast("标题不能为空", true); titleIn.focus(); return; }
       const opts = {};
       if (dispSel && dispSel.value !== "below") opts.display = dispSel.value;
       if (trigSel && trigSel.value !== "both") opts.trigger = trigSel.value;
       if (clickSel && clickSel.value !== "pin") opts.click = clickSel.value;
-      saveBtn.disabled = true;
+
+      const payload = isEdit
+        ? {
+            action: "update",
+            file: rel,
+            is_deep: isDeep,
+            deep_key: isDeep ? existing[2] : "",
+            orig_needle: existing[4] || lineText,
+            orig_title: existing[0],
+            title: newTitle,
+            body: newBody,
+            opts,
+          }
+        : {
+            action: "add",
+            file: rel,
+            needle: lineText,
+            title: newTitle,
+            body: newBody,
+            opts,
+          };
+
+      // Close editor immediately and show a spinning loader on the note pill while updating
+      ed.remove();
+      let targetPill = null;
+      let prevSnap = null;
+      let createdNid = "";
+      let createdLoc = "";
+      let createdAlias = "";
+      const isTitleOnly = !newBody;
+
+      if (isEdit) {
+        prevSnap = [existing[0], existing[1], existing[3] ? { ...existing[3] } : {}];
+        existing[0] = newTitle;
+        existing[1] = newBody;
+        existing[3] = opts;
+        targetPill = lineEl.querySelector(`.note-pill[data-note="${CSS.escape(nid)}"]`);
+        if (targetPill) {
+          if (opts.display) targetPill.dataset.display = opts.display; else delete targetPill.dataset.display;
+          if (opts.trigger) targetPill.dataset.trigger = opts.trigger; else delete targetPill.dataset.trigger;
+          if (opts.click) targetPill.dataset.click = opts.click; else delete targetPill.dataset.click;
+          targetPill.classList.toggle("title-only", isTitleOnly);
+          if (isTitleOnly) targetPill.classList.remove("open", "pinned");
+          setPillTitle(targetPill, !isTitleOnly && targetPill.classList.contains("open"), newTitle);
+        }
+        const openBox = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(nid)}"], .nb-annot[data-static-note="${CSS.escape(nid)}"]`);
+        if (openBox) {
+          if (isTitleOnly) {
+            openBox.remove();
+          } else {
+            const ls = existing[5] || "";
+            openBox.innerHTML = `${renderNoteToolsHtml(nid, ls)}<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
+            linkifySymbols(openBox, rel);
+          }
+        }
+      } else {
+        const existingPills = lineEl.querySelectorAll(".note-pill").length;
+        createdLoc = `${rel}:${ln}:${existingPills}`;
+        createdAlias = existingPills === 0 ? `${rel}:${ln}` : "";
+        createdNid = "nu" + Date.now().toString(36);
+        SHORT_NOTES[createdNid] = [newTitle, newBody, `${rel}::${ln}`, opts, lineText, createdLoc];
+        NOTE_BY_LOC[createdLoc] = createdNid;
+        if (createdAlias) NOTE_BY_LOC[createdAlias] = createdNid;
+        targetPill = document.createElement("span");
+        targetPill.className = newBody ? "note-pill" : "note-pill title-only";
+        targetPill.dataset.note = createdNid;
+        if (opts.display) targetPill.dataset.display = opts.display;
+        if (opts.trigger) targetPill.dataset.trigger = opts.trigger;
+        if (opts.click) targetPill.dataset.click = opts.click;
+        setPillTitle(targetPill, false, newTitle);
+        lineEl.appendChild(targetPill);
+      }
+
+      const stopSpinner = attachPillSpinner(targetPill);
       try {
-        const payload = isEdit
-          ? {
-              action: "update",
-              file: rel,
-              is_deep: isDeep,
-              deep_key: isDeep ? existing[2] : "",
-              orig_needle: existing[4] || lineText,
-              orig_title: existing[0],
-              title: newTitle,
-              body: newBody,
-              opts,
-            }
-          : {
-              action: "add",
-              file: rel,
-              needle: lineText,
-              title: newTitle,
-              body: newBody,
-              opts,
-            };
         const r = await fetch("/api/note", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
+        if (stopSpinner) stopSpinner();
         if (r.status === 404) {
-          alert("当前运行的 serve 进程版本较旧，请先 Ctrl+C 重启终端里的 `codebook.py serve` 再保存。");
-          saveBtn.disabled = false;
-          return;
+          throw new Error("未找到目标精注条目（或 serve 进程版本较旧，请重启 codebook.py serve）");
         }
         const data = await r.json();
-        if (!r.ok || !data.ok) { alert("保存失败：" + (data.error || r.status)); saveBtn.disabled = false; return; }
-        if (isEdit) {
-          existing[0] = newTitle;
-          existing[1] = newBody;
-          existing[3] = opts;
-          const isTitleOnly = !newBody;
-          const pill = lineEl.querySelector(`.note-pill[data-note="${CSS.escape(nid)}"]`);
-          if (pill) {
-            if (opts.display) pill.dataset.display = opts.display; else delete pill.dataset.display;
-            if (opts.trigger) pill.dataset.trigger = opts.trigger; else delete pill.dataset.trigger;
-            if (opts.click) pill.dataset.click = opts.click; else delete pill.dataset.click;
-            pill.classList.toggle("title-only", isTitleOnly);
-            if (isTitleOnly) pill.classList.remove("open", "pinned");
-            setPillTitle(pill, !isTitleOnly && pill.classList.contains("open"), newTitle);
-          }
-          const openBox = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(nid)}"], .nb-annot[data-static-note="${CSS.escape(nid)}"]`);
-          if (openBox) {
-            if (isTitleOnly) {
-              openBox.remove();
-            } else {
-              const ls = existing[5] || "";
-              openBox.innerHTML = `${renderNoteToolsHtml(nid, ls)}<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
-              linkifySymbols(openBox, rel);
-            }
-          }
-          flashLine(lineEl);
-        } else {
-          const existingPills = lineEl.querySelectorAll(".note-pill").length;
-          const locStr = `${rel}:${ln}:${existingPills}`;
-          const newNid = "nu" + Date.now().toString(36);
-          SHORT_NOTES[newNid] = [newTitle, newBody, `${rel}::${ln}`, opts, lineText, locStr];
-          NOTE_BY_LOC[locStr] = newNid;
-          if (existingPills === 0) NOTE_BY_LOC[`${rel}:${ln}`] = newNid;
-          const pill = document.createElement("span");
-          pill.className = newBody ? "note-pill" : "note-pill title-only";
-          pill.dataset.note = newNid;
-          if (opts.display) pill.dataset.display = opts.display;
-          if (opts.trigger) pill.dataset.trigger = opts.trigger;
-          if (opts.click) pill.dataset.click = opts.click;
-          setPillTitle(pill, false, newTitle);
-          lineEl.appendChild(pill);
-          flashLine(lineEl);
-        }
-        ed.remove();
+        if (!r.ok || !data.ok) throw new Error(data.error || ("HTTP " + r.status));
+        flashLine(lineEl);
       } catch (err) {
-        alert("保存请求失败：" + err.message);
-        saveBtn.disabled = false;
+        if (stopSpinner) stopSpinner();
+        if (isEdit && prevSnap) {
+          existing[0] = prevSnap[0];
+          existing[1] = prevSnap[1];
+          existing[3] = prevSnap[2];
+          if (targetPill) {
+            targetPill.classList.toggle("title-only", !(prevSnap[1] && prevSnap[1].trim()));
+            setPillTitle(targetPill, targetPill.classList.contains("open"), prevSnap[0]);
+          }
+        } else if (!isEdit && targetPill) {
+          targetPill.remove();
+          delete SHORT_NOTES[createdNid];
+          if (createdLoc) delete NOTE_BY_LOC[createdLoc];
+          if (createdAlias) delete NOTE_BY_LOC[createdAlias];
+        }
+        showToast("保存失败：" + err.message, true);
       }
     };
 

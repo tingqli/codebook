@@ -304,6 +304,20 @@
   }
   .npill-mini-btn:hover { background: rgba(31, 111, 235, 0.7); color: #fff; }
   .npill-mini-btn.nb-tool-del:hover { background: #6e262c; color: #fff; }
+  @keyframes cb-spin { to { transform: rotate(360deg); } }
+  .note-spinner {
+    display: inline-block; width: 11px; height: 11px; margin-left: 6px; flex-shrink: 0;
+    border: 2px solid rgba(121, 192, 255, 0.28); border-top-color: #79c0ff;
+    border-radius: 50%; animation: cb-spin 0.65s linear infinite; vertical-align: middle;
+  }
+  .note-pill.saving { opacity: 0.85; border-color: #79c0ff; }
+  #cb-toast {
+    position: fixed; right: 24px; bottom: 68px; z-index: 9999; display: none;
+    max-width: 420px; padding: 8px 14px; border-radius: 8px;
+    background: #161b22; color: #e6edf3; border: 1px solid #388bfd;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.55); font-family: var(--font-sans); font-size: 12.5px;
+  }
+  #cb-toast.err { border-color: #ff7b72; background: #2a1418; color: #ffa198; }
   .ref-pill {
     display: inline-flex; align-items: center; padding: 0 6px; margin: 0 2px; border-radius: 999px;
     background: rgba(56, 139, 253, 0.18); border: 1px solid rgba(88, 166, 255, 0.55);
