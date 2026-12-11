@@ -228,21 +228,10 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             out.append(html.escape(line[pos:]))
         return "".join(out)
 
-    _block_tag_re = re.compile(r"<(?:table|ul|ol|p|div|br|pre|blockquote|svg|h[1-6])\b", re.I)
-    _strip_tag_re = re.compile(r"<[^>]+>")
     _note_ref_re = re.compile(r"\[\[([^\[\]]+)\]\]")
     short_notes = {}
     note_by_loc = {}
     stats["pill_notes"] = 0
-
-    def _is_short_pill(nbody: str, nopts: dict) -> bool:
-        if nopts.get("display") == "float":
-            return True
-        if nopts.get("display") == "static":
-            return False
-        if "\n" in nbody or _block_tag_re.search(nbody):
-            return False
-        return True
 
     def _deep_pill_label(fkey: str) -> str:
         t = (func_deep_dives.get(fkey) or {}).get("title") or "精注"
@@ -299,19 +288,16 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     def render_file(rel_path):
         lines = (src_root / rel_path).read_text(encoding="utf-8").splitlines()
         annots = inline_notes.get(rel_path, [])
-        before_map = {}
         pill_map = {}
         used = set()
         for idx, line in enumerate(lines):
             for ai, entry in enumerate(annots):
                 needle, ntitle, nbody = entry[0], entry[1], entry[2]
-                nopts = entry[3] if len(entry) > 3 and isinstance(entry[3], dict) else {}
+                nopts = dict(entry[3]) if len(entry) > 3 and isinstance(entry[3], dict) else {}
+                if nopts.get("display") == "static":
+                    nopts.pop("display", None)
                 if ai not in used and needle in line:
-                    indent = len(line) - len(line.lstrip(" "))
-                    if _is_short_pill(nbody, nopts):
-                        pill_map.setdefault(idx, []).append((needle, ntitle, nbody, nopts))
-                    else:
-                        before_map.setdefault(idx, []).append((needle, ntitle, nbody, indent, nopts))
+                    pill_map.setdefault(idx, []).append((needle, ntitle, nbody, nopts))
                     used.add(ai)
         for ai, entry in enumerate(annots):
             if ai not in used:
@@ -322,26 +308,6 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         rows_html = []
         for i, line in enumerate(lines, start=1):
             loc_idx = 0
-            if (i - 1) in before_map:
-                for needle, ntitle, nbody, indent, nopts in before_map[i - 1]:
-                    stats["notes"] += 1
-                    loc_str = f"{rel_path}:{i}:{loc_idx}"
-                    bnid = f"b::{loc_str}"
-                    short_notes[bnid] = [ntitle, nbody, f"{rel_path}::{i}", nopts, needle, loc_str]
-                    note_by_loc[loc_str] = bnid
-                    if loc_idx == 0:
-                        note_by_loc[f"{rel_path}:{i}"] = bnid
-                    loc_idx += 1
-                    pad_ch = min(indent, 24)
-                    rows_html.append(
-                        f'<div class="nb-annot" data-static-note="{html.escape(bnid)}" style="margin-left: calc(58px + {pad_ch}ch);">'
-                        f'<span class="nb-annot-tools">'
-                        f'<button class="nb-tool-btn" data-copy-ref="{html.escape(loc_str)}" title="复制引用 [[{html.escape(loc_str)}]]">🔗</button>'
-                        f'<button class="nb-tool-btn nb-edit-only" data-edit-note="{html.escape(bnid)}" title="编辑此精注">✏️</button>'
-                        f'<button class="nb-tool-btn nb-tool-del nb-edit-only" data-del-note="{html.escape(bnid)}" title="删除此精注">🗑</button>'
-                        f'</span>'
-                        f'<span class="nb-annot-t">▸ {html.escape(ntitle)}：</span>{nbody}</div>'
-                    )
             fkey = f"{rel_path}::{i}"
             has_func = fkey in func_docs
             has_deep = fkey in func_deep_dives

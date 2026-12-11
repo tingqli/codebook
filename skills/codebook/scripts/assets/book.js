@@ -845,7 +845,7 @@
     const lc = lineEl.querySelector(".lc");
     const lineText = (lc ? lc.textContent : "").trim();
     const curOpts = (existing && existing[3]) || {};
-    const curDisp = curOpts.display || (isEdit && nid.startsWith("b::") ? "static" : "below");
+    const curDisp = curOpts.display === "float" ? "float" : "below";
     const curTrig = curOpts.trigger || "both";
     const curClick = curOpts.click || "pin";
 
@@ -875,7 +875,6 @@
         <select class="ne-select ne-disp">
           <option value="below">行尾胶囊 → 下方卡片</option>
           <option value="float">行尾胶囊 → 暗色浮窗</option>
-          <option value="static">常驻展开卡片</option>
         </select>
         <span class="ne-lbl">触发</span>
         <select class="ne-select ne-trig">
@@ -1074,26 +1073,14 @@
           SHORT_NOTES[newNid] = [newTitle, newBody, `${rel}::${ln}`, opts, lineText, locStr];
           NOTE_BY_LOC[locStr] = newNid;
           if (existingPills === 0) NOTE_BY_LOC[`${rel}:${ln}`] = newNid;
-          if (opts.display === "static") {
-            const rawTxt = lc ? lc.textContent : "";
-            const indent = rawTxt.length - rawTxt.trimStart().length;
-            const div = document.createElement("div");
-            div.className = "nb-annot";
-            div.dataset.staticNote = newNid;
-            div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
-            div.innerHTML = `${renderNoteToolsHtml(newNid, locStr)}<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
-            lineEl.insertAdjacentElement("beforebegin", div);
-            linkifySymbols(div, rel);
-          } else {
-            const pill = document.createElement("span");
-            pill.className = "note-pill";
-            pill.dataset.note = newNid;
-            if (opts.display) pill.dataset.display = opts.display;
-            if (opts.trigger) pill.dataset.trigger = opts.trigger;
-            if (opts.click) pill.dataset.click = opts.click;
-            setPillTitle(pill, false, newTitle);
-            lineEl.appendChild(pill);
-          }
+          const pill = document.createElement("span");
+          pill.className = "note-pill";
+          pill.dataset.note = newNid;
+          if (opts.display) pill.dataset.display = opts.display;
+          if (opts.trigger) pill.dataset.trigger = opts.trigger;
+          if (opts.click) pill.dataset.click = opts.click;
+          setPillTitle(pill, false, newTitle);
+          lineEl.appendChild(pill);
           flashLine(lineEl);
         }
         ed.remove();
@@ -1662,9 +1649,8 @@
           const lines = cell.querySelectorAll(".code-line");
           const bodyHtml = op.body || "";
           const titleTxt = op.title || "补充精注";
-          const nopts = (op.opts && typeof op.opts === "object") ? op.opts : {};
-          const hasBlock = /<(?:table|ul|ol|p|div|br|pre|blockquote|svg|h[1-6])\b/i.test(bodyHtml) || bodyHtml.includes("\n");
-          const isShort = nopts.display === "float" || (nopts.display !== "static" && !hasBlock);
+          const nopts = (op.opts && typeof op.opts === "object") ? { ...op.opts } : {};
+          if (nopts.display === "static") delete nopts.display;
           for (const lineEl of lines) {
             const lc = lineEl.querySelector(".lc");
             if (lc && lc.textContent.includes(op.needle)) {
@@ -1677,28 +1663,15 @@
               SHORT_NOTES[nid] = [titleTxt, bodyHtml, lnNum ? `${op.file}::${lnNum}` : "", nopts, op.needle, locKey];
               if (locKey) NOTE_BY_LOC[locKey] = nid;
               if (locAlias) NOTE_BY_LOC[locAlias] = nid;
-              if (isShort) {
-                const pill = document.createElement("span");
-                pill.className = "note-pill";
-                pill.dataset.note = nid;
-                if (nopts.display) pill.dataset.display = nopts.display;
-                if (nopts.trigger) pill.dataset.trigger = nopts.trigger;
-                if (nopts.click) pill.dataset.click = nopts.click;
-                setPillTitle(pill, false, titleTxt);
-                lineEl.appendChild(pill);
-                flashLine(lineEl);
-              } else {
-                const rawTxt = lc.textContent;
-                const indent = rawTxt.length - rawTxt.trimStart().length;
-                const div = document.createElement("div");
-                div.className = "nb-annot";
-                div.dataset.staticNote = nid;
-                div.style.marginLeft = `calc(58px + ${Math.min(indent, 24)}ch)`;
-                div.innerHTML = `${renderNoteToolsHtml(nid, locKey)}<span class="nb-annot-t">▸ ${escHtml(titleTxt)}：</span>${compileNoteRefsJS(bodyHtml)}`;
-                lineEl.insertAdjacentElement("beforebegin", div);
-                linkifySymbols(div, op.file);
-                flashLine(lineEl);
-              }
+              const pill = document.createElement("span");
+              pill.className = "note-pill";
+              pill.dataset.note = nid;
+              if (nopts.display) pill.dataset.display = nopts.display;
+              if (nopts.trigger) pill.dataset.trigger = nopts.trigger;
+              if (nopts.click) pill.dataset.click = nopts.click;
+              setPillTitle(pill, false, titleTxt);
+              lineEl.appendChild(pill);
+              flashLine(lineEl);
               count++;
               break;
             }
