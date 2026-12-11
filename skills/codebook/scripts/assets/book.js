@@ -501,8 +501,9 @@
     if (vdef) { e.preventDefault(); e.stopPropagation(); jumpToTarget(vdef.dataset.def, vdef); }
   });
 
-  // Highlight all occurrences (definitions + references) of the hovered symbol + Overview Ruler
+  // Highlight all occurrences (definitions + references) of the hovered symbol + Per-File Overview Ruler
   let hiNodes = [];
+  let hiCell = null;
   let symRuler = null;
   function ensureSymRuler() {
     if (!symRuler) {
@@ -518,22 +519,39 @@
       return;
     }
     const ruler = ensureSymRuler();
-    const docH = Math.max(1, document.documentElement.scrollHeight);
     const winH = window.innerHeight;
     const scrollY = window.scrollY;
-    const railH = Math.max(1, winH - 12);
+    const railH = Math.max(1, winH - 68);
 
-    const vpTop = Math.max(0, Math.min(railH - 8, (scrollY / docH) * railH));
-    const vpH = Math.max(8, Math.min(railH - vpTop, (winH / docH) * railH));
+    // Scope scale to the current file cell so ticks are well-spaced, and dock ruler right next to the code box
+    const cell = (hiCell && hiCell.open) ? hiCell : null;
+    let baseTop = 0, baseH = Math.max(1, document.documentElement.scrollHeight);
+    let leftPx = window.innerWidth - 22;
+    if (cell) {
+      const cr = cell.getBoundingClientRect();
+      baseTop = cr.top + scrollY;
+      baseH = Math.max(1, cr.height);
+      leftPx = Math.min(window.innerWidth - 26, Math.round(cr.right + 10));
+    }
+    ruler.style.left = leftPx + "px";
 
-    // Bucket ticks by 3px so dense lines stay crisp; def (gold) overrides ref (blue)
+    const vpStart = Math.max(0, Math.min(baseH, scrollY - baseTop));
+    const vpEnd = Math.max(vpStart, Math.min(baseH, scrollY + winH - baseTop));
+    const vpTop = Math.max(0, Math.min(railH - 10, (vpStart / baseH) * railH));
+    const vpH = Math.max(10, Math.min(railH - vpTop, ((vpEnd - vpStart) / baseH) * railH));
+
+    // Bucket ticks by 4px so dense lines stay crisp; count off-screen occurrences above & below viewport
     const buckets = new Map();
+    let aboveCnt = 0, belowCnt = 0;
     for (const n of hiNodes) {
       const r = n.getBoundingClientRect();
       if (r.width === 0 && r.height === 0) continue;
-      const absY = r.top + scrollY;
-      const py = Math.max(1, Math.min(railH - 4, Math.round((absY / docH) * railH)));
-      const bkey = Math.round(py / 3);
+      if (r.bottom < 0) aboveCnt++;
+      else if (r.top > winH) belowCnt++;
+      if (cell && !cell.contains(n)) continue;
+      const relY = (r.top + scrollY) - baseTop;
+      const py = Math.max(1, Math.min(railH - 5, Math.round((relY / baseH) * railH)));
+      const bkey = Math.round(py / 4);
       const isDef = n.classList.contains("sym-hi-def");
       const prev = buckets.get(bkey);
       if (!prev || (isDef && !prev.isDef)) {
@@ -544,17 +562,22 @@
     for (const { py, isDef } of buckets.values()) {
       html += `<div class="sym-tick ${isDef ? "sym-tick-def" : "sym-tick-ref"}" style="top:${py}px;"></div>`;
     }
+    if (aboveCnt > 0) html += `<div class="sym-edge-badge sym-edge-top">↑${aboveCnt}</div>`;
+    if (belowCnt > 0) html += `<div class="sym-edge-badge sym-edge-bot">↓${belowCnt}</div>`;
     ruler.innerHTML = html;
     ruler.style.display = "block";
   }
+  window.addEventListener("scroll", () => { if (hiNodes.length) renderSymRuler(); }, { passive: true });
   function clearSymHi() {
     for (const n of hiNodes) n.classList.remove("sym-hi-ref", "sym-hi-def");
     hiNodes = [];
+    hiCell = null;
     if (symRuler) { symRuler.style.display = "none"; symRuler.innerHTML = ""; }
   }
   function highlightSymbol(tok) {
     clearSymHi();
     if (!tok || tok.dataset.mod) return;
+    hiCell = tok.closest ? tok.closest("details.src-cell") : null;
     let nodes = [];
     if (tok.dataset.f) {
       const sel = `details.src-cell[open] .ftok[data-f="${CSS.escape(tok.dataset.f)}"]:not(.fdoc-pin)`;
@@ -565,7 +588,7 @@
       nodes = Array.from(document.querySelectorAll(sel));
       for (const n of nodes) n.classList.add(n.classList.contains("vdef") ? "sym-hi-def" : "sym-hi-ref");
     } else if (tok.dataset.v) {
-      const cell = tok.closest("details.src-cell");
+      const cell = hiCell;
       if (cell) {
         const sel = `.vtok[data-v="${CSS.escape(tok.dataset.v)}"]`;
         nodes = Array.from(cell.querySelectorAll(sel));

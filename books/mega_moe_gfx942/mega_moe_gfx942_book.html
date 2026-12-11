@@ -379,18 +379,28 @@
   .sym-hi-ref { background: rgba(56, 139, 253, 0.30) !important; box-shadow: 0 0 0 1px rgba(88, 166, 255, 0.78); border-radius: 3px; }
   .sym-hi-def { background: rgba(210, 153, 34, 0.38) !important; box-shadow: 0 0 0 1px rgba(240, 180, 41, 0.95); border-radius: 3px; }
   #sym-ruler {
-    position: fixed; top: 6px; bottom: 6px; right: 2px; width: 12px; z-index: 9400;
+    position: fixed; top: 34px; bottom: 34px; width: 14px; z-index: 9400;
     pointer-events: none; display: none;
-    background: rgba(13, 17, 23, 0.36); border: 1px solid rgba(48, 54, 61, 0.55); border-radius: 6px;
+    background: rgba(13, 17, 23, 0.72); border: 1px solid rgba(88, 166, 255, 0.38); border-radius: 7px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
   }
   .sym-ruler-vp {
-    position: absolute; left: 0; right: 0; min-height: 8px;
-    background: rgba(255, 255, 255, 0.11);
-    border-top: 1px solid rgba(139, 148, 158, 0.55); border-bottom: 1px solid rgba(139, 148, 158, 0.55);
+    position: absolute; left: 0; right: 0; min-height: 10px;
+    background: rgba(255, 255, 255, 0.14);
+    border-top: 1px solid rgba(158, 203, 255, 0.65); border-bottom: 1px solid rgba(158, 203, 255, 0.65);
   }
-  .sym-tick { position: absolute; left: 1px; right: 1px; height: 3px; border-radius: 1.5px; }
-  .sym-tick-ref { background: #58a6ff; box-shadow: 0 0 4px rgba(88, 166, 255, 0.8); }
-  .sym-tick-def { background: #f0b429; height: 4px; box-shadow: 0 0 5px rgba(240, 180, 41, 0.95); z-index: 2; }
+  .sym-tick { position: absolute; left: 1px; right: 1px; height: 4px; border-radius: 2px; }
+  .sym-tick-ref { background: #58a6ff; box-shadow: 0 0 6px rgba(88, 166, 255, 0.9); }
+  .sym-tick-def { background: #f5c451; height: 5px; box-shadow: 0 0 7px rgba(245, 196, 81, 0.98); z-index: 2; }
+  .sym-edge-badge {
+    position: absolute; left: 50%; transform: translateX(-50%);
+    padding: 1px 6px; border-radius: 999px; white-space: nowrap;
+    background: #1f6feb; color: #ffffff; border: 1px solid #79c0ff;
+    font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; line-height: 1.4;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+  }
+  .sym-edge-top { bottom: calc(100% + 5px); }
+  .sym-edge-bot { top: calc(100% + 5px); }
   .line-jump {
     display: inline-block; font-family: var(--font-mono); font-size: 11.5px; padding: 0 6px;
     border-radius: 4px; background: rgba(56, 139, 253, 0.16); color: #79c0ff;
@@ -2114,8 +2124,9 @@
     if (vdef) { e.preventDefault(); e.stopPropagation(); jumpToTarget(vdef.dataset.def, vdef); }
   });
 
-  // Highlight all occurrences (definitions + references) of the hovered symbol + Overview Ruler
+  // Highlight all occurrences (definitions + references) of the hovered symbol + Per-File Overview Ruler
   let hiNodes = [];
+  let hiCell = null;
   let symRuler = null;
   function ensureSymRuler() {
     if (!symRuler) {
@@ -2131,22 +2142,39 @@
       return;
     }
     const ruler = ensureSymRuler();
-    const docH = Math.max(1, document.documentElement.scrollHeight);
     const winH = window.innerHeight;
     const scrollY = window.scrollY;
-    const railH = Math.max(1, winH - 12);
+    const railH = Math.max(1, winH - 68);
 
-    const vpTop = Math.max(0, Math.min(railH - 8, (scrollY / docH) * railH));
-    const vpH = Math.max(8, Math.min(railH - vpTop, (winH / docH) * railH));
+    // Scope scale to the current file cell so ticks are well-spaced, and dock ruler right next to the code box
+    const cell = (hiCell && hiCell.open) ? hiCell : null;
+    let baseTop = 0, baseH = Math.max(1, document.documentElement.scrollHeight);
+    let leftPx = window.innerWidth - 22;
+    if (cell) {
+      const cr = cell.getBoundingClientRect();
+      baseTop = cr.top + scrollY;
+      baseH = Math.max(1, cr.height);
+      leftPx = Math.min(window.innerWidth - 26, Math.round(cr.right + 10));
+    }
+    ruler.style.left = leftPx + "px";
 
-    // Bucket ticks by 3px so dense lines stay crisp; def (gold) overrides ref (blue)
+    const vpStart = Math.max(0, Math.min(baseH, scrollY - baseTop));
+    const vpEnd = Math.max(vpStart, Math.min(baseH, scrollY + winH - baseTop));
+    const vpTop = Math.max(0, Math.min(railH - 10, (vpStart / baseH) * railH));
+    const vpH = Math.max(10, Math.min(railH - vpTop, ((vpEnd - vpStart) / baseH) * railH));
+
+    // Bucket ticks by 4px so dense lines stay crisp; count off-screen occurrences above & below viewport
     const buckets = new Map();
+    let aboveCnt = 0, belowCnt = 0;
     for (const n of hiNodes) {
       const r = n.getBoundingClientRect();
       if (r.width === 0 && r.height === 0) continue;
-      const absY = r.top + scrollY;
-      const py = Math.max(1, Math.min(railH - 4, Math.round((absY / docH) * railH)));
-      const bkey = Math.round(py / 3);
+      if (r.bottom < 0) aboveCnt++;
+      else if (r.top > winH) belowCnt++;
+      if (cell && !cell.contains(n)) continue;
+      const relY = (r.top + scrollY) - baseTop;
+      const py = Math.max(1, Math.min(railH - 5, Math.round((relY / baseH) * railH)));
+      const bkey = Math.round(py / 4);
       const isDef = n.classList.contains("sym-hi-def");
       const prev = buckets.get(bkey);
       if (!prev || (isDef && !prev.isDef)) {
@@ -2157,17 +2185,22 @@
     for (const { py, isDef } of buckets.values()) {
       html += `<div class="sym-tick ${isDef ? "sym-tick-def" : "sym-tick-ref"}" style="top:${py}px;"></div>`;
     }
+    if (aboveCnt > 0) html += `<div class="sym-edge-badge sym-edge-top">↑${aboveCnt}</div>`;
+    if (belowCnt > 0) html += `<div class="sym-edge-badge sym-edge-bot">↓${belowCnt}</div>`;
     ruler.innerHTML = html;
     ruler.style.display = "block";
   }
+  window.addEventListener("scroll", () => { if (hiNodes.length) renderSymRuler(); }, { passive: true });
   function clearSymHi() {
     for (const n of hiNodes) n.classList.remove("sym-hi-ref", "sym-hi-def");
     hiNodes = [];
+    hiCell = null;
     if (symRuler) { symRuler.style.display = "none"; symRuler.innerHTML = ""; }
   }
   function highlightSymbol(tok) {
     clearSymHi();
     if (!tok || tok.dataset.mod) return;
+    hiCell = tok.closest ? tok.closest("details.src-cell") : null;
     let nodes = [];
     if (tok.dataset.f) {
       const sel = `details.src-cell[open] .ftok[data-f="${CSS.escape(tok.dataset.f)}"]:not(.fdoc-pin)`;
@@ -2178,7 +2211,7 @@
       nodes = Array.from(document.querySelectorAll(sel));
       for (const n of nodes) n.classList.add(n.classList.contains("vdef") ? "sym-hi-def" : "sym-hi-ref");
     } else if (tok.dataset.v) {
-      const cell = tok.closest("details.src-cell");
+      const cell = hiCell;
       if (cell) {
         const sel = `.vtok[data-v="${CSS.escape(tok.dataset.v)}"]`;
         nodes = Array.from(cell.querySelectorAll(sel));
