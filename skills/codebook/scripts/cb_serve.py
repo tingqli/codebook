@@ -65,7 +65,7 @@ def apply_spec_ops(spec: dict, ops: list) -> int:
         if kind == "add_inline_note":
             rel, needle, title, body = op.get("file"), op.get("needle"), op.get("title", "精注"), op.get("body", "")
             opts = op.get("opts") if isinstance(op.get("opts"), dict) else None
-            if rel and needle and body:
+            if rel and needle and title:
                 notes = spec.setdefault("inline_notes", {}).setdefault(rel, [])
                 if not any(n[0] == needle and n[1] == title for n in notes):
                     entry = [needle, title, body, opts] if opts else [needle, title, body]
@@ -284,8 +284,8 @@ def cmd_serve(args):
                             title = (body.get("title") or "").strip()
                             nbody = (body.get("body") or "").strip()
                             opts = body.get("opts") if isinstance(body.get("opts"), dict) and body.get("opts") else None
-                            if not (rel and needle and title and nbody):
-                                self._send_json(400, {"ok": False, "error": "缺少 file / needle / title / body"})
+                            if not (rel and needle and title):
+                                self._send_json(400, {"ok": False, "error": "缺少 file / needle / title"})
                                 return
                             notes = spec_obj.setdefault("inline_notes", {}).setdefault(rel, [])
                             entry = [needle, title, nbody, opts] if opts else [needle, title, nbody]
@@ -296,6 +296,9 @@ def cmd_serve(args):
                             title = (body.get("title") or "").strip()
                             nbody = (body.get("body") or "").strip()
                             opts = body.get("opts") if isinstance(body.get("opts"), dict) and body.get("opts") else None
+                            if not title:
+                                self._send_json(400, {"ok": False, "error": "标题不能为空"})
+                                return
                             if body.get("is_deep"):
                                 dk = body.get("deep_key", "")
                                 dd = spec_obj.get("func_deep_dives", {}).get(dk)

@@ -351,8 +351,19 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                     disp_attr = f' data-display="{html.escape(iopts["display"])}"' if iopts.get("display") else ""
                     trig_attr = f' data-trigger="{html.escape(iopts["trigger"])}"' if iopts.get("trigger") else ""
                     clk_attr = f' data-click="{html.escape(iopts["click"])}"' if iopts.get("click") else ""
+                    is_title_only = not (ibody and ibody.strip())
+                    cls = "note-pill title-only" if is_title_only else "note-pill"
+                    prefix = "" if is_title_only else "▸ "
+                    mini_tools = (
+                        f'<span class="npill-mini-tools nb-edit-only">'
+                        f'<button class="npill-mini-btn" data-edit-note="{nid}" title="编辑此精注">✏️</button>'
+                        f'<button class="npill-mini-btn nb-tool-del" data-del-note="{nid}" title="删除此精注">🗑</button>'
+                        f'</span>'
+                        if is_title_only
+                        else ""
+                    )
                     note_pills_parts.append(
-                        f'<span class="note-pill" data-note="{nid}"{disp_attr}{trig_attr}{clk_attr}>▸ {html.escape(ititle)}</span>'
+                        f'<span class="{cls}" data-note="{nid}"{disp_attr}{trig_attr}{clk_attr}>{prefix}{html.escape(ititle)}{mini_tools}</span>'
                     )
             note_pills_html = "".join(note_pills_parts)
             ask_btn = (

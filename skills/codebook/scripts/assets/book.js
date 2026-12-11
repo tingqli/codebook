@@ -190,8 +190,13 @@
     const m = String(locLabel).match(/([A-Za-z0-9_./-]+\.py)/);
     return m ? resolveRelFile(m[1]) : "";
   }
-  // Enhance all statically rendered inline notes on page load
+  // Enhance all statically rendered inline notes and title-only pills on page load
   document.querySelectorAll(".nb-annot").forEach(el => linkifySymbols(el, ""));
+  document.querySelectorAll(".note-pill.title-only").forEach(el => {
+    const nid = el.dataset.note;
+    const note = SHORT_NOTES[nid];
+    if (note) setPillTitle(el, false, note[0]);
+  });
   const tip = document.getElementById("var-tooltip");
   let activeTok = null;
   function moveTip(e) {
@@ -455,7 +460,7 @@
       return;
     }
     const npill = e.target.closest && e.target.closest(".note-pill[data-note]");
-    if (npill) {
+    if (npill && !npill.classList.contains("title-only")) {
       e.preventDefault(); e.stopPropagation();
       handleNotePillClick(npill);
       return;
@@ -658,7 +663,7 @@
   function handleNotePillClick(npill) {
     const nid = npill.dataset.note;
     const note = SHORT_NOTES[nid];
-    if (!note) return;
+    if (!note || !(note[1] && note[1].trim())) return;
     const disp = npill.dataset.display || (note[3] && note[3].display) || "below";
     const trig = npill.dataset.trigger || (note[3] && note[3].trigger) || "both";
     const clk = npill.dataset.click || (note[3] && note[3].click) || "pin";
@@ -868,7 +873,7 @@
         <button class="ne-tb-btn" type="button" data-tb="ref" title="插入精注悬浮引用 [[file:line:0]]">🔗 插入引用</button>
         <button class="ne-tb-btn ne-tb-right" type="button" data-tb="html" title="切换所见即所得 / 原始 HTML 源码">HTML</button>
       </div>
-      <div class="ne-rich" contenteditable="true" spellcheck="false" data-placeholder="输入精注内容（选中文字后点上方 </> Code 即可变为代码胶囊，或 Ctrl+E）..."></div>
+      <div class="ne-rich" contenteditable="true" spellcheck="false" data-placeholder="可选：留空则仅显示胶囊标题（悬浮/点击由标题内链接或符号决定）；也可输入正文并用 </> Code 格式化..."></div>
       <textarea class="ne-textarea ne-body hidden" spellcheck="false" placeholder="原始 HTML 内容..."></textarea>
       ${isDeep ? "" : `<div class="ne-row" style="margin-top:6px;">
         <span class="ne-lbl">显示</span>
@@ -1009,7 +1014,7 @@
     saveBtn.onclick = async () => {
       const newTitle = titleIn.value.trim();
       const newBody = getBodyHtml();
-      if (!newTitle || !newBody) { alert("标题和内容不能为空"); return; }
+      if (!newTitle) { alert("标题不能为空"); return; }
       const opts = {};
       if (dispSel && dispSel.value !== "below") opts.display = dispSel.value;
       if (trigSel && trigSel.value !== "both") opts.trigger = trigSel.value;
@@ -1052,18 +1057,25 @@
           existing[0] = newTitle;
           existing[1] = newBody;
           existing[3] = opts;
+          const isTitleOnly = !newBody;
           const pill = lineEl.querySelector(`.note-pill[data-note="${CSS.escape(nid)}"]`);
           if (pill) {
             if (opts.display) pill.dataset.display = opts.display; else delete pill.dataset.display;
             if (opts.trigger) pill.dataset.trigger = opts.trigger; else delete pill.dataset.trigger;
             if (opts.click) pill.dataset.click = opts.click; else delete pill.dataset.click;
-            setPillTitle(pill, pill.classList.contains("open"), newTitle);
+            pill.classList.toggle("title-only", isTitleOnly);
+            if (isTitleOnly) pill.classList.remove("open", "pinned");
+            setPillTitle(pill, !isTitleOnly && pill.classList.contains("open"), newTitle);
           }
           const openBox = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(nid)}"], .nb-annot[data-static-note="${CSS.escape(nid)}"]`);
           if (openBox) {
-            const ls = existing[5] || "";
-            openBox.innerHTML = `${renderNoteToolsHtml(nid, ls)}<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
-            linkifySymbols(openBox, rel);
+            if (isTitleOnly) {
+              openBox.remove();
+            } else {
+              const ls = existing[5] || "";
+              openBox.innerHTML = `${renderNoteToolsHtml(nid, ls)}<span class="nb-annot-t">▸ ${compileNoteRefsJS(escHtml(newTitle))}：</span>${compileNoteRefsJS(newBody)}`;
+              linkifySymbols(openBox, rel);
+            }
           }
           flashLine(lineEl);
         } else {
@@ -1074,7 +1086,7 @@
           NOTE_BY_LOC[locStr] = newNid;
           if (existingPills === 0) NOTE_BY_LOC[`${rel}:${ln}`] = newNid;
           const pill = document.createElement("span");
-          pill.className = "note-pill";
+          pill.className = newBody ? "note-pill" : "note-pill title-only";
           pill.dataset.note = newNid;
           if (opts.display) pill.dataset.display = opts.display;
           if (opts.trigger) pill.dataset.trigger = opts.trigger;
@@ -1096,7 +1108,21 @@
     };
   }
   function setPillTitle(npill, open, title) {
-    npill.innerHTML = (open ? "▾ " : "▸ ") + compileNoteRefsJS(escHtml(title));
+    const nid = npill.dataset.note || "";
+    const note = SHORT_NOTES[nid];
+    const isTitleOnly = npill.classList.contains("title-only") || (note && !(note[1] && note[1].trim()));
+    if (isTitleOnly) {
+      npill.classList.add("title-only");
+      const mini = `<span class="npill-mini-tools nb-edit-only">`
+        + `<button class="npill-mini-btn" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️</button>`
+        + `<button class="npill-mini-btn nb-tool-del" data-del-note="${escHtml(nid)}" title="删除此精注">🗑</button>`
+        + `</span>`;
+      npill.innerHTML = compileNoteRefsJS(escHtml(title)) + mini;
+      linkifySymbols(npill, note && note[2] ? note[2].split("::")[0] : "");
+    } else {
+      npill.classList.remove("title-only");
+      npill.innerHTML = (open ? "▾ " : "▸ ") + compileNoteRefsJS(escHtml(title));
+    }
   }
   function hideHoverNoteBox() {
     if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
@@ -1155,14 +1181,16 @@
       return;
     }
     const npill = e.target.closest && e.target.closest(".note-pill[data-note]");
-    if (npill) {
+    if (npill && !npill.classList.contains("title-only")) {
       const note = SHORT_NOTES[npill.dataset.note];
-      const disp = npill.dataset.display || (note && note[3] && note[3].display) || "below";
-      const trig = npill.dataset.trigger || (note && note[3] && note[3].trigger) || "both";
-      if (trig === "click") return;
-      if (disp === "float") openFloatPopover(npill, npill.dataset.note, false);
-      else previewNoteBox(npill);
-      return;
+      if (note && note[1] && note[1].trim()) {
+        const disp = npill.dataset.display || (note[3] && note[3].display) || "below";
+        const trig = npill.dataset.trigger || (note[3] && note[3].trigger) || "both";
+        if (trig === "click") return;
+        if (disp === "float") openFloatPopover(npill, npill.dataset.note, false);
+        else previewNoteBox(npill);
+        return;
+      }
     }
     if (hoverNoteBox && hoverNoteBox.contains(e.target)) {
       if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
@@ -1664,7 +1692,7 @@
               if (locKey) NOTE_BY_LOC[locKey] = nid;
               if (locAlias) NOTE_BY_LOC[locAlias] = nid;
               const pill = document.createElement("span");
-              pill.className = "note-pill";
+              pill.className = (bodyHtml && bodyHtml.trim()) ? "note-pill" : "note-pill title-only";
               pill.dataset.note = nid;
               if (nopts.display) pill.dataset.display = nopts.display;
               if (nopts.trigger) pill.dataset.trigger = nopts.trigger;
