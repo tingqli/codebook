@@ -7,16 +7,38 @@
   const NOTE_BY_LOC = __NOTE_BY_LOC_JSON__;
   const MOD_DOCS = __MOD_DOCS_JSON__;
   const root = document.documentElement;
-  if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) root.setAttribute("data-theme", "dark");
-  document.getElementById("theme-toggle").onclick = () => root.setAttribute("data-theme", root.getAttribute("data-theme") === "dark" ? "light" : "dark");
-  const annotBtn = document.getElementById("annot-toggle");
-  annotBtn.onclick = () => { const h = document.body.classList.toggle("hide-annots"); annotBtn.textContent = h ? "▸ 显示精注" : "▸ 隐藏精注"; };
-  document.getElementById("open-all-src").onclick = () => document.querySelectorAll("details.src-cell").forEach(d => d.open = true);
-  document.getElementById("close-all-src").onclick = () => document.querySelectorAll("details.src-cell").forEach(d => d.open = false);
+  // the theme follows the OS setting, live (light pages dim around big code cells: initCodeDim)
+  const darkOs = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
+  const followOs = () => root.setAttribute("data-theme", darkOs && darkOs.matches ? "dark" : "light");
+  followOs();
+  if (darkOs && darkOs.addEventListener) darkOs.addEventListener("change", followOs);
   const tabCh = document.getElementById("tab-ch"), tabFl = document.getElementById("tab-fl");
   const tocCh = document.getElementById("toc-ch"), tocFl = document.getElementById("toc-fl");
   tabCh.onclick = () => { tabCh.classList.add("active"); tabFl.classList.remove("active"); tocCh.classList.remove("hidden"); tocFl.classList.add("hidden"); };
   tabFl.onclick = () => { tabFl.classList.add("active"); tabCh.classList.remove("active"); tocFl.classList.remove("hidden"); tocCh.classList.add("hidden"); };
+  // 收起/展开目录: the sidebar folds to a rail (click it or the toggle to reopen); the choice
+  // is remembered across books and applied before the first slide can show
+  (function initSideToggle() {
+    const btn = document.getElementById("side-toggle"), side = document.querySelector("aside.sidebar");
+    if (!btn || !side) return;
+    const KEY = "codebook:sidebar-collapsed";
+    const set = collapsed => {
+      document.body.classList.toggle("side-collapsed", collapsed);
+      btn.title = collapsed ? "展开目录" : "收起目录";
+      btn.setAttribute("aria-expanded", String(!collapsed));
+    };
+    const toggle = collapsed => {
+      set(collapsed);
+      try { localStorage.setItem(KEY, collapsed ? "1" : "0"); } catch (_) {}
+    };
+    let saved = false;
+    try { saved = localStorage.getItem(KEY) === "1"; } catch (_) {}
+    document.body.classList.add("side-init");
+    set(saved);
+    requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove("side-init")));
+    btn.addEventListener("click", e => { e.stopPropagation(); toggle(!document.body.classList.contains("side-collapsed")); });
+    side.addEventListener("click", () => { if (document.body.classList.contains("side-collapsed")) toggle(false); });
+  })();
   function openFile(id) {
     const el = document.getElementById(id);
     if (!el) return;
@@ -222,14 +244,23 @@
   });
   const tip = document.getElementById("var-tooltip");
   let activeTok = null;
-  function moveTip(e) {
-    const pad = 14, tw = tip.offsetWidth, th = tip.offsetHeight;
-    let x = e.clientX + pad, y = e.clientY + pad;
-    if (x + tw > window.innerWidth - 10) x = Math.max(10, e.clientX - tw - pad);
-    if (y + th > window.innerHeight - 10) y = Math.max(10, e.clientY - th - pad);
-    tip.style.left = x + "px"; tip.style.top = y + "px";
+  // Like the note-capsule tips: above-right of the symbol, below it when there is no room
+  // above, beside it when it fits neither; it stays put while the mouse moves.
+  function placeTip(anchor) {
+    const r = anchor.getBoundingClientRect(), tw = tip.offsetWidth, th = tip.offsetHeight, m = 12;
+    let x = r.right - 6, y = r.top - th - 6;
+    if (y < m) {
+      y = r.bottom + 6;
+      if (y + th > window.innerHeight - m) {
+        x = r.right + 10;
+        y = Math.min(r.top + r.height / 2 - th / 2, window.innerHeight - th - m);
+      }
+    }
+    tip.style.left = Math.max(m, Math.min(x, window.innerWidth - tw - m)) + "px";
+    tip.style.top = Math.max(m, y) + "px";
   }
-  function showVarTip(tok, e) {
+  document.addEventListener("scroll", () => { if (activeTok && tip.style.display === "block") placeTip(activeTok); }, { capture: true, passive: true });
+  function showVarTip(tok) {
     const key = tok.dataset.v, meta = VAR_META[key];
     if (!meta) return;
     let [vtype, vshape, vdesc, svgKey, assignExpr, scopeTag] = meta;
@@ -254,15 +285,15 @@
       const [dr, dl] = tok.dataset.def.split("::");
       h += `<div class="vt-jump-hint">↵ 点击跳转到定义 · ${escHtml(dr)}:L${dl}</div>`;
     }
-    tip.innerHTML = h; tip.style.display = "block"; moveTip(e);
+    tip.innerHTML = h; tip.style.display = "block"; placeTip(tok);
   }
-  function showFuncTip(tok, e) {
+  function showFuncTip(tok) {
     if (tok.dataset.mod) {
       const rel = tok.dataset.mod, summary = MOD_DOCS[rel];
       if (!summary) return;
       tip.className = "mod-tip";
       tip.innerHTML = `<div class="vt-head"><span class="vt-name">📄 ${escHtml(rel)}</span><span class="vt-badge vt-shape">模块中文说明</span></div><div class="vt-desc">${escHtml(summary)}</div>`;
-      tip.style.display = "block"; moveTip(e); return;
+      tip.style.display = "block"; placeTip(tok); return;
     }
     const fkey = tok.dataset.f, info = FUNC_DOCS[fkey];
     if (!info) return;
@@ -281,7 +312,7 @@
     } else {
       h += `<div class="vt-jump-hint">↵ 点击跳转到定义 · ${escHtml(rel)}:L${ln}</div>`;
     }
-    tip.innerHTML = h; tip.style.display = "block"; moveTip(e);
+    tip.innerHTML = h; tip.style.display = "block"; placeTip(tok);
   }
 
   // Function References / Call Sites Popover (on clicking a function definition)
@@ -1386,14 +1417,14 @@
     if (ftok) {
       activeTok = ftok;
       highlightSymbol(ftok);
-      if (suppressPopup) tip.style.display = "none"; else showFuncTip(ftok, e);
+      if (suppressPopup) tip.style.display = "none"; else showFuncTip(ftok);
       return;
     }
     const vtok = e.target.closest && e.target.closest(".vtok");
     if (vtok) {
       activeTok = vtok;
       highlightSymbol(vtok);
-      if (suppressPopup) tip.style.display = "none"; else showVarTip(vtok, e);
+      if (suppressPopup) tip.style.display = "none"; else showVarTip(vtok);
       return;
     }
     const jtok = e.target.closest && e.target.closest(".jtok[data-def]");
@@ -1418,10 +1449,11 @@
         h += `<div class="vt-jump-hint">↵ 点击跳转到定义 · ${escHtml(dr)}:L${dl}</div>`;
         tip.innerHTML = h;
       } else {
-        tip.innerHTML = `<div class="vt-head"><span class="vt-name">${escHtml(jtok.textContent)}</span><span class="vt-badge vt-shape">${escHtml(dr)}:L${dl}</span></div><div class="vt-jump-hint" style="margin-top:0;border-top:none;padding-top:0;">↵ 点击跳转到定义</div>`;
+        tip.className = "vt-capsule";
+        tip.innerHTML = `<div class="vt-head"><span class="vt-name">${escHtml(jtok.textContent)}</span><span class="vt-badge vt-shape">${escHtml(dr)}:L${dl}</span><span class="vt-go">↵ 点击跳转</span></div>`;
       }
       tip.style.display = "block";
-      moveTip(e);
+      placeTip(jtok);
     }
   });
   document.addEventListener("mousemove", e => {
@@ -1429,7 +1461,6 @@
       if (tip.style.display !== "none") tip.style.display = "none";
       return;
     }
-    if (activeTok && tip.style.display === "block") moveTip(e);
   });
   document.addEventListener("mouseout", e => {
     let leftRef = e.target.closest && e.target.closest(".ref-pill[data-ref-note]");
@@ -2082,8 +2113,6 @@
           scrollY: Math.round(window.scrollY || 0),
           anchorId,
           anchorTop,
-          theme: root.getAttribute("data-theme") || "light",
-          hideAnnots: document.body.classList.contains("hide-annots"),
           ts: Date.now(),
         };
         localStorage.setItem(bookKey, JSON.stringify(state));
@@ -2105,13 +2134,6 @@
       if (!state || typeof state !== "object") return;
       restoring = true;
       try {
-        if (state.theme === "dark" || state.theme === "light") {
-          root.setAttribute("data-theme", state.theme);
-        }
-        if (typeof state.hideAnnots === "boolean") {
-          document.body.classList.toggle("hide-annots", state.hideAnnots);
-          annotBtn.textContent = state.hideAnnots ? "▸ 显示精注" : "▸ 隐藏精注";
-        }
         if (Array.isArray(state.openFiles)) {
           const openSet = new Set(state.openFiles);
           document.querySelectorAll("details.src-cell").forEach(d => {
@@ -2146,11 +2168,91 @@
     restoreState();
     window.addEventListener("scroll", scheduleSave, { passive: true });
     document.querySelectorAll("details.src-cell").forEach(d => d.addEventListener("toggle", scheduleSave));
-    document.getElementById("theme-toggle").addEventListener("click", scheduleSave);
-    annotBtn.addEventListener("click", scheduleSave);
-    document.getElementById("open-all-src").addEventListener("click", scheduleSave);
-    document.getElementById("close-all-src").addEventListener("click", scheduleSave);
     window.addEventListener("pagehide", saveStateNow);
     window.addEventListener("beforeunload", saveStateNow);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveStateNow(); });
+  })();
+
+  // ===== Light theme: dim the page and sidebar while open (dark) code cells fill the screen =====
+  // t eases toward smoothstep of the viewport-height share covered by open cells. The page is
+  // dimmed by #cb-veil (between the prose and the cells), whose opacity is the only thing that
+  // changes per frame: re-theming the page itself restyles every code line (~70 ms with all
+  // cells open). The sidebar is small, so it morphs its own palette: its background dims with
+  // t, and once t passes 0.6 it fades (u) to the dark theme colors so the TOC stays legible.
+  (function initCodeDim() {
+    const side = document.querySelector("aside.sidebar");
+    const cells = document.getElementsByClassName("src-cell");
+    const veil = document.createElement("div");
+    veil.id = "cb-veil";
+    document.body.appendChild(veil);
+    const VEIL = 0.94, LO = 0.35, HI = 0.9;
+    const VARS = ["--bg-sidebar", "--text", "--text-muted", "--border", "--accent", "--accent-soft"];
+    const ease = !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    let pal = null, t = 0, u = 0, dark = false, raf = 0, last = 0, painted = "";
+
+    function palette() { // [var, light rgb, dark rgb] as the stylesheet defines them
+      const probe = document.createElement("div");
+      probe.hidden = true;
+      document.body.appendChild(probe);
+      const read = () => VARS.map(v => {
+        probe.style.color = `var(${v})`;
+        return (getComputedStyle(probe).color.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(Number);
+      });
+      const light = read();
+      probe.setAttribute("data-theme", "dark");
+      const darkPal = read();
+      probe.remove();
+      return VARS.map((v, i) => [v, light[i], darkPal[i]]);
+    }
+    function coverage() {
+      const vh = window.innerHeight || 1;
+      let px = 0;
+      for (const d of cells) {
+        if (!d.open) continue;
+        const r = d.getBoundingClientRect();
+        if (r.bottom > 0 && r.top < vh) px += Math.min(r.bottom, vh) - Math.max(r.top, 0);
+      }
+      return px / vh;
+    }
+    const mix = (a, b, k) => a.map((x, i) => Math.round(x + (b[i] - x) * k));
+    function paint() {
+      const key = `${t.toFixed(3)}/${u.toFixed(3)}`;
+      if (key === painted) return;
+      painted = key;
+      veil.style.opacity = (VEIL * t).toFixed(3);
+      veil.style.display = t > 0 ? "block" : "none";
+      if (!t && !u) { VARS.forEach(v => side && side.style.removeProperty(v)); return; }
+      if (side) for (const [v, lo, hi] of pal) {
+        const base = v === "--bg-sidebar" ? mix(lo, hi, 0.25 * t) : lo;
+        side.style.setProperty(v, `rgb(${mix(base, hi, u).join(",")})`);
+      }
+    }
+    function frame(now) {
+      raf = 0;
+      const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
+      last = now;
+      if (root.getAttribute("data-theme") === "dark") { t = u = 0; dark = false; paint(); return; }
+      if (!pal) pal = palette();
+      const x = Math.min(1, Math.max(0, (coverage() - LO) / (HI - LO)));
+      const tt = x * x * (3 - 2 * x);
+      if (t > 0.6) dark = true;
+      else if (t < 0.4) dark = false;
+      const ut = dark ? 1 : 0;
+      t = ease ? tt + (t - tt) * Math.exp(-dt / 0.12) : tt;
+      u = ease ? ut + (u - ut) * Math.exp(-dt / 0.08) : ut;
+      if (Math.abs(t - tt) < 0.002) t = tt;
+      if (Math.abs(u - ut) < 0.002) u = ut;
+      paint();
+      if (t !== tt || u !== ut) raf = requestAnimationFrame(frame);
+    }
+    function kick() {
+      if (raf) return;
+      last = performance.now();
+      raf = requestAnimationFrame(frame);
+    }
+    window.addEventListener("scroll", kick, { passive: true });
+    window.addEventListener("resize", kick);
+    document.addEventListener("toggle", kick, true);
+    new MutationObserver(kick).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+    kick();
   })();
