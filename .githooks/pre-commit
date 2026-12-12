@@ -1,0 +1,19 @@
+#!/bin/sh
+# codebook: regenerate index.html from the books/ of the commit being made (the staged tree,
+# so unstaged or untracked books stay out of it) and add it to the commit when it changed.
+# Enable once per clone: git config core.hooksPath .githooks
+# Skip: CODEBOOK_SKIP_INDEX=1 git commit ...   (or git commit --no-verify)
+[ "${CODEBOOK_SKIP_INDEX:-0}" = 1 ] && exit 0
+top=$(git rev-parse --show-toplevel) || exit 1
+cb="$top/skills/codebook/scripts/codebook.py"
+[ -f "$cb" ] && [ -d "$top/books" ] || exit 0
+py=$(command -v python3 || command -v python) || {
+    echo "[codebook] pre-commit: python3 not found, index.html not updated" >&2
+    exit 0
+}
+tree=$(git write-tree) || exit 1
+"$py" "$cb" index --rev "$tree" --books-dir "$top/books" --out "$top/index.html" -q || exit 1
+if ! git diff --quiet -- "$top/index.html" || ! git ls-files --error-unmatch -- "$top/index.html" >/dev/null 2>&1; then
+    git add -- "$top/index.html" || exit 1
+    echo "[codebook] index.html 已按本次提交的 books/ 重新生成，并加入本次提交"
+fi

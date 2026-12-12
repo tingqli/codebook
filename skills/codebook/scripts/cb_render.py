@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: MIT
 """cb_render.py — Self-contained interactive HTML renderer and GitHub Pages index generator."""
 
+import hashlib
 import html
 import json
 import os
 import pathlib
 import re
+import subprocess
 import tempfile
 
 from cb_ast import (
@@ -518,92 +520,324 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
 
 
 
+def _pick_book_name(dir_name: str, names):
+    """The book file among a book dir's file names: <dir>_book.html, else *_book.html, else *.html."""
+    names = sorted(names)
+    if f"{dir_name}_book.html" in names:
+        return f"{dir_name}_book.html"
+    return next((n for n in names if n.endswith("_book.html")), None) or next((n for n in names if n.endswith(".html")), None)
+
+
 def find_book_html(book_dir: pathlib.Path):
     """The rendered book in books/<name>/: <name>_book.html, else *_book.html, else any *.html."""
-    named = book_dir / f"{book_dir.name}_book.html"
-    if named.is_file():
-        return named
-    cands = sorted(book_dir.glob("*_book.html")) or sorted(book_dir.glob("*.html"))
-    return cands[0] if cands else None
+    if not book_dir.is_dir():
+        return None
+    name = _pick_book_name(book_dir.name, [p.name for p in book_dir.iterdir() if p.is_file()])
+    return book_dir / name if name else None
+
+
+def _git_blob_sha(path: pathlib.Path) -> str:
+    """The git blob SHA-1 of a file, as the GitHub trees API reports it."""
+    data = path.read_bytes()
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _fs_books(books_dir: pathlib.Path):
+    """{book dir: {file name: (size, sha(), read())}} of books_dir/*/* on disk."""
+    books = {}
+    if books_dir.is_dir():
+        for sub in sorted(p for p in books_dir.iterdir() if p.is_dir()):
+            books[sub.name] = {
+                f.name: (f.stat().st_size, (lambda f=f: _git_blob_sha(f)), f.read_bytes)
+                for f in sub.iterdir()
+                if f.is_file()
+            }
+    return books
+
+
+def _git_books(top: str, rev: str, tree_prefix: str):
+    """_fs_books' listing for <tree_prefix>/*/* of the git commit or tree `rev`."""
+
+    def git(*cmd, text=True):
+        return subprocess.run(["git", "-C", top, *cmd], capture_output=True, check=True, text=text).stdout
+
+    pre = f"{tree_prefix}/" if tree_prefix else ""
+    books = {}
+    for entry in git("ls-tree", "-r", "-l", "-z", "--full-tree", rev, "--", pre or ".").split("\0"):
+        meta, _, path = entry.partition("\t")
+        if not path.startswith(pre) or len(meta.split()) != 4:
+            continue
+        _mode, kind, sha, size = meta.split()
+        parts = path[len(pre):].split("/")
+        if kind == "blob" and len(parts) == 2:
+            books.setdefault(parts[0], {})[parts[1]] = (
+                int(size), (lambda s=sha: s), (lambda s=sha: git("cat-file", "blob", s, text=False))
+            )
+    return dict(sorted(books.items()))
+
+
+def _github_origin(path: pathlib.Path):
+    """(owner/name, origin default branch, path of `path` in its repo, repo top) of the git
+    repo holding `path`; "" for anything git cannot tell (prefix None outside a repo)."""
+
+    def git(*cmd):
+        try:
+            proc = subprocess.run(["git", "-C", str(path), *cmd], capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return proc.stdout.strip() if proc.returncode == 0 else ""
+
+    m = re.search(r"github\.com[:/]+([\w.-]+/[\w.-]+?)(?:\.git)?/?$", git("remote", "get-url", "origin"))
+    top = git("rev-parse", "--show-toplevel")
+    prefix = None
+    if top:
+        try:
+            prefix = pathlib.Path(path).resolve().relative_to(pathlib.Path(top).resolve()).as_posix()
+        except ValueError:
+            pass
+    head = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    return (m.group(1) if m else ""), head.partition("/")[2], ("" if prefix == "." else prefix), top
 
 
 def cmd_index(args):
-    """Scan books/* and generate a clean GitHub Pages landing page (index.html)."""
+    """Scan books/* and generate a clean GitHub Pages landing page (index.html). Unless
+    --static, the page also re-scans books/ through the GitHub API when it is opened, so books
+    pushed after the last `index` run show up without regenerating it. --rev reads books/
+    from a git commit or tree instead of the working tree (the git hooks use it); --check
+    writes nothing and exits 1 when the index.html of --rev (else on disk) is stale."""
+    books_dir = pathlib.Path(args.books_dir).resolve()
     out_path = pathlib.Path(args.out).resolve()
-    page, n_books = render_index_page(pathlib.Path(args.books_dir).resolve(), out_path.parent, args.title)
+    repo, branch, tree_prefix, top = _github_origin(books_dir)
+    books = None
+    if args.rev:
+        if not top or tree_prefix is None:
+            raise SystemExit(f"--rev: {books_dir} is not inside a git work tree")
+        books = _git_books(top, args.rev, tree_prefix)
+    live = None
+    if not args.static:
+        href_prefix = os.path.relpath(books_dir, out_path.parent).replace(os.sep, "/")
+        live = {
+            "repo": args.repo or repo,
+            "branch": args.branch or branch or "main",
+            # books/ in the repo tree (git), else assume the index sits at the repo root
+            "tree_prefix": tree_prefix if tree_prefix is not None else href_prefix,
+            "prefix": href_prefix,
+        }
+    page, n_books = render_index_page(books_dir, out_path.parent, args.title, live, books)
+    source = f"books/ of {args.rev}" if args.rev else "books/ on disk"
+    if args.check:
+        if args.rev:
+            rel = os.path.relpath(out_path, top).replace(os.sep, "/")
+            proc = subprocess.run(["git", "-C", top, "cat-file", "blob", f"{args.rev}:{rel}"], capture_output=True)
+            old = proc.stdout if proc.returncode == 0 else None
+        else:
+            old = out_path.read_bytes() if out_path.is_file() else None
+        fresh = old == page.encode("utf-8")
+        if not args.quiet:
+            print(f"{'Up to date' if fresh else 'STALE'}: {out_path} vs {source} ({n_books} book(s))")
+        raise SystemExit(0 if fresh else 1)
     out_path.write_text(page, encoding="utf-8")
-    print(f"Generated index {out_path} ({n_books} book(s))")
+    if not args.quiet:
+        scan = ""
+        if live:
+            scan = f" | scans {live['repo'] or '<owner/repo from the github.io URL>'}@{live['branch']}:{live['tree_prefix'] or '.'}/ when opened"
+        print(f"Generated index {out_path} from {source} ({n_books} book(s)){scan}")
 
 
-def _html_doc_meta(path: pathlib.Path):
+def _html_doc_meta(text: str, name: str):
     """(title, description) of a standalone HTML article: its <title> and first <p> text."""
-    text = path.read_text(encoding="utf-8", errors="replace")
     m = re.search(r"<title>(.*?)</title>", text, re.S | re.I)
     doc_title = html.unescape(re.sub(r"\s+", " ", m.group(1))).strip() if m else ""
     m = re.search(r"<body.*?<p\b[^>]*>(.*?)</p>", text, re.S | re.I)
     desc = html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", m.group(1)))).strip() if m else ""
-    return doc_title or path.stem, desc
+    return doc_title or name.rsplit(".", 1)[0], desc
 
 
-def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: str):
+# Index page script (GitHub Pages): list books/ from the GitHub trees API when the page is
+# opened and rebuild the cards of new / changed books (data-sig = git blob SHAs of a book
+# dir's HTML files and spec.json at `index` time); the pre-rendered cards stay as the
+# fallback when the API is unreachable or rate limited (60 requests/hour/IP).
+_INDEX_LIVE_JS = r"""
+(() => {
+  const CFG = __INDEX_CFG__;
+  const grid = document.getElementById("grid");
+  const say = t => { const s = document.getElementById("sync"); if (s) s.textContent = t; };
+  if (!grid || !window.fetch || !window.DOMParser) return;
+  if (location.protocol === "file:" || /^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)$/.test(location.hostname)) return;
+  let repo = CFG.repo;
+  if (!repo && location.hostname.endsWith(".github.io")) {
+    const owner = location.hostname.split(".")[0];
+    const seg = location.pathname.split("/").filter(Boolean)[0] || "";
+    repo = seg && !seg.endsWith(".html") ? `${owner}/${seg}` : `${owner}/${location.hostname}`;
+  }
+  if (!repo) return;
+  const branch = CFG.branch || "main";
+  const el = (tag, cls, txt) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (txt != null) e.textContent = txt;
+    return e;
+  };
+  const plain = s => new DOMParser().parseFromString(s || "", "text/html").body.textContent.replace(/\s+/g, " ").trim();
+  const cut = (s, n) => Array.from(s).slice(0, n).join("");
+  const row = (href, title, meta, tip, isDoc) => {
+    const a = el("a", isDoc ? "book-row doc-row" : "book-row");
+    a.href = href;
+    if (tip) a.title = tip;
+    if (isDoc) a.append(el("span", "row-kind", "专题"));
+    a.append(el("span", "row-title", title), el("span", "row-meta", meta), el("span", "row-go", "→"));
+    return a;
+  };
+  // the book HTML of a dir, as find_book_html: <dir>_book.html, else *_book.html, else *.html
+  const pickBook = (dir, files) => {
+    if (files[`${dir}_book.html`]) return `${dir}_book.html`;
+    const names = Object.keys(files).sort();
+    return names.find(n => n.endsWith("_book.html")) || names.find(n => n.endsWith(".html")) || "";
+  };
+  const sigOf = (book, files) => Object.keys(files)
+    .filter(n => n === book || n === "spec.json" || n.endsWith(".html"))
+    .sort().map(n => `${n}:${files[n].sha}`).join(",");
+  const getText = async url => { const r = await fetch(url, { cache: "no-cache" }); if (!r.ok) throw new Error(r.status); return r.text(); };
+  async function buildGroup(dir, files, book, sig) {
+    const base = `${CFG.prefix}/${dir}/`;
+    const g = el("div", "book-group");
+    g.dataset.book = dir;
+    g.dataset.sig = sig;
+    const size = files[book].size || 0;
+    let title = dir, tag = "", desc = "", stats = `${Math.round(size / 1024)} KiB`;
+    if (files["spec.json"]) {
+      try {
+        const sp = JSON.parse(await getText(base + "spec.json"));
+        title = sp.title || title;
+        tag = sp.hero_badge || "";
+        desc = plain(sp.hero_desc);
+        const nFiles = (sp.chapters || []).reduce((s, c) => s + (c.files || []).length, 0);
+        const nFuncs = Object.keys(sp.func_docs || {}).length;
+        const nNotes = Object.values(sp.inline_notes || {}).reduce((s, v) => s + v.length, 0)
+          + Object.keys(sp.func_deep_dives || {}).length;
+        stats = `${nFiles} 文件 · ${nFuncs} 函数悬浮 · ${nNotes} 精注 · ${(size / 1048576).toFixed(2)} MiB`;
+      } catch (e) { /* keep the bare row */ }
+    }
+    g.append(row(base + book, title, tag || stats, [cut(desc, 300), stats].filter(Boolean).join("\n"), false));
+    for (const n of Object.keys(files).filter(n => n.endsWith(".html") && n !== book).sort()) {
+      let dt = n.replace(/\.html$/, ""), dd = "";
+      try {
+        const d = new DOMParser().parseFromString(await getText(base + n), "text/html");
+        dt = (d.title || "").replace(/\s+/g, " ").trim() || dt;
+        const p = d.body && d.body.querySelector("p");
+        dd = p ? p.textContent.replace(/\s+/g, " ").trim() : "";
+      } catch (e) { /* keep the bare row */ }
+      g.append(row(base + n, dt, `${Math.round((files[n].size || 0) / 1024)} KiB`, cut(dd, 300), true));
+    }
+    return g;
+  }
+  (async () => {
+    say(`🔄 正在从 GitHub 同步 ${repo}@${branch} 的书目…`);
+    try {
+      const r = await fetch(`https://api.github.com/repos/${repo}/git/trees/${encodeURI(branch)}?recursive=1`);
+      if (!r.ok) throw new Error(`GitHub API ${r.status}`);
+      const data = await r.json();
+      const pre = CFG.tree_prefix ? CFG.tree_prefix.replace(/\/+$/, "") + "/" : "";
+      const dirs = {};
+      for (const e of data.tree || []) {
+        if (e.type !== "blob" || !e.path.startsWith(pre)) continue;
+        const parts = e.path.slice(pre.length).split("/");
+        if (parts.length === 2) (dirs[parts[0]] = dirs[parts[0]] || {})[parts[1]] = e;
+      }
+      const want = Object.keys(dirs).sort().map(d => [d, pickBook(d, dirs[d])]).filter(([, b]) => b);
+      const have = new Map([...grid.querySelectorAll(".book-group")].map(g => [g.dataset.book, g]));
+      const fresh = await Promise.all(want.map(([d, b]) => {
+        const sig = sigOf(b, dirs[d]);
+        const g = have.get(d);
+        return g && g.dataset.sig === sig ? null : buildGroup(d, dirs[d], b, sig);
+      }));
+      let changed = 0;
+      want.forEach(([d], i) => {
+        if (!fresh[i]) return;
+        changed++;
+        const g = have.get(d);
+        if (g) g.replaceWith(fresh[i]);
+        else grid.insertBefore(fresh[i], [...grid.querySelectorAll(".book-group")].find(x => x.dataset.book > d) || null);
+        have.set(d, fresh[i]);
+      });
+      if (!data.truncated) {
+        const keep = new Set(want.map(([d]) => d));
+        for (const [d, g] of have) if (!keep.has(d)) { g.remove(); changed++; }
+      }
+      const empty = grid.querySelector(".empty");
+      if (empty && grid.querySelector(".book-group")) empty.remove();
+      say(`✓ 书目已与 GitHub ${repo}@${branch} 同步（${want.length} 本${changed ? `，更新 ${changed} 处` : ""}）`);
+    } catch (err) {
+      say(`⚠ 未能从 GitHub 同步书目（${err.message || err}），显示的是生成时的快照`);
+    }
+  })();
+})();
+"""
+
+
+def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: str, live=None, books=None):
     """Landing page listing books/* (plus each book dir's other HTML articles); hrefs are
-    relative to base_dir. Returns (html, n_books)."""
+    relative to base_dir. ``live`` ({repo, branch, tree_prefix, prefix}, see cmd_index) adds
+    the script that re-scans books/ on GitHub when the page is opened; ``books`` (the
+    _git_books listing of a revision) replaces the scan of books_dir on disk. Returns
+    (html, n_books)."""
     cards = []
     n_books = 0
-    if books_dir.is_dir():
-        for sub in sorted(p for p in books_dir.iterdir() if p.is_dir()):
-            html_file = find_book_html(sub)
-            if html_file is None:
-                continue
-            rel_href = os.path.relpath(html_file, base_dir).replace(os.sep, "/")
-            spec_file = sub / "spec.json"
-            book_title = sub.name
-            badge = "Codebook"
-            desc = ""
-            pills = []
-            stats_line = f"{html_file.stat().st_size / 1024:.0f} KiB"
-            if spec_file.is_file():
-                try:
-                    sp = json.loads(spec_file.read_text(encoding="utf-8"))
-                    book_title = sp.get("title") or book_title
-                    badge = sp.get("hero_badge") or badge
-                    desc = re.sub(r"<[^>]+>", "", sp.get("hero_desc") or "").strip()
-                    pills = sp.get("pills") or []
-                    n_files = sum(len(ch.get("files") or []) for ch in (sp.get("chapters") or []))
-                    n_funcs = len(sp.get("func_docs") or {})
-                    n_notes = sum(len(v) for v in (sp.get("inline_notes") or {}).values()) + len(sp.get("func_deep_dives") or {})
-                    stats_line = f"{n_files} 文件 · {n_funcs} 函数悬浮 · {n_notes} 精注 · {html_file.stat().st_size / 1024 / 1024:.2f} MiB"
-                except Exception:
-                    pass
-            pills_html = "".join(f'<span class="pill">{html.escape(p)}</span>' for p in pills[:5])
+    href_dir = os.path.relpath(books_dir, base_dir).replace(os.sep, "/")
+    for name, files in (_fs_books(books_dir) if books is None else books).items():
+        book = _pick_book_name(name, files)
+        if book is None:
+            continue
+        href_base = f"{name}/" if href_dir == "." else f"{href_dir}/{name}/"
+        docs = sorted(n for n in files if n.endswith(".html") and n != book)
+        sig_attr = ""
+        if live:
+            sig_names = sorted([book, *docs] + (["spec.json"] if "spec.json" in files else []))
+            sig = ",".join(f"{n}:{files[n][1]()}" for n in sig_names)
+            sig_attr = f' data-sig="{html.escape(sig)}"'
+        cards.append(f'\n            <div class="book-group" data-book="{html.escape(name)}"{sig_attr}>')
+        size = files[book][0]
+        book_title = name
+        tag = ""
+        desc = ""
+        stats_line = f"{size / 1024:.0f} KiB"
+        if "spec.json" in files:
+            try:
+                sp = json.loads(files["spec.json"][2]().decode("utf-8"))
+                book_title = sp.get("title") or book_title
+                tag = sp.get("hero_badge") or ""
+                desc = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", sp.get("hero_desc") or ""))).strip()
+                n_files = sum(len(ch.get("files") or []) for ch in (sp.get("chapters") or []))
+                n_funcs = len(sp.get("func_docs") or {})
+                n_notes = sum(len(v) for v in (sp.get("inline_notes") or {}).values()) + len(sp.get("func_deep_dives") or {})
+                stats_line = f"{n_files} 文件 · {n_funcs} 函数悬浮 · {n_notes} 精注 · {size / 1024 / 1024:.2f} MiB"
+            except Exception:
+                pass
+        tip = "\n".join(x for x in (desc[:300], stats_line) if x)
+        cards.append(f"""
+            <a class="book-row" href="{html.escape(href_base + book)}" title="{html.escape(tip)}">
+              <span class="row-title">{html.escape(book_title)}</span>
+              <span class="row-meta">{html.escape(tag or stats_line)}</span>
+              <span class="row-go">→</span>
+            </a>""")
+        n_books += 1
+        for doc in docs:
+            doc_title, doc_desc = _html_doc_meta(files[doc][2]().decode("utf-8", errors="replace"), doc)
             cards.append(f"""
-            <a class="book-card" href="{html.escape(rel_href)}">
-              <div class="card-top">
-                <span class="badge">{html.escape(badge)}</span>
-                <span class="stats">{html.escape(stats_line)}</span>
-              </div>
-              <h2>{html.escape(book_title)}</h2>
-              <p>{html.escape(desc[:220])}</p>
-              <div class="pills">{pills_html}</div>
-              <div class="card-cta">📖 开始在线阅读 →</div>
+            <a class="book-row doc-row" href="{html.escape(href_base + doc)}" title="{html.escape(doc_desc[:300])}">
+              <span class="row-kind">专题</span>
+              <span class="row-title">{html.escape(doc_title)}</span>
+              <span class="row-meta">{files[doc][0] / 1024:.0f} KiB</span>
+              <span class="row-go">→</span>
             </a>""")
-            n_books += 1
-            for doc in sorted(sub.glob("*.html")):
-                if doc == html_file:
-                    continue
-                doc_title, doc_desc = _html_doc_meta(doc)
-                doc_href = os.path.relpath(doc, base_dir).replace(os.sep, "/")
-                cards.append(f"""
-            <a class="book-card doc-card" href="{html.escape(doc_href)}">
-              <div class="card-top">
-                <span class="badge doc">专题文章 · {html.escape(sub.name)}</span>
-                <span class="stats">{doc.stat().st_size / 1024:.0f} KiB</span>
-              </div>
-              <h2>{html.escape(doc_title)}</h2>
-              <p>{html.escape(doc_desc[:220])}</p>
-              <div class="card-cta">📄 阅读专题 →</div>
-            </a>""")
+        cards.append("\n            </div>")
 
+    live_script = ""
+    sync_line = ""
+    if live:
+        cfg = json.dumps(live, ensure_ascii=False).replace("</", "<\\/")
+        live_script = "<script>" + _INDEX_LIVE_JS.replace("__INDEX_CFG__", cfg) + "</script>"
+        sync_line = '\n    <p class="sync" id="sync"></p>'
     empty_html = '<div class="empty">暂无内容，请将生成的 HTML 放入 <code>books/&lt;name&gt;/</code> 后重新运行 <code>codebook.py index</code>。</div>'
     page = f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -635,28 +869,25 @@ def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: st
   }}
   h1 {{ margin: 0 0 8px; font-size: 30px; letter-spacing: -0.02em; }}
   .lead {{ margin: 0; color: var(--muted); font-size: 15px; }}
-  .grid {{ display: grid; grid-template-columns: 1fr; gap: 18px; }}
-  a.book-card {{
-    display: block; text-decoration: none; color: inherit;
-    background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px;
-    padding: 22px 24px; transition: border-color 0.16s, transform 0.16s, box-shadow 0.16s;
+  .grid {{ display: flex; flex-direction: column; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }}
+  a.book-row {{
+    display: flex; align-items: baseline; gap: 14px; padding: 14px 20px; text-decoration: none; color: inherit;
+    border-top: 1px solid var(--border); transition: background 0.15s;
   }}
-  a.book-card:hover {{
-    border-color: var(--accent); transform: translateY(-2px);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
-  }}
-  .card-top {{ display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }}
-  .badge {{ font-family: var(--font-mono); font-size: 11.5px; color: #7ee787; background: #12261e; border: 1px solid #238636; padding: 2px 9px; border-radius: 999px; }}
-  .stats {{ font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); }}
-  .book-card h2 {{ margin: 4px 0 8px; font-size: 20px; color: var(--text); }}
-  .book-card p {{ margin: 0 0 12px; font-size: 14px; color: var(--muted); }}
-  .pills {{ display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }}
-  .pill {{ font-family: var(--font-mono); font-size: 11px; background: var(--bg-soft); border: 1px solid var(--border); color: #c9d1d9; padding: 2px 8px; border-radius: 999px; }}
-  .card-cta {{ font-size: 13.5px; font-weight: 600; color: var(--accent); }}
-  a.doc-card {{ margin-left: 28px; padding: 16px 22px; }}
-  a.doc-card h2 {{ font-size: 17px; }}
-  .badge.doc {{ color: #d2a8ff; background: #241a35; border-color: #8957e5; }}
-  .empty {{ padding: 24px; border: 1px dashed var(--border); border-radius: 10px; color: var(--muted); }}
+  .book-group:first-child > a.book-row:first-child {{ border-top: 0; }}
+  a.book-row:hover {{ background: var(--bg-soft); }}
+  a.book-row:hover .row-title {{ color: var(--accent); }}
+  .row-title {{ flex: 0 1 auto; min-width: 0; font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+  .row-meta {{ flex: 0 1000 auto; min-width: 0; margin-left: auto; font-family: var(--font-mono); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+  .row-go {{ flex: none; color: var(--accent); }}
+  a.doc-row {{ padding: 10px 20px 10px 40px; border-top-style: dashed; }}
+  a.doc-row .row-title {{ font-size: 14px; font-weight: 500; }}
+  .row-kind {{ flex: none; font-family: var(--font-mono); font-size: 11px; color: #d2a8ff; background: #241a35; border: 1px solid #8957e5; padding: 0 7px; border-radius: 999px; }}
+  @media (max-width: 640px) {{ .row-meta {{ display: none; }} .row-go {{ margin-left: auto; }} }}
+  .book-group {{ display: contents; }}
+  .sync {{ margin: 10px 0 0; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }}
+  .sync:empty {{ display: none; }}
+  .empty {{ padding: 24px; color: var(--muted); }}
   footer {{ margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }}
   footer a {{ color: var(--accent); text-decoration: none; }}
   footer a:hover {{ text-decoration: underline; }}
@@ -668,9 +899,9 @@ def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: st
   <header>
     <span class="logo">📚 CODEBOOK</span>
     <h1>{html.escape(title)}</h1>
-    <p class="lead">全源码内嵌、支持函数/Closure/变量悬浮注释与点击跳转、引用反查、交互式精注与图解。克隆仓库后运行 <code>codebook.py serve</code> 还可开启本机 Copilot CLI 实时问答与热更新。</p>
+    <p class="lead">全源码内嵌、支持函数/Closure/变量悬浮注释与点击跳转、引用反查、交互式精注与图解。克隆仓库后运行 <code>codebook.py serve</code> 还可开启本机 Copilot CLI 实时问答与热更新。</p>{sync_line}
   </header>
-  <div class="grid">
+  <div class="grid" id="grid">
     {"".join(cards) if cards else empty_html}
   </div>
   <footer>
@@ -678,6 +909,7 @@ def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: st
     <span>在线版为纯静态模式；克隆后运行 <code>codebook.py serve</code> 解锁 Copilot 实时问答与改书</span>
   </footer>
 </div>
+{live_script}
 </body>
 </html>
 """

@@ -1,0 +1,25 @@
+#!/bin/sh
+# codebook: before a push to main, check that every pushed commit's index.html matches the
+# books/ of that commit. If not, write the regenerated index.html into the working tree and
+# stop the push, so you can commit it and push again (pre-commit normally keeps it current).
+# Enable once per clone: git config core.hooksPath .githooks
+# Skip: CODEBOOK_SKIP_INDEX=1 git push ...   (or git push --no-verify)
+[ "${CODEBOOK_SKIP_INDEX:-0}" = 1 ] && exit 0
+top=$(git rev-parse --show-toplevel) || exit 1
+cb="$top/skills/codebook/scripts/codebook.py"
+[ -f "$cb" ] && [ -d "$top/books" ] || exit 0
+py=$(command -v python3 || command -v python) || exit 0
+pages="refs/heads/${CODEBOOK_PAGES_BRANCH:-main}"
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ "$remote_ref" = "$pages" ] || continue
+    case "$local_sha" in *[!0]*) ;; *) continue ;; esac # all zeros: the branch is being deleted
+    set -- --rev "$local_sha" --books-dir "$top/books" --out "$top/index.html" -q
+    if ! "$py" "$cb" index "$@" --check; then
+        "$py" "$cb" index "$@" || exit 1
+        echo "[codebook] 推送已拦下：${local_ref#refs/heads/} 的 index.html 与它的 books/ 不一致，已按该提交重新生成到工作区。" >&2
+        echo "[codebook] 提交后再推送：git commit -m 'Update index.html' -- index.html && git push" >&2
+        status=1
+    fi
+done
+exit $status

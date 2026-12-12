@@ -28,25 +28,25 @@
   }
   h1 { margin: 0 0 8px; font-size: 30px; letter-spacing: -0.02em; }
   .lead { margin: 0; color: var(--muted); font-size: 15px; }
-  .grid { display: grid; grid-template-columns: 1fr; gap: 18px; }
-  a.book-card {
-    display: block; text-decoration: none; color: inherit;
-    background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px;
-    padding: 22px 24px; transition: border-color 0.16s, transform 0.16s, box-shadow 0.16s;
+  .grid { display: flex; flex-direction: column; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  a.book-row {
+    display: flex; align-items: baseline; gap: 14px; padding: 14px 20px; text-decoration: none; color: inherit;
+    border-top: 1px solid var(--border); transition: background 0.15s;
   }
-  a.book-card:hover {
-    border-color: var(--accent); transform: translateY(-2px);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
-  }
-  .card-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
-  .badge { font-family: var(--font-mono); font-size: 11.5px; color: #7ee787; background: #12261e; border: 1px solid #238636; padding: 2px 9px; border-radius: 999px; }
-  .stats { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); }
-  .book-card h2 { margin: 4px 0 8px; font-size: 20px; color: var(--text); }
-  .book-card p { margin: 0 0 12px; font-size: 14px; color: var(--muted); }
-  .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
-  .pill { font-family: var(--font-mono); font-size: 11px; background: var(--bg-soft); border: 1px solid var(--border); color: #c9d1d9; padding: 2px 8px; border-radius: 999px; }
-  .card-cta { font-size: 13.5px; font-weight: 600; color: var(--accent); }
-  .empty { padding: 24px; border: 1px dashed var(--border); border-radius: 10px; color: var(--muted); }
+  .book-group:first-child > a.book-row:first-child { border-top: 0; }
+  a.book-row:hover { background: var(--bg-soft); }
+  a.book-row:hover .row-title { color: var(--accent); }
+  .row-title { flex: 0 1 auto; min-width: 0; font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-meta { flex: 0 1000 auto; min-width: 0; margin-left: auto; font-family: var(--font-mono); font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-go { flex: none; color: var(--accent); }
+  a.doc-row { padding: 10px 20px 10px 40px; border-top-style: dashed; }
+  a.doc-row .row-title { font-size: 14px; font-weight: 500; }
+  .row-kind { flex: none; font-family: var(--font-mono); font-size: 11px; color: #d2a8ff; background: #241a35; border: 1px solid #8957e5; padding: 0 7px; border-radius: 999px; }
+  @media (max-width: 640px) { .row-meta { display: none; } .row-go { margin-left: auto; } }
+  .book-group { display: contents; }
+  .sync { margin: 10px 0 0; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+  .sync:empty { display: none; }
+  .empty { padding: 24px; color: var(--muted); }
   footer { margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
   footer a { color: var(--accent); text-decoration: none; }
   footer a:hover { text-decoration: underline; }
@@ -59,24 +59,139 @@
     <span class="logo">📚 CODEBOOK</span>
     <h1>codebook</h1>
     <p class="lead">全源码内嵌、支持函数/Closure/变量悬浮注释与点击跳转、引用反查、交互式精注与图解。克隆仓库后运行 <code>codebook.py serve</code> 还可开启本机 Copilot CLI 实时问答与热更新。</p>
+    <p class="sync" id="sync"></p>
   </header>
-  <div class="grid">
+  <div class="grid" id="grid">
     
-            <a class="book-card" href="books/mega_moe_gfx942/mega_moe_gfx942_book.html">
-              <div class="card-top">
-                <span class="badge">AITER · FlyDSL · MI300X / MI325X / MI308X</span>
-                <span class="stats">23 文件 · 286 函数悬浮 · 125 精注 · 3.10 MiB</span>
-              </div>
-              <h2>深入剖析 MegaMoE gfx942：全源码内嵌精读版</h2>
-              <p>本电子书已将 aiter/ops/flydsl/kernels/mega_moe_gfx942 下的全部 23 个 Python 源文件（6,144 行）完整内嵌，支持函数/Closure/变量悬浮中文说明 + 点击跳转定义（Alt+← 返回），以及核心 Fragment/LDS 微型 Layout 图解。</p>
-              <div class="pills"><span class="pill">23 源码文件全内嵌</span><span class="pill">286 函数/Closure 定义+调用悬浮跳转</span><span class="pill">变量点击跳转定义 + Alt+← 返回</span><span class="pill">反 L 型 GEMM + Lens 网格图</span></div>
-              <div class="card-cta">📖 开始在线阅读 →</div>
+            <div class="book-group" data-book="mega_moe_gfx942" data-sig="mega_moe_gfx942_book.html:66bb5f65a1244f0529b5103e5cb63a7e02127fbf,spec.json:6b3d4b8a3bd990fb6e12414d1a7911139753f674">
+            <a class="book-row" href="books/mega_moe_gfx942/mega_moe_gfx942_book.html" title="本电子书已将 aiter/ops/flydsl/kernels/mega_moe_gfx942 下的全部 23 个 Python 源文件（6,144 行）完整内嵌，支持函数/Closure/变量悬浮中文说明 + 点击跳转定义（Alt+← 返回），以及核心 Fragment/LDS 微型 Layout 图解。
+23 文件 · 286 函数悬浮 · 129 精注 · 3.70 MiB">
+              <span class="row-title">深入剖析 MegaMoE gfx942：全源码内嵌精读版</span>
+              <span class="row-meta">AITER · FlyDSL · MI300X / MI325X / MI308X</span>
+              <span class="row-go">→</span>
             </a>
+            </div>
   </div>
   <footer>
     <span>Powered by <a href="https://github.com/tingqli/codebook" target="_blank" rel="noopener">tingqli/codebook</a></span>
     <span>在线版为纯静态模式；克隆后运行 <code>codebook.py serve</code> 解锁 Copilot 实时问答与改书</span>
   </footer>
 </div>
+<script>
+(() => {
+  const CFG = {"repo": "tingqli/codebook", "branch": "main", "tree_prefix": "books", "prefix": "books"};
+  const grid = document.getElementById("grid");
+  const say = t => { const s = document.getElementById("sync"); if (s) s.textContent = t; };
+  if (!grid || !window.fetch || !window.DOMParser) return;
+  if (location.protocol === "file:" || /^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)$/.test(location.hostname)) return;
+  let repo = CFG.repo;
+  if (!repo && location.hostname.endsWith(".github.io")) {
+    const owner = location.hostname.split(".")[0];
+    const seg = location.pathname.split("/").filter(Boolean)[0] || "";
+    repo = seg && !seg.endsWith(".html") ? `${owner}/${seg}` : `${owner}/${location.hostname}`;
+  }
+  if (!repo) return;
+  const branch = CFG.branch || "main";
+  const el = (tag, cls, txt) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (txt != null) e.textContent = txt;
+    return e;
+  };
+  const plain = s => new DOMParser().parseFromString(s || "", "text/html").body.textContent.replace(/\s+/g, " ").trim();
+  const cut = (s, n) => Array.from(s).slice(0, n).join("");
+  const row = (href, title, meta, tip, isDoc) => {
+    const a = el("a", isDoc ? "book-row doc-row" : "book-row");
+    a.href = href;
+    if (tip) a.title = tip;
+    if (isDoc) a.append(el("span", "row-kind", "专题"));
+    a.append(el("span", "row-title", title), el("span", "row-meta", meta), el("span", "row-go", "→"));
+    return a;
+  };
+  // the book HTML of a dir, as find_book_html: <dir>_book.html, else *_book.html, else *.html
+  const pickBook = (dir, files) => {
+    if (files[`${dir}_book.html`]) return `${dir}_book.html`;
+    const names = Object.keys(files).sort();
+    return names.find(n => n.endsWith("_book.html")) || names.find(n => n.endsWith(".html")) || "";
+  };
+  const sigOf = (book, files) => Object.keys(files)
+    .filter(n => n === book || n === "spec.json" || n.endsWith(".html"))
+    .sort().map(n => `${n}:${files[n].sha}`).join(",");
+  const getText = async url => { const r = await fetch(url, { cache: "no-cache" }); if (!r.ok) throw new Error(r.status); return r.text(); };
+  async function buildGroup(dir, files, book, sig) {
+    const base = `${CFG.prefix}/${dir}/`;
+    const g = el("div", "book-group");
+    g.dataset.book = dir;
+    g.dataset.sig = sig;
+    const size = files[book].size || 0;
+    let title = dir, tag = "", desc = "", stats = `${Math.round(size / 1024)} KiB`;
+    if (files["spec.json"]) {
+      try {
+        const sp = JSON.parse(await getText(base + "spec.json"));
+        title = sp.title || title;
+        tag = sp.hero_badge || "";
+        desc = plain(sp.hero_desc);
+        const nFiles = (sp.chapters || []).reduce((s, c) => s + (c.files || []).length, 0);
+        const nFuncs = Object.keys(sp.func_docs || {}).length;
+        const nNotes = Object.values(sp.inline_notes || {}).reduce((s, v) => s + v.length, 0)
+          + Object.keys(sp.func_deep_dives || {}).length;
+        stats = `${nFiles} 文件 · ${nFuncs} 函数悬浮 · ${nNotes} 精注 · ${(size / 1048576).toFixed(2)} MiB`;
+      } catch (e) { /* keep the bare row */ }
+    }
+    g.append(row(base + book, title, tag || stats, [cut(desc, 300), stats].filter(Boolean).join("\n"), false));
+    for (const n of Object.keys(files).filter(n => n.endsWith(".html") && n !== book).sort()) {
+      let dt = n.replace(/\.html$/, ""), dd = "";
+      try {
+        const d = new DOMParser().parseFromString(await getText(base + n), "text/html");
+        dt = (d.title || "").replace(/\s+/g, " ").trim() || dt;
+        const p = d.body && d.body.querySelector("p");
+        dd = p ? p.textContent.replace(/\s+/g, " ").trim() : "";
+      } catch (e) { /* keep the bare row */ }
+      g.append(row(base + n, dt, `${Math.round((files[n].size || 0) / 1024)} KiB`, cut(dd, 300), true));
+    }
+    return g;
+  }
+  (async () => {
+    say(`🔄 正在从 GitHub 同步 ${repo}@${branch} 的书目…`);
+    try {
+      const r = await fetch(`https://api.github.com/repos/${repo}/git/trees/${encodeURI(branch)}?recursive=1`);
+      if (!r.ok) throw new Error(`GitHub API ${r.status}`);
+      const data = await r.json();
+      const pre = CFG.tree_prefix ? CFG.tree_prefix.replace(/\/+$/, "") + "/" : "";
+      const dirs = {};
+      for (const e of data.tree || []) {
+        if (e.type !== "blob" || !e.path.startsWith(pre)) continue;
+        const parts = e.path.slice(pre.length).split("/");
+        if (parts.length === 2) (dirs[parts[0]] = dirs[parts[0]] || {})[parts[1]] = e;
+      }
+      const want = Object.keys(dirs).sort().map(d => [d, pickBook(d, dirs[d])]).filter(([, b]) => b);
+      const have = new Map([...grid.querySelectorAll(".book-group")].map(g => [g.dataset.book, g]));
+      const fresh = await Promise.all(want.map(([d, b]) => {
+        const sig = sigOf(b, dirs[d]);
+        const g = have.get(d);
+        return g && g.dataset.sig === sig ? null : buildGroup(d, dirs[d], b, sig);
+      }));
+      let changed = 0;
+      want.forEach(([d], i) => {
+        if (!fresh[i]) return;
+        changed++;
+        const g = have.get(d);
+        if (g) g.replaceWith(fresh[i]);
+        else grid.insertBefore(fresh[i], [...grid.querySelectorAll(".book-group")].find(x => x.dataset.book > d) || null);
+        have.set(d, fresh[i]);
+      });
+      if (!data.truncated) {
+        const keep = new Set(want.map(([d]) => d));
+        for (const [d, g] of have) if (!keep.has(d)) { g.remove(); changed++; }
+      }
+      const empty = grid.querySelector(".empty");
+      if (empty && grid.querySelector(".book-group")) empty.remove();
+      say(`✓ 书目已与 GitHub ${repo}@${branch} 同步（${want.length} 本${changed ? `，更新 ${changed} 处` : ""}）`);
+    } catch (err) {
+      say(`⚠ 未能从 GitHub 同步书目（${err.message || err}），显示的是生成时的快照`);
+    }
+  })();
+})();
+</script>
 </body>
 </html>

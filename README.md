@@ -63,9 +63,13 @@ python3 skills/codebook/scripts/codebook.py render \
   --out books/<name>/<name>_book.html \
   --strict
 
-# 3. 刷新 GitHub Pages 首页 index.html
+# 3. 刷新 GitHub Pages 首页 index.html（启用下面的 git hook 后，commit 时自动完成）
 python3 skills/codebook/scripts/codebook.py index
 ```
+
+> 生成的 `index.html` 自带书目同步：在 GitHub Pages 上打开时，它用 GitHub API（`git/trees`，每次 1 个请求）扫描仓库里的 `books/`，新增、更新或删除的书会自动体现（只对有变化的书拉取其 `spec.json`），所以 push 新书后不必重新生成首页。API 不可用时（如未登录访问每 IP 每小时 60 次的限额）显示生成时的快照。仓库与分支默认取自 `origin`，可用 `--repo owner/name --branch main` 指定；`--static` 生成不同步的纯快照。
+>
+> **自动更新首页（git hook）**：clone 后执行一次 `git config core.hooksPath .githooks`。之后每次 `git commit`，`pre-commit` 都会按本次提交（暂存区）里的 `books/` 重新生成 `index.html` 并一起提交，未提交的书不会进首页；`git push` 到 `main` 时，`pre-push` 再核对一次，首页与要推送的书不一致就拦下，并把新首页生成到工作区供你提交。临时跳过：`CODEBOOK_SKIP_INDEX=1 git commit ...` 或 `--no-verify`。
 
 ---
 
@@ -87,7 +91,8 @@ python3 skills/codebook/scripts/codebook.py index
 
 ```text
 codebook/
-├── index.html                        # GitHub Pages 首页（codebook.py index 自动生成）
+├── index.html                        # GitHub Pages 首页（codebook.py index 生成，打开时自动同步 books/）
+├── .githooks/                        # pre-commit / pre-push：提交与推送时保持 index.html 与 books/ 一致
 ├── .claude-plugin/plugin.json        # VS Code / Claude Code Agent Plugin 清单
 ├── skills/codebook/
 │   ├── SKILL.md                      # Agent 自动生成 codebook 的固定工作流规范

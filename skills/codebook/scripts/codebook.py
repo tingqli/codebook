@@ -8,7 +8,7 @@ Subcommands:
   inventory <target> [--out FILE] [--follow-imports]
   render    --src <target>|--from-html <book.html> --spec <spec.json> --out <book.html> [--strict]
   serve     [books_dir] [--port 8080]     (default books/; pick a book on the index page)
-  index     [--books-dir books] [--out index.html] [--title codebook]
+  index     [--books-dir books] [--out index.html] [--title codebook] [--repo owner/name] [--branch main] [--static] [--rev REV] [--check] [-q]
 """
 
 import argparse
@@ -54,6 +54,12 @@ def main():
     p_idx.add_argument("--books-dir", default="books", help="Directory containing book subdirectories (default: books)")
     p_idx.add_argument("--out", default="index.html", help="Output index HTML path (default: index.html)")
     p_idx.add_argument("--title", default="codebook", help="Landing page title")
+    p_idx.add_argument("--repo", default="", help="GitHub owner/name whose books/ the page re-scans when opened (default: the origin remote)")
+    p_idx.add_argument("--branch", default="", help="Branch the page re-scans (default: origin/HEAD, else main)")
+    p_idx.add_argument("--static", action="store_true", help="Snapshot only: no GitHub re-scan when the page is opened")
+    p_idx.add_argument("--rev", default="", help="Read books/ from this git commit or tree instead of the working tree (used by .githooks)")
+    p_idx.add_argument("--check", action="store_true", help="Write nothing; exit 1 if the index.html of --rev (else on disk) is stale")
+    p_idx.add_argument("-q", "--quiet", action="store_true", help="No output")
     p_idx.set_defaults(func=cmd_index)
 
     args = ap.parse_args()
