@@ -299,17 +299,22 @@
   .lc { flex: 0 0 auto; }
   .note-pill {
     display: inline-flex; align-items: center; flex-shrink: 0;
-    margin-left: 12px; padding: 0 9px; border-radius: 999px;
-    background: rgba(56, 139, 253, 0.16); border: 1px solid rgba(88, 166, 255, 0.48);
-    color: #8cc8ff; font-family: var(--font-sans); font-size: 11px; font-weight: 600;
+    margin-left: 12px; padding: 0 6px; border-radius: 4px;
+    background: rgba(110, 118, 129, 0.10); border: 1px solid transparent;
+    color: #7389a6; font-family: var(--font-sans); font-size: 11px; font-weight: 400;
     cursor: pointer; line-height: 1.52; user-select: none; white-space: nowrap;
     transition: background 0.12s, border-color 0.12s, color 0.12s;
   }
-  .note-pill:hover, .note-pill.open { background: rgba(56, 139, 253, 0.32); border-color: #79c0ff; color: #ffffff; }
+  .note-pill:hover, .note-pill.open { background: rgba(56, 139, 253, 0.22); border-color: rgba(121, 192, 255, 0.55); color: #e6f1ff; }
   .note-pill.pinned { background: rgba(56, 139, 253, 0.42); border-color: #9ecbff; color: #ffffff; box-shadow: 0 0 0 1px rgba(121, 192, 255, 0.35); }
   .note-pill.title-only { cursor: default; gap: 3px; }
-  .note-pill.title-only .ref-pill { margin: 0 1px; padding: 0 5px; font-size: 10.5px; line-height: 1.35; }
-  .note-pill.title-only code { background: rgba(56, 139, 253, 0.22); border: none; color: #c9e6ff; padding: 0 3px; border-radius: 3px; font-size: 0.95em; }
+  .note-pill .ref-pill {
+    margin: 0 1px; padding: 0 3px; font-size: 10.5px; line-height: 1.35; font-weight: 400;
+    background: transparent; border-color: transparent; color: inherit;
+    text-decoration: underline dotted rgba(140, 200, 255, 0.45); text-underline-offset: 2px;
+  }
+  .note-pill .ref-pill:hover, .note-pill .ref-pill.active { background: rgba(56, 139, 253, 0.3); border-color: transparent; color: #ffffff; }
+  .note-pill.title-only code { background: rgba(110, 118, 129, 0.18); border: none; color: inherit; padding: 0 3px; border-radius: 3px; font-size: 0.95em; }
   .npill-mini-tools { display: none; align-items: center; gap: 2px; margin-left: 5px; }
   body.can-note-edit .note-pill.title-only:hover .npill-mini-tools { display: inline-flex; }
   .npill-mini-btn {
