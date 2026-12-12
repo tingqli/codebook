@@ -110,6 +110,7 @@
   .cb-added-tools { position: absolute; top: 0; right: 0; z-index: 1; opacity: 0; transition: opacity 0.12s; }
   .cb-added:hover > .cb-added-tools { opacity: 1; }
   body.can-note-edit .cb-added:hover { outline: 1px dashed rgba(88, 166, 255, 0.45); outline-offset: 4px; border-radius: 4px; }
+  .cb-added.deleting { opacity: 0.4; pointer-events: none; }
   .note-editor {
     margin: 5px 18px 8px 58px; padding: 10px 12px; border: 1px solid #388bfd; border-radius: 8px;
     background: #111824; color: #e6edf3; font-family: var(--font-sans); font-size: 12.5px;
@@ -2487,6 +2488,7 @@
     const preview = blk.textContent.replace(/^\s*🗑/, "").replace(/\s+/g, " ").trim().slice(0, 60);
     if (!confirm(`确定要删除这段 Copilot 写入的正文吗？\n\n「${preview}…」`)) return;
     btn.disabled = true;
+    blk.classList.add("deleting");
     try {
       const r = await fetch("api/block", {
         method: "POST",
@@ -2494,11 +2496,13 @@
         body: JSON.stringify({ action: "delete", id: blk.dataset.addId }),
       });
       const data = await r.json().catch(() => ({}));
+      if (r.status === 404 && !data.error) throw new Error("当前 serve 进程版本较旧（不支持删除正文），请重启 codebook.py serve 后刷新页面");
       if (!r.ok || !data.ok) throw new Error(data.error || ("HTTP " + r.status));
       blk.remove();
       showToast("已删除这段正文");
     } catch (err) {
       btn.disabled = false;
+      blk.classList.remove("deleting");
       showToast("删除失败：" + err.message, true);
     }
   }

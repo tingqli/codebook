@@ -103,6 +103,7 @@
   .cb-added-tools { position: absolute; top: 0; right: 0; z-index: 1; opacity: 0; transition: opacity 0.12s; }
   .cb-added:hover > .cb-added-tools { opacity: 1; }
   body.can-note-edit .cb-added:hover { outline: 1px dashed rgba(88, 166, 255, 0.45); outline-offset: 4px; border-radius: 4px; }
+  .cb-added.deleting { opacity: 0.4; pointer-events: none; }
   .note-editor {
     margin: 5px 18px 8px 58px; padding: 10px 12px; border: 1px solid #388bfd; border-radius: 8px;
     background: #111824; color: #e6edf3; font-family: var(--font-sans); font-size: 12.5px;

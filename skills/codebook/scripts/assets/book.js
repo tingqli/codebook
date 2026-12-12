@@ -857,6 +857,7 @@
     const preview = blk.textContent.replace(/^\s*🗑/, "").replace(/\s+/g, " ").trim().slice(0, 60);
     if (!confirm(`确定要删除这段 Copilot 写入的正文吗？\n\n「${preview}…」`)) return;
     btn.disabled = true;
+    blk.classList.add("deleting");
     try {
       const r = await fetch("api/block", {
         method: "POST",
@@ -864,11 +865,13 @@
         body: JSON.stringify({ action: "delete", id: blk.dataset.addId }),
       });
       const data = await r.json().catch(() => ({}));
+      if (r.status === 404 && !data.error) throw new Error("当前 serve 进程版本较旧（不支持删除正文），请重启 codebook.py serve 后刷新页面");
       if (!r.ok || !data.ok) throw new Error(data.error || ("HTTP " + r.status));
       blk.remove();
       showToast("已删除这段正文");
     } catch (err) {
       btn.disabled = false;
+      blk.classList.remove("deleting");
       showToast("删除失败：" + err.message, true);
     }
   }
