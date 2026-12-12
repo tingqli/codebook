@@ -507,9 +507,21 @@ def cmd_index(args):
     print(f"Generated index {out_path} ({n_books} book(s))")
 
 
+def _html_doc_meta(path: pathlib.Path):
+    """(title, description) of a standalone HTML article: its <title> and first <p> text."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    m = re.search(r"<title>(.*?)</title>", text, re.S | re.I)
+    doc_title = html.unescape(re.sub(r"\s+", " ", m.group(1))).strip() if m else ""
+    m = re.search(r"<body.*?<p\b[^>]*>(.*?)</p>", text, re.S | re.I)
+    desc = html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", m.group(1)))).strip() if m else ""
+    return doc_title or path.stem, desc
+
+
 def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: str):
-    """Landing page listing books/*; hrefs are relative to base_dir. Returns (html, n_books)."""
+    """Landing page listing books/* (plus each book dir's other HTML articles); hrefs are
+    relative to base_dir. Returns (html, n_books)."""
     cards = []
+    n_books = 0
     if books_dir.is_dir():
         for sub in sorted(p for p in books_dir.iterdir() if p.is_dir()):
             html_file = find_book_html(sub)
@@ -546,6 +558,22 @@ def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: st
               <p>{html.escape(desc[:220])}</p>
               <div class="pills">{pills_html}</div>
               <div class="card-cta">📖 开始在线阅读 →</div>
+            </a>""")
+            n_books += 1
+            for doc in sorted(sub.glob("*.html")):
+                if doc == html_file:
+                    continue
+                doc_title, doc_desc = _html_doc_meta(doc)
+                doc_href = os.path.relpath(doc, base_dir).replace(os.sep, "/")
+                cards.append(f"""
+            <a class="book-card doc-card" href="{html.escape(doc_href)}">
+              <div class="card-top">
+                <span class="badge doc">专题文章 · {html.escape(sub.name)}</span>
+                <span class="stats">{doc.stat().st_size / 1024:.0f} KiB</span>
+              </div>
+              <h2>{html.escape(doc_title)}</h2>
+              <p>{html.escape(doc_desc[:220])}</p>
+              <div class="card-cta">📄 阅读专题 →</div>
             </a>""")
 
     empty_html = '<div class="empty">暂无内容，请将生成的 HTML 放入 <code>books/&lt;name&gt;/</code> 后重新运行 <code>codebook.py index</code>。</div>'
@@ -597,6 +625,9 @@ def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: st
   .pills {{ display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }}
   .pill {{ font-family: var(--font-mono); font-size: 11px; background: var(--bg-soft); border: 1px solid var(--border); color: #c9d1d9; padding: 2px 8px; border-radius: 999px; }}
   .card-cta {{ font-size: 13.5px; font-weight: 600; color: var(--accent); }}
+  a.doc-card {{ margin-left: 28px; padding: 16px 22px; }}
+  a.doc-card h2 {{ font-size: 17px; }}
+  .badge.doc {{ color: #d2a8ff; background: #241a35; border-color: #8957e5; }}
   .empty {{ padding: 24px; border: 1px dashed var(--border); border-radius: 10px; color: var(--muted); }}
   footer {{ margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }}
   footer a {{ color: var(--accent); text-decoration: none; }}
@@ -622,6 +653,6 @@ def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: st
 </body>
 </html>
 """
-    return page, len(cards)
+    return page, n_books
 
 
