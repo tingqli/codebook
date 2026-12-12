@@ -454,6 +454,12 @@
       deleteNoteById(nid, lineEl, delNoteBtn, box);
       return;
     }
+    const delBlockBtn = e.target.closest && e.target.closest("[data-del-block]");
+    if (delBlockBtn) {
+      e.preventDefault(); e.stopPropagation();
+      deleteAddedBlock(delBlockBtn);
+      return;
+    }
     const editNoteBtn = e.target.closest && e.target.closest("[data-edit-note]");
     if (editNoteBtn) {
       e.preventDefault(); e.stopPropagation();
@@ -834,6 +840,36 @@
       showToast("删除请求失败：" + err.message, true);
       if (triggerBtn) triggerBtn.disabled = false;
       return false;
+    }
+  }
+
+  // Body text appended by 「✏️ 写入电子书」 is tagged .cb-added[data-add-id] by the server; give it a 🗑.
+  function initAddedBlocks(root) {
+    root.querySelectorAll(".cb-added[data-add-id]").forEach(blk => {
+      if (blk.querySelector(":scope > .cb-added-tools")) return;
+      blk.insertAdjacentHTML("afterbegin", `<span class="cb-added-tools nb-edit-only">`
+        + `<button class="nb-tool-btn nb-tool-del" data-del-block="${escHtml(blk.dataset.addId)}" title="删除这段 Copilot 写入的正文">🗑</button></span>`);
+    });
+  }
+  async function deleteAddedBlock(btn) {
+    const blk = btn.closest(".cb-added");
+    if (!blk) return;
+    const preview = blk.textContent.replace(/^\s*🗑/, "").replace(/\s+/g, " ").trim().slice(0, 60);
+    if (!confirm(`确定要删除这段 Copilot 写入的正文吗？\n\n「${preview}…」`)) return;
+    btn.disabled = true;
+    try {
+      const r = await fetch("api/block", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete", id: blk.dataset.addId }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || !data.ok) throw new Error(data.error || ("HTTP " + r.status));
+      blk.remove();
+      showToast("已删除这段正文");
+    } catch (err) {
+      btn.disabled = false;
+      showToast("删除失败：" + err.message, true);
     }
   }
 
@@ -1446,6 +1482,7 @@
     }
   }
   checkBackend();
+  initAddedBlocks(document);
 
   function sanitizeSvg(rawSvg) {
     return String(rawSvg || "")
@@ -1911,6 +1948,7 @@
           const wrap = document.createElement("div");
           wrap.innerHTML = op.html;
           sec.appendChild(wrap);
+          initAddedBlocks(wrap);
           flashLine(wrap);
           count++;
         }
@@ -1922,6 +1960,7 @@
           wrap.innerHTML = op.html;
           if (srcHead) srcHead.insertAdjacentElement("beforebegin", wrap);
           else sec.appendChild(wrap);
+          initAddedBlocks(wrap);
           flashLine(wrap);
           count++;
         }

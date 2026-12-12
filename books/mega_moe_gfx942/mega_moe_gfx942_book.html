@@ -106,6 +106,10 @@
   .nb-tool-del:hover, .np-btn.nb-tool-del:hover { background: #6e262c; border-color: #ff7b72; color: #fff; }
   .nb-edit-only { display: none; }
   body.can-note-edit .nb-edit-only { display: inline-flex; }
+  .cb-added { position: relative; }
+  .cb-added-tools { position: absolute; top: 0; right: 0; z-index: 1; opacity: 0; transition: opacity 0.12s; }
+  .cb-added:hover > .cb-added-tools { opacity: 1; }
+  body.can-note-edit .cb-added:hover { outline: 1px dashed rgba(88, 166, 255, 0.45); outline-offset: 4px; border-radius: 4px; }
   .note-editor {
     margin: 5px 18px 8px 58px; padding: 10px 12px; border: 1px solid #388bfd; border-radius: 8px;
     background: #111824; color: #e6edf3; font-family: var(--font-sans); font-size: 12.5px;
@@ -1095,7 +1099,7 @@
     
      <p>gfx942 没有原生 FP4 MFMA。离线 <code>prepare_weights</code> 做一次 <strong>fd2 nibble 重排 + predelta 相对指数折叠</strong>，运行时仅需 4 条指令（含两条 <code>v_perm_b32</code>）即可把 1 个 dword 变成 8 个已乘好 32-K group scale 的 FP8-FNUZ 权重。</p>
      
-<h4>fd2 解码要点：scale 两层拆分与 -0 处理</h4><ul><li><b>gfx942 无原生 FP4 MFMA</b>：必须 FP4→FP8-FNUZ 再乘 group scale。fd2 把绝大部分工作移到离线 <code>prepare_weights</code>，运行时仅需少量位运算与 <code>v_perm_b32</code>。</li><li><b>用整数减法做乘法</b>：FP8 指数位于 bit3–6，对整字节减 <code>8δ</code> 等价于乘 2^-δ。因此 group scale 折进 LUT 常量（<code>lo/hi = 常量 − δ8</code>），无需乘法指令。LUT 幅值表取 32×FP4，即 0x00/0x60/0x68/0x6C/0x70/0x74/0x78/0x7C，最大 192 ≤ 240。</li><li><b>scale 分两层，避免 E8M0 超出 FP8 范围</b>：<code>w = fp4 × 2^(max_code_n−127) × 2^(−δ_g)</code>，其中 δ_g = max_code_n − code_g ≥ 0。通道级因子 <code>2^(max−127−5)</code>（−5 抵消 LUT 的 ×32）在 epilogue 以 f32 乘一次，由 <code>_channel_factor</code> 生成。组级只存 δ×8（1 字节），因 δ ≥ 0 只缩小不放大，不会上溢。</li><li><b>下溢边界</b>：LUT 最小非零字节 0x60，减 88（δ=11）得 0x08，恰为最小正规数，所以 δ ≤ 11 时精确无损。解码时 δ 被 clamp 到 11。δ>11 的 group 只有在 FP4 幅值全为 0 时才允许，否则 <code>_predelta</code> 离线直接 <code>raise ValueError</code>，不会静默出错。E8M0 NaN（0xFF）同样被离线拒绝。</li><li><b>nibble 重排</b>：每字节存 <code>k_j | k_{j+4}&lt;&lt;4</code>。低 nibble 查出 k0–k3，高 nibble 查出 k4–k7，运行时无需元素交织。符号位与 FNUZ 的 bit7 一致，只需移位/与后 OR 进结果。</li><li><b>-0 的处理</b>：FP4 的 0x8 是 -0，若按符号位 OR 会得到 0x80，而这在 FNUZ 中是 NaN，会污染整个 MFMA 累加。因此离线 <code>_fast_decode</code> 用 <code>masked_fill_(nib==8, 0)</code> 改成 +0。运行时 <code>lo</code> 还用 <code>&amp; 0xFFFFFF00</code> 强制幅值 0 解为 +0，避免 <code>0x80−δ8</code> 产生非零小值。</li></ul>
+<!--cb-add:3e9e04c9b47c--><div class="cb-added" data-add-id="3e9e04c9b47c"><h4>fd2 解码要点：scale 两层拆分与 -0 处理</h4><ul><li><b>gfx942 无原生 FP4 MFMA</b>：必须 FP4→FP8-FNUZ 再乘 group scale。fd2 把绝大部分工作移到离线 <code>prepare_weights</code>，运行时仅需少量位运算与 <code>v_perm_b32</code>。</li><li><b>用整数减法做乘法</b>：FP8 指数位于 bit3–6，对整字节减 <code>8δ</code> 等价于乘 2^-δ。因此 group scale 折进 LUT 常量（<code>lo/hi = 常量 − δ8</code>），无需乘法指令。LUT 幅值表取 32×FP4，即 0x00/0x60/0x68/0x6C/0x70/0x74/0x78/0x7C，最大 192 ≤ 240。</li><li><b>scale 分两层，避免 E8M0 超出 FP8 范围</b>：<code>w = fp4 × 2^(max_code_n−127) × 2^(−δ_g)</code>，其中 δ_g = max_code_n − code_g ≥ 0。通道级因子 <code>2^(max−127−5)</code>（−5 抵消 LUT 的 ×32）在 epilogue 以 f32 乘一次，由 <code>_channel_factor</code> 生成。组级只存 δ×8（1 字节），因 δ ≥ 0 只缩小不放大，不会上溢。</li><li><b>下溢边界</b>：LUT 最小非零字节 0x60，减 88（δ=11）得 0x08，恰为最小正规数，所以 δ ≤ 11 时精确无损。解码时 δ 被 clamp 到 11。δ>11 的 group 只有在 FP4 幅值全为 0 时才允许，否则 <code>_predelta</code> 离线直接 <code>raise ValueError</code>，不会静默出错。E8M0 NaN（0xFF）同样被离线拒绝。</li><li><b>nibble 重排</b>：每字节存 <code>k_j | k_{j+4}&lt;&lt;4</code>。低 nibble 查出 k0–k3，高 nibble 查出 k4–k7，运行时无需元素交织。符号位与 FNUZ 的 bit7 一致，只需移位/与后 OR 进结果。</li><li><b>-0 的处理</b>：FP4 的 0x8 是 -0，若按符号位 OR 会得到 0x80，而这在 FNUZ 中是 NaN，会污染整个 MFMA 累加。因此离线 <code>_fast_decode</code> 用 <code>masked_fill_(nib==8, 0)</code> 改成 +0。运行时 <code>lo</code> 还用 <code>&amp; 0xFFFFFF00</code> 强制幅值 0 解为 +0，避免 <code>0x80−δ8</code> 产生非零小值。</li></ul></div><!--/cb-add:3e9e04c9b47c-->
           <h3 class="src-section-title">📂 本章完整内嵌源码（点击展开 · 支持函数与变量悬浮）</h3>
           
         <details class="src-cell" id="file-weights-py">
@@ -1560,7 +1564,7 @@
     
      <p>面向 Decode 小 batch，彻底省去 <code>prep</code>/<code>plan</code>：预分配每 expert <code>TMAX</code> 固定槽位，Producer 边量化边原子抢槽，全卡动态推导 64-row m-tile 并复用 <code>tasks.py</code> 计算，最后按 slot 顺序确定性规约（bitwise 可复现）。</p>
      
-<p><b>Small_M 的 token 分工速览</b>：producer 中 <code>t = bid + wave·P + k·(P·NW)</code>（P=16，NW=8，步长 128）。block、wave 两级切分 token；wave 内 64 lane 不再切分 token，而是在专家维（lane&lt;TOPK 做路由与 atomic 占位）和 H 维（按列加载、量化、P2P 写）上分工，并通过 <code>_readlane(·,k)</code> 把第 k 个专家的路由结果广播给整个 wave。详见 small_m.py 中 <code>produce</code> 的精注。</p>
+<!--cb-add:103c085598bd--><div class="cb-added" data-add-id="103c085598bd"><p><b>Small_M 的 token 分工速览</b>：producer 中 <code>t = bid + wave·P + k·(P·NW)</code>（P=16，NW=8，步长 128）。block、wave 两级切分 token；wave 内 64 lane 不再切分 token，而是在专家维（lane&lt;TOPK 做路由与 atomic 占位）和 H 维（按列加载、量化、P2P 写）上分工，并通过 <code>_readlane(·,k)</code> 把第 k 个专家的路由结果广播给整个 wave。详见 small_m.py 中 <code>produce</code> 的精注。</p></div><!--/cb-add:103c085598bd-->
           <h3 class="src-section-title">📂 本章完整内嵌源码（点击展开 · 支持函数与变量悬浮）</h3>
           
         <details class="src-cell" id="file-small_m-py">
@@ -2080,6 +2084,12 @@
       deleteNoteById(nid, lineEl, delNoteBtn, box);
       return;
     }
+    const delBlockBtn = e.target.closest && e.target.closest("[data-del-block]");
+    if (delBlockBtn) {
+      e.preventDefault(); e.stopPropagation();
+      deleteAddedBlock(delBlockBtn);
+      return;
+    }
     const editNoteBtn = e.target.closest && e.target.closest("[data-edit-note]");
     if (editNoteBtn) {
       e.preventDefault(); e.stopPropagation();
@@ -2460,6 +2470,36 @@
       showToast("删除请求失败：" + err.message, true);
       if (triggerBtn) triggerBtn.disabled = false;
       return false;
+    }
+  }
+
+  // Body text appended by 「✏️ 写入电子书」 is tagged .cb-added[data-add-id] by the server; give it a 🗑.
+  function initAddedBlocks(root) {
+    root.querySelectorAll(".cb-added[data-add-id]").forEach(blk => {
+      if (blk.querySelector(":scope > .cb-added-tools")) return;
+      blk.insertAdjacentHTML("afterbegin", `<span class="cb-added-tools nb-edit-only">`
+        + `<button class="nb-tool-btn nb-tool-del" data-del-block="${escHtml(blk.dataset.addId)}" title="删除这段 Copilot 写入的正文">🗑</button></span>`);
+    });
+  }
+  async function deleteAddedBlock(btn) {
+    const blk = btn.closest(".cb-added");
+    if (!blk) return;
+    const preview = blk.textContent.replace(/^\s*🗑/, "").replace(/\s+/g, " ").trim().slice(0, 60);
+    if (!confirm(`确定要删除这段 Copilot 写入的正文吗？\n\n「${preview}…」`)) return;
+    btn.disabled = true;
+    try {
+      const r = await fetch("api/block", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete", id: blk.dataset.addId }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || !data.ok) throw new Error(data.error || ("HTTP " + r.status));
+      blk.remove();
+      showToast("已删除这段正文");
+    } catch (err) {
+      btn.disabled = false;
+      showToast("删除失败：" + err.message, true);
     }
   }
 
@@ -3072,6 +3112,7 @@
     }
   }
   checkBackend();
+  initAddedBlocks(document);
 
   function sanitizeSvg(rawSvg) {
     return String(rawSvg || "")
@@ -3537,6 +3578,7 @@
           const wrap = document.createElement("div");
           wrap.innerHTML = op.html;
           sec.appendChild(wrap);
+          initAddedBlocks(wrap);
           flashLine(wrap);
           count++;
         }
@@ -3548,6 +3590,7 @@
           wrap.innerHTML = op.html;
           if (srcHead) srcHead.insertAdjacentElement("beforebegin", wrap);
           else sec.appendChild(wrap);
+          initAddedBlocks(wrap);
           flashLine(wrap);
           count++;
         }

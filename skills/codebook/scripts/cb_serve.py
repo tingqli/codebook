@@ -82,6 +82,24 @@ def _canon_def_key(key, src_root):
     return None
 
 
+def _wrap_added_block(html_s: str) -> str:
+    """Tag Copilot-appended body HTML so the page can offer a delete button and
+    delete_added_block() can later cut out exactly this block."""
+    bid = uuid.uuid4().hex[:12]
+    return f'<!--cb-add:{bid}--><div class="cb-added" data-add-id="{bid}">{html_s}</div><!--/cb-add:{bid}-->'
+
+
+def delete_added_block(spec: dict, bid: str) -> bool:
+    """Remove one tagged block (with the newline its append added) from principles / chapter intros."""
+    pat = re.compile(rf"\n?<!--cb-add:{re.escape(bid)}-->.*?<!--/cb-add:{re.escape(bid)}-->", re.S)
+    for holder, field in [(spec, "principles_html")] + [(ch, "intro_html") for ch in spec.get("chapters") or []]:
+        new, n = pat.subn("", holder.get(field) or "", count=1)
+        if n:
+            holder[field] = new
+            return True
+    return False
+
+
 def apply_spec_ops(spec: dict, ops: list, src_root=None) -> int:
     """Apply structured patch operations directly to spec dict in memory."""
     applied = 0
@@ -141,6 +159,7 @@ def apply_spec_ops(spec: dict, ops: list, src_root=None) -> int:
                 applied += 1
         elif kind == "append_principles":
             if op.get("html"):
+                op["html"] = _wrap_added_block(op["html"])  # returned ops carry the tagged block
                 spec["principles_html"] = (spec.get("principles_html") or "") + "\n" + op["html"]
                 applied += 1
         elif kind == "append_chapter_intro":
@@ -148,7 +167,8 @@ def apply_spec_ops(spec: dict, ops: list, src_root=None) -> int:
             if cid and html_s:
                 for ch in spec.get("chapters") or []:
                     if ch.get("id") == cid:
-                        ch["intro_html"] = (ch.get("intro_html") or "") + "\n" + html_s
+                        op["html"] = _wrap_added_block(html_s)
+                        ch["intro_html"] = (ch.get("intro_html") or "") + "\n" + op["html"]
                         applied += 1
                         break
     return applied
@@ -425,11 +445,34 @@ def cmd_serve(args):
         def do_POST(self):
             parsed = urllib.parse.urlparse(self.path)
             book, api = self._route(parsed.path)
-            if api not in ("/api/ask", "/api/edit", "/api/note"):
+            if api not in ("/api/ask", "/api/edit", "/api/note", "/api/block"):
                 self.send_error(404, "Not Found")
                 return
             spec_path = book.spec
             no_spec_msg = "未开启编辑：该书目录下没有 spec.json。"
+            if api == "/api/block":
+                # Delete one Copilot-appended body block (see _wrap_added_block).
+                if spec_path is None:
+                    self._send_json(400, {"ok": False, "error": no_spec_msg})
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    body = json.loads(self.rfile.read(length).decode("utf-8"))
+                    bid = str(body.get("id") or "")
+                    if body.get("action") != "delete" or not re.fullmatch(r"[0-9a-f]{6,32}", bid):
+                        self._send_json(400, {"ok": False, "error": "无效的请求（需要 action=delete 与正文块 id）"})
+                        return
+                    with book.edit_lock:
+                        spec_obj = json.loads(spec_path.read_bytes().decode("utf-8"))
+                        if not delete_added_block(spec_obj, bid):
+                            self._send_json(404, {"ok": False, "error": "未找到这段正文（可能已被删除）"})
+                            return
+                        spec_path.write_text(json.dumps(spec_obj, ensure_ascii=False), encoding="utf-8")
+                        book.persist_html_sync()
+                    self._send_json(200, {"ok": True})
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
             if api == "/api/note":
                 if spec_path is None:
                     self._send_json(400, {"ok": False, "error": no_spec_msg})
