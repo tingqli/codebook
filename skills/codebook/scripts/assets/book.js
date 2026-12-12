@@ -783,7 +783,7 @@
   }
   async function deleteNoteById(nid, lineEl, triggerBtn, directBox) {
     if (!copilotStatus.can_note_edit) {
-      showToast("当前为只读模式，请通过 `codebook.py serve --spec` 启动。", true);
+      showToast("当前为只读模式：请用 `codebook.py serve <books目录>` 启动，且该书目录下需有 spec.json。", true);
       return false;
     }
     const existing = SHORT_NOTES[nid];
@@ -797,7 +797,7 @@
     const pillEl = lineEl ? lineEl.querySelector(`.note-pill[data-note="${CSS.escape(nid)}"]`) : null;
     const stopSpinner = attachPillSpinner(pillEl);
     try {
-      const r = await fetch("/api/note", {
+      const r = await fetch("api/note", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -937,10 +937,10 @@
     sel.addRange(nr);
   }
 
-  // ===== Direct In-Page Note Editor (WYSIWYG + HTML mode; works whenever served with --spec) =====
+  // ===== Direct In-Page Note Editor (WYSIWYG + HTML mode; works whenever the book directory has spec.json) =====
   function openNoteEditor({ mode, nid, lineEl, lineKey }) {
     if (!copilotStatus.can_note_edit) {
-      alert("当前为只读模式。请通过 `python3 codebook.py serve <book.html> --spec <spec.json>` 启动以启用网页直接编辑精注。");
+      alert("当前为只读模式。请通过 `python3 codebook.py serve <books目录>` 启动（该书目录下需有 spec.json）以启用网页直接编辑精注。");
       return;
     }
     document.querySelectorAll(".note-editor").forEach(e => e.remove());
@@ -1195,7 +1195,7 @@
 
       const stopSpinner = attachPillSpinner(targetPill);
       try {
-        const r = await fetch("/api/note", {
+        const r = await fetch("api/note", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
@@ -1402,7 +1402,7 @@
   window.addEventListener("scroll", () => { const h = document.documentElement; bar.style.width = Math.min(100, Math.max(0, (h.scrollTop / (h.scrollHeight - h.clientHeight || 1)) * 100)) + "%"; }, { passive: true });
 
   // ===== Inline Multi-Turn Copilot CLI Q&A (Mode 2) =====
-  let copilotStatus = { available: false, checked: false, reason: "当前为离线静态模式（未通过 codebook.py serve 启动）。请运行：python3 codebook.py serve <book.html> --src <src_dir>" };
+  let copilotStatus = { available: false, checked: false, reason: "当前为离线静态模式（未通过 codebook.py serve 启动）。请运行：python3 codebook.py serve <books目录>" };
   const statusEl = document.getElementById("copilot-status");
   async function checkBackend() {
     if (location.protocol === "file:") {
@@ -1412,10 +1412,17 @@
       return;
     }
     try {
-      const r = await fetch("/api/status", { cache: "no-store" });
+      const r = await fetch("api/status", { cache: "no-store" });
       if (!r.ok) throw new Error("HTTP " + r.status);
       const data = await r.json();
       copilotStatus = { ...data, checked: true };
+      if (!document.getElementById("library-link")) {
+        const a = document.createElement("a");
+        a.id = "library-link";
+        a.href = "../";
+        a.textContent = "📚 返回书架";
+        document.querySelector(".sidebar-header").prepend(a);
+      }
       const noteEditOn = !!(data.can_note_edit || data.can_edit || data.spec);
       copilotStatus.can_note_edit = noteEditOn;
       document.body.classList.toggle("can-note-edit", noteEditOn);
@@ -1602,7 +1609,7 @@
 
   async function diagnoseServe() {
     try {
-      const { r, data } = await fetchJson("/api/status", null, 8000);
+      const { r, data } = await fetchJson("api/status", null, 8000);
       if (r.ok && data) return "后台 serve 仍在运行，是本次连接被中途断开（多为端口转发/隧道代理的问题），可直接重试。";
     } catch (_) { /* unreachable */ }
     return "无法访问 codebook serve：可能已停止/重启，或端口转发/隧道登录已失效。请确认 serve 在运行后刷新本页再试。";
@@ -1629,7 +1636,7 @@
       await new Promise(res => setTimeout(res, 1500));
       onTick(Math.round((Date.now() - t0) / 1000));
       try {
-        const { r, data } = await fetchJson("/api/job?id=" + encodeURIComponent(start.data.job), null, 15000);
+        const { r, data } = await fetchJson("api/job?id=" + encodeURIComponent(start.data.job), null, 15000);
         if (!data) throw new Error("HTTP " + r.status);
         fails = 0;
         if (data.status !== "running") return data;
@@ -1654,7 +1661,7 @@
     const messages = [];
     const warnHtml = copilotStatus.available
       ? ""
-      : `<div class="qa-warn">⚠️ <strong>实时问答当前不可用</strong>：${escHtml(copilotStatus.reason || "未连接 codebook.py serve 后台或本机未安装/登录 copilot CLI。")}<br/>启用方式：<code>python3 codebook.py serve &lt;book.html&gt; --src &lt;源码目录&gt;</code>（需先安装并 <code>/login</code> 本机 <code>copilot</code> CLI）。</div>`;
+      : `<div class="qa-warn">⚠️ <strong>实时问答当前不可用</strong>：${escHtml(copilotStatus.reason || "未连接 codebook.py serve 后台或本机未安装/登录 copilot CLI。")}<br/>启用方式：<code>python3 codebook.py serve &lt;books目录&gt;</code>（需先安装并 <code>/login</code> 本机 <code>copilot</code> CLI）。</div>`;
     box.innerHTML = `
       <div class="qa-head">
         <span class="qa-loc">💬 Copilot 问答 · ${escHtml(locationLabel)}</span>
@@ -1671,7 +1678,7 @@
           <span class="qa-hint">Enter 发送 · Shift+Enter 换行</span>
           <div class="qa-actions">
             <button class="qa-send" ${copilotStatus.available ? "" : "disabled"}>发送</button>
-            <button class="qa-edit-btn" title="${copilotStatus.can_edit ? "让 Copilot 修改 spec.json 并自动重新生成本电子书（留空则自动提炼上方对话沉淀到此处）" : "需在 serve 时传入 --spec <spec.json> --src <src_dir> 开启"}" ${copilotStatus.available ? "" : "disabled"}>✏️ 写入电子书</button>
+            <button class="qa-edit-btn" title="${copilotStatus.can_edit ? "让 Copilot 修改 spec.json 并自动重新生成本电子书（留空则自动提炼上方对话沉淀到此处）" : "该书目录下需有 spec.json 才能开启"}" ${copilotStatus.available ? "" : "disabled"}>✏️ 写入电子书</button>
           </div>
         </div>
       </div>`;
@@ -1707,7 +1714,7 @@
       msgsEl.scrollTop = msgsEl.scrollHeight;
       setBusy(true);
       try {
-        const data = await runCopilotJob("/api/ask", { location: locationLabel, context: contextText, messages }, s => {
+        const data = await runCopilotJob("api/ask", { location: locationLabel, context: contextText, messages }, s => {
           bDiv.textContent = `⏳ Copilot 思考中... ${s}s`;
         });
         if (!data.ok) {
@@ -1735,7 +1742,7 @@
       if (!copilotStatus.can_edit) {
         const wDiv = document.createElement("div");
         wDiv.className = "qa-msg qa-msg-err";
-        wDiv.innerHTML = "⚠️ 当前未开启改书模式。请使用 <code>--spec &lt;spec.json&gt; --src &lt;源码目录&gt;</code> 重新启动 <code>codebook.py serve</code>。";
+        wDiv.innerHTML = "⚠️ 当前未开启改书模式：该书目录下没有 <code>spec.json</code>。";
         msgsEl.appendChild(wDiv);
         msgsEl.scrollTop = msgsEl.scrollHeight;
         return;
@@ -1761,7 +1768,7 @@
       msgsEl.scrollTop = msgsEl.scrollHeight;
       setBusy(true);
       try {
-        const data = await runCopilotJob("/api/edit", {
+        const data = await runCopilotJob("api/edit", {
           location: locationLabel,
           context: contextText,
           messages,

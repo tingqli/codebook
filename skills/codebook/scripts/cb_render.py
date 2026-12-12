@@ -72,7 +72,10 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     file_funcs = {}
     global_funcs = {}
     for fkey, info in func_docs.items():
-        rel, ln_s = fkey.split("::")
+        rel, _, ln_s = fkey.rpartition("::")
+        if not ln_s.isdigit():
+            print(f"WARNING: func_docs key without a def line number is ignored: {fkey}")
+            continue
         ln = int(ln_s)
         bare = info["qname"].split(".")[-1]
         file_funcs.setdefault(rel, {}).setdefault(bare, []).append((ln, fkey))
@@ -487,21 +490,34 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
 
 
 
+def find_book_html(book_dir: pathlib.Path):
+    """The rendered book in books/<name>/: <name>_book.html, else *_book.html, else any *.html."""
+    named = book_dir / f"{book_dir.name}_book.html"
+    if named.is_file():
+        return named
+    cands = sorted(book_dir.glob("*_book.html")) or sorted(book_dir.glob("*.html"))
+    return cands[0] if cands else None
+
+
 def cmd_index(args):
     """Scan books/* and generate a clean GitHub Pages landing page (index.html)."""
-    books_dir = pathlib.Path(args.books_dir).resolve()
     out_path = pathlib.Path(args.out).resolve()
-    base_dir = out_path.parent
+    page, n_books = render_index_page(pathlib.Path(args.books_dir).resolve(), out_path.parent, args.title)
+    out_path.write_text(page, encoding="utf-8")
+    print(f"Generated index {out_path} ({n_books} book(s))")
+
+
+def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: str):
+    """Landing page listing books/*; hrefs are relative to base_dir. Returns (html, n_books)."""
     cards = []
     if books_dir.is_dir():
         for sub in sorted(p for p in books_dir.iterdir() if p.is_dir()):
-            htmls = sorted(sub.glob("*.html"))
-            if not htmls:
+            html_file = find_book_html(sub)
+            if html_file is None:
                 continue
-            html_file = htmls[0]
             rel_href = os.path.relpath(html_file, base_dir).replace(os.sep, "/")
             spec_file = sub / "spec.json"
-            title = sub.name
+            book_title = sub.name
             badge = "Codebook"
             desc = ""
             pills = []
@@ -509,7 +525,7 @@ def cmd_index(args):
             if spec_file.is_file():
                 try:
                     sp = json.loads(spec_file.read_text(encoding="utf-8"))
-                    title = sp.get("title") or title
+                    book_title = sp.get("title") or book_title
                     badge = sp.get("hero_badge") or badge
                     desc = re.sub(r"<[^>]+>", "", sp.get("hero_desc") or "").strip()
                     pills = sp.get("pills") or []
@@ -526,7 +542,7 @@ def cmd_index(args):
                 <span class="badge">{html.escape(badge)}</span>
                 <span class="stats">{html.escape(stats_line)}</span>
               </div>
-              <h2>{html.escape(title)}</h2>
+              <h2>{html.escape(book_title)}</h2>
               <p>{html.escape(desc[:220])}</p>
               <div class="pills">{pills_html}</div>
               <div class="card-cta">📖 开始在线阅读 →</div>
@@ -538,7 +554,7 @@ def cmd_index(args):
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>{html.escape(args.title)}</title>
+<title>{html.escape(title)}</title>
 <style>
   :root {{
     --bg: #0d1117; --bg-card: #161b22; --bg-soft: #1c2430;
@@ -592,7 +608,7 @@ def cmd_index(args):
 <div class="wrap">
   <header>
     <span class="logo">📚 CODEBOOK</span>
-    <h1>{html.escape(args.title)}</h1>
+    <h1>{html.escape(title)}</h1>
     <p class="lead">全源码内嵌、支持函数/Closure/变量悬浮注释与点击跳转、引用反查、交互式精注与图解。克隆仓库后运行 <code>codebook.py serve</code> 还可开启本机 Copilot CLI 实时问答与热更新。</p>
   </header>
   <div class="grid">
@@ -606,7 +622,6 @@ def cmd_index(args):
 </body>
 </html>
 """
-    out_path.write_text(page, encoding="utf-8")
-    print(f"Generated index {out_path} ({len(cards)} book(s))")
+    return page, len(cards)
 
 

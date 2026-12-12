@@ -98,17 +98,18 @@ Write `/tmp/codebook_spec.json` (or a small generator script that emits it) matc
 
 ## Step 4: Render & Verify
 
-Render to a git-ignored location (e.g. `debug/<name>_book.html` or `/tmp/<name>_book.html`) with `--strict`:
+Render into a books-directory layout (`<books_dir>/<name>/<name>_book.html` next to its `spec.json`; use `/tmp/codebook_books` for previews, or the repo's `books/` when publishing) with `--strict`:
 ```bash
-python3 /tmp/codebook.py render --src <target> --spec /tmp/codebook_spec.json --out <out.html> --strict
+mkdir -p /tmp/codebook_books/<name> && cp /tmp/codebook_spec.json /tmp/codebook_books/<name>/spec.json
+python3 /tmp/codebook.py render --src <target> --spec /tmp/codebook_books/<name>/spec.json --out /tmp/codebook_books/<name>/<name>_book.html --strict
 ```
 Confirm:
 - `Files: N/N` (all files embedded)
 - `missed: 0` (all inline note anchors matched)
 - `Defs` equals `inventory.total_defs`
 
-Tell the user the output HTML path and a one-line preview command with live multi-turn Copilot CLI Q&A and in-browser book editing (`--spec`):
+Tell the user the output HTML path and a one-line preview command with live multi-turn Copilot CLI Q&A and in-browser book editing (it serves every book in the directory; open `http://127.0.0.1:8080/` and pick one):
 ```bash
-python3 /tmp/codebook.py serve <out.html> --src <target> --spec /tmp/codebook_spec.json --port 8080
+python3 /tmp/codebook.py serve /tmp/codebook_books --port 8080
 ```
-(When `--spec` is passed, clicking `✏️ 写入电子书` lets Copilot update `spec.json` and automatically re-render the HTML with atomic rollback on error.)
+(A book's `spec.json` enables editing: clicking `✏️ 写入电子书` lets Copilot update it and the HTML is re-rendered automatically.)

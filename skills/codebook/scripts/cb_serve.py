@@ -1,10 +1,14 @@
 # SPDX-License-Identifier: MIT
-"""cb_serve.py — Local HTTP server for codebook with Copilot CLI Q&A,
-JSON Patch live edit and direct in-page note CRUD (/api/note).
+"""cb_serve.py — Local HTTP server for a books/ directory of codebooks with Copilot CLI
+Q&A, JSON Patch live edit and direct in-page note CRUD.
 
-Copilot calls (/api/ask, /api/edit) run as background jobs: the POST returns a
-job id at once and the page polls GET /api/job?id=..., so no HTTP request stays
-open for minutes (port forwarders / tunnel proxies drop such idle requests).
+GET / lists every books/<name>/ book; a book is opened at /<name>/<name>_book.html and
+its API lives under /<name>/api/ (the page calls relative api/... URLs). A book's
+spec.json enables editing; its .py sources are extracted from the HTML on first use.
+
+Copilot calls (api/ask, api/edit) run as background jobs: the POST returns a job id
+at once and the page polls api/job?id=..., so no HTTP request stays open for minutes
+(port forwarders / tunnel proxies drop such idle requests).
 """
 
 import argparse
@@ -23,8 +27,8 @@ import time
 import urllib.parse
 import uuid
 
-from cb_ast import collect_python_files, extract_sources_from_html
-from cb_render import _render_with_root
+from cb_ast import extract_sources_from_html
+from cb_render import _render_with_root, find_book_html, render_index_page
 
 
 def find_copilot_bin() -> str:
@@ -61,7 +65,24 @@ def _extract_json_object(text: str) -> dict:
     return json.loads(s)
 
 
-def apply_spec_ops(spec: dict, ops: list) -> int:
+def _canon_def_key(key, src_root):
+    """'rel::<def line>' for a func key; Copilot sometimes writes 'rel::func_name' instead."""
+    rel, sep, tail = (key or "").rpartition("::")
+    if not (sep and rel):
+        return None
+    if tail.isdigit():
+        return key
+    path = (src_root / rel).resolve() if src_root else None
+    if path is None or not path.is_relative_to(src_root.resolve()) or not path.is_file():
+        return None
+    def_re = re.compile(rf"\s*(?:async\s+def|def|class)\s+{re.escape(tail.rsplit('.', 1)[-1])}\b")
+    for ln, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if def_re.match(line):
+            return f"{rel}::{ln}"
+    return None
+
+
+def apply_spec_ops(spec: dict, ops: list, src_root=None) -> int:
     """Apply structured patch operations directly to spec dict in memory."""
     applied = 0
     for op in ops:
@@ -89,8 +110,9 @@ def apply_spec_ops(spec: dict, ops: list) -> int:
                     spec.setdefault("var_meta", {})[name] = e
                 applied += 1
         elif kind == "set_func_doc":
-            key = op.get("key")
-            if key and "::" in key:
+            key = _canon_def_key(op.get("key"), src_root)
+            if key:
+                op["key"] = key  # the page hot-applies the returned ops by this key
                 fd = spec.setdefault("func_docs", {}).setdefault(
                     key, {"qname": key, "kind": "def", "summary": "", "params": [], "ret": ""}
                 )
@@ -102,8 +124,9 @@ def apply_spec_ops(spec: dict, ops: list) -> int:
                     fd["params"] = op["params"]
                 applied += 1
         elif kind == "set_deep_dive":
-            key = op.get("key")
-            if key and "::" in key and op.get("html"):
+            key = _canon_def_key(op.get("key"), src_root)
+            if key and op.get("html"):
+                op["key"] = key
                 dd = spec.setdefault("func_deep_dives", {}).setdefault(
                     key, {"title": op.get("title", key), "subtitle": op.get("subtitle", ""), "html": ""}
                 )
@@ -131,52 +154,70 @@ def apply_spec_ops(spec: dict, ops: list) -> int:
     return applied
 
 
-def cmd_serve(args):
-    book_path = pathlib.Path(args.book).resolve()
-    if not book_path.is_file():
-        raise SystemExit(f"Book HTML not found: {book_path}")
-    serve_dir = book_path.parent
-    src_dir = pathlib.Path(args.src).resolve() if args.src else None
-    spec_path = pathlib.Path(args.spec).resolve() if args.spec else None
-    if spec_path is not None and not spec_path.is_file():
-        raise SystemExit(f"Spec JSON not found: {spec_path}")
-    can_edit = bool(spec_path)
-    copilot_bin = find_copilot_bin()
-    model = args.model
-    active_model = model or detect_default_model()
-    edit_lock = threading.Lock()
-    render_lock = threading.Lock()
+class Book:
+    """One served codebook (books/<name>/): rendered HTML, optional spec.json and its embedded
+    .py sources, extracted on first use for Copilot (read-only) and for re-rendering."""
 
-    # If --src is not provided, extract embedded .py sources from book_path into a temp dir
-    # so Copilot CLI always has clean read-only access to the full source tree (e.g. small_m.py).
-    tmp_src_ctx = None
-    if src_dir and src_dir.exists():
-        effective_src, all_rels = collect_python_files(src_dir, args.follow_imports)
-        src_origin = str(effective_src)
-    else:
-        tmp_src_ctx = tempfile.TemporaryDirectory(prefix="codebook_serve_src_")
-        effective_src = pathlib.Path(tmp_src_ctx.name)
-        all_rels = extract_sources_from_html(book_path, effective_src)
-        src_origin = f"extracted {len(all_rels)} files from {book_path.name}"
+    def __init__(self, name: str, html_path: pathlib.Path, spec_path):
+        self.name = name
+        self.html = html_path
+        self.spec = spec_path
+        self.edit_lock = threading.Lock()
+        self.render_lock = threading.Lock()
+        self._src_lock = threading.Lock()
+        self._tmp = None
+        self.src = None
+        self.rels: list = []
 
-    def persist_html_sync():
-        with render_lock:
-            ns = argparse.Namespace(
-                spec=str(spec_path),
-                out=str(book_path),
-                strict=False,
-                follow_imports=args.follow_imports,
-            )
-            _render_with_root(ns, effective_src, all_rels)
+    def ensure_src(self) -> pathlib.Path:
+        with self._src_lock:
+            if self.src is None:
+                self._tmp = tempfile.TemporaryDirectory(prefix="codebook_serve_src_")
+                self.rels = extract_sources_from_html(self.html, pathlib.Path(self._tmp.name))
+                self.src = pathlib.Path(self._tmp.name)
+            return self.src
 
-    def persist_html_async():
+    def persist_html_sync(self):
+        self.ensure_src()
+        with self.render_lock:
+            ns = argparse.Namespace(spec=str(self.spec), out=str(self.html), strict=False)
+            _render_with_root(ns, self.src, self.rels)
+
+    def persist_html_async(self):
         def _run():
             try:
-                persist_html_sync()
+                self.persist_html_sync()
             except Exception as exc:
                 sys.stderr.write(f"[codebook] background render failed: {exc}\n")
 
         threading.Thread(target=_run, daemon=True).start()
+
+    def cleanup(self):
+        if self._tmp is not None:
+            self._tmp.cleanup()
+
+
+def cmd_serve(args):
+    root = pathlib.Path(args.books_dir).resolve()
+    if not root.is_dir():
+        raise SystemExit(f"serve 需要 books 目录（books/<name>/<name>_book.html + spec.json），不是：{root}")
+    copilot_bin = find_copilot_bin()
+    model = args.model
+    active_model = model or detect_default_model()
+    books: dict = {}
+    books_lock = threading.Lock()
+
+    def get_book(name: str):
+        """The book in root/<name>/ (looked up on demand, so new books appear without restart)."""
+        with books_lock:
+            if name not in books:
+                sub = (root / name).resolve()
+                html_file = find_book_html(sub) if sub.parent == root and sub.is_dir() else None
+                if html_file is None:
+                    return None
+                spec_file = sub / "spec.json"
+                books[name] = Book(name, html_file, spec_file if spec_file.is_file() else None)
+            return books[name]
 
     ASK_TIMEOUT, EDIT_TIMEOUT, JOB_TTL = 600, 300, 1800
     jobs: dict = {}
@@ -207,7 +248,8 @@ def cmd_serve(args):
         threading.Thread(target=_run, daemon=True).start()
         return jid
 
-    def run_copilot(prompt: str, timeout: int) -> subprocess.CompletedProcess:
+    def run_copilot(book: Book, prompt: str, timeout: int) -> subprocess.CompletedProcess:
+        src = str(book.ensure_src())
         # Prompt goes through stdin: long multi-turn histories can exceed the 128 KB argv limit.
         cmd = [
             copilot_bin, "-s",
@@ -215,14 +257,14 @@ def cmd_serve(args):
             "--allow-tool=read",
             "--deny-tool=write",
             "--deny-tool=shell",
-            "--add-dir", str(effective_src),
+            "--add-dir", src,
         ]
         if model:
             cmd += ["--model", model]
-        return subprocess.run(cmd, input=prompt, cwd=str(effective_src), capture_output=True, text=True, timeout=timeout)
+        return subprocess.run(cmd, input=prompt, cwd=src, capture_output=True, text=True, timeout=timeout)
 
-    def ask_job(prompt: str) -> dict:
-        proc = run_copilot(prompt, ASK_TIMEOUT)
+    def ask_job(book: Book, prompt: str) -> dict:
+        proc = run_copilot(book, prompt, ASK_TIMEOUT)
         reply = (proc.stdout or "").strip()
         err = (proc.stderr or "").strip()
         if proc.returncode != 0 or not reply:
@@ -232,9 +274,9 @@ def cmd_serve(args):
             return {"ok": False, "error": msg[:600]}
         return {"ok": True, "reply": reply}
 
-    def edit_job(prompt: str) -> dict:
+    def edit_job(book: Book, prompt: str) -> dict:
         # The Copilot call runs without edit_lock so /api/note stays responsive meanwhile.
-        proc = run_copilot(prompt, EDIT_TIMEOUT)
+        proc = run_copilot(book, prompt, EDIT_TIMEOUT)
         raw_out = (proc.stdout or "").strip()
         err = (proc.stderr or "").strip()
         if proc.returncode != 0 or not raw_out:
@@ -245,18 +287,20 @@ def cmd_serve(args):
             summary = patch.get("summary") or "已完成热更新。"
         except Exception as pexc:
             return {"ok": False, "error": f"未能解析 Copilot 返回的 JSON Patch：{pexc} | 原始输出：{raw_out[:240]}"}
-        with edit_lock:
-            spec_obj = json.loads(spec_path.read_bytes().decode("utf-8"))
-            applied = apply_spec_ops(spec_obj, ops)
+        with book.edit_lock:
+            spec_obj = json.loads(book.spec.read_bytes().decode("utf-8"))
+            applied = apply_spec_ops(spec_obj, ops, book.ensure_src())
             if applied == 0:
                 return {"ok": True, "updated": False, "ops": [], "reply": summary + "（未产生实际变更）"}
-            spec_path.write_text(json.dumps(spec_obj, ensure_ascii=False), encoding="utf-8")
-            persist_html_async()
+            book.spec.write_text(json.dumps(spec_obj, ensure_ascii=False), encoding="utf-8")
+            book.persist_html_async()
         return {"ok": True, "updated": True, "ops": ops, "reply": summary}
 
-    def build_prompt(location: str, context: str, messages: list) -> str:
+    def build_prompt(book: Book, location: str, context: str, messages: list) -> str:
+        src = book.ensure_src()
+        examples = "、".join(f"`{r}`" for r in book.rels[:3])
         src_hint = (
-            f"所有完整原始 `.py` 源码均已就绪在当前工作目录 `{effective_src}` 下（如 `small_m.py`、`mega.py`、`comm.py` 等），"
+            f"所有完整原始 `.py` 源码均已就绪在当前工作目录 `{src}` 下（如 {examples} 等），"
             "你已获授权以**只读方式**直接读取该目录下任意源码文件，不要声称读不到源码；"
         )
         parts = [
@@ -309,25 +353,41 @@ def cmd_serve(args):
             self.end_headers()
             self.wfile.write(raw)
 
+        def _send_bytes(self, data: bytes, ctype: str):
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _route(self, path: str):
+            """(book, api): the book of a /<name>/... URL and its /api/... sub-path (None = static)."""
+            name, _, rest = path.lstrip("/").partition("/")
+            book = get_book(urllib.parse.unquote(name)) if name else None
+            return book, ("/" + rest if book is not None and rest.startswith("api/") else None)
+
         def do_GET(self):
             parsed = urllib.parse.urlparse(self.path)
-            if parsed.path == "/api/status":
+            book, api = self._route(parsed.path)
+            if api == "/api/status":
                 ok = bool(copilot_bin)
+                can_edit = book.spec is not None
                 reason = "" if ok else "本机未找到 copilot CLI，请运行 curl -fsSL https://gh.io/copilot-install | bash 安装后执行 copilot 并 /login。"
                 self._send_json(200, {
                     "available": ok,
-                    "can_edit": bool(ok and can_edit),
-                    "can_note_edit": bool(can_edit),
+                    "can_edit": ok and can_edit,
+                    "can_note_edit": can_edit,
                     "backend": "copilot-cli",
                     "copilot_bin": copilot_bin,
                     "model": active_model,
-                    "src": str(effective_src),
-                    "spec": str(spec_path) if spec_path else "",
+                    "src": str(book.ensure_src()),
+                    "spec": str(book.spec or ""),
                     "reason": reason,
                 })
                 return
 
-            if parsed.path == "/api/job":
+            if api == "/api/job":
                 jid = (urllib.parse.parse_qs(parsed.query).get("id") or [""])[0]
                 with jobs_lock:
                     job = dict(jobs[jid]) if jid in jobs else None
@@ -340,39 +400,46 @@ def cmd_serve(args):
                     self._send_json(200, dict(job["payload"], status="done", elapsed=int(job["t1"] - job["t0"])))
                 return
 
-            if parsed.path in ("/", "", f"/{book_path.name}"):
-                target = book_path
+            rel = urllib.parse.unquote(parsed.path.lstrip("/"))
+            if rel == "":
+                page, _ = render_index_page(root, root, "codebook")
+                self._send_bytes(page.encode("utf-8"), "text/html; charset=utf-8")
+                return
+            if book is not None and rel.rstrip("/") == book.name:
+                if not rel.endswith("/"):
+                    # The page calls relative api/... URLs, so a book must be opened under /<name>/.
+                    self.send_response(301)
+                    self.send_header("Location", parsed.path + "/")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                target = book.html
             else:
-                rel = urllib.parse.unquote(parsed.path.lstrip("/"))
-                cand = (serve_dir / rel).resolve()
-                if not str(cand).startswith(str(serve_dir)) or not cand.is_file():
+                target = (root / rel).resolve()
+                if not target.is_relative_to(root) or not target.is_file():
                     self.send_error(404, "Not Found")
                     return
-                target = cand
-            data = target.read_bytes()
             ctype, _ = mimetypes.guess_type(str(target))
-            self.send_response(200)
-            self.send_header("Content-Type", (ctype or "application/octet-stream") + ("; charset=utf-8" if (ctype or "").startswith("text/") else ""))
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(data)
+            self._send_bytes(target.read_bytes(), (ctype or "application/octet-stream") + ("; charset=utf-8" if (ctype or "").startswith("text/") else ""))
 
         def do_POST(self):
             parsed = urllib.parse.urlparse(self.path)
-            if parsed.path not in ("/api/ask", "/api/edit", "/api/note"):
+            book, api = self._route(parsed.path)
+            if api not in ("/api/ask", "/api/edit", "/api/note"):
                 self.send_error(404, "Not Found")
                 return
-            if parsed.path == "/api/note":
-                if not can_edit:
-                    self._send_json(400, {"ok": False, "error": "未开启编辑模式（需在 serve 时传入 --spec）。"})
+            spec_path = book.spec
+            no_spec_msg = "未开启编辑：该书目录下没有 spec.json。"
+            if api == "/api/note":
+                if spec_path is None:
+                    self._send_json(400, {"ok": False, "error": no_spec_msg})
                     return
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
                     body = json.loads(self.rfile.read(length).decode("utf-8"))
                     action = body.get("action")
                     rel = body.get("file", "")
-                    with edit_lock:
+                    with book.edit_lock:
                         orig_bytes = spec_path.read_bytes()
                         spec_obj = json.loads(orig_bytes.decode("utf-8"))
                         changed = False
@@ -440,7 +507,7 @@ def cmd_serve(args):
                             self._send_json(404, {"ok": False, "error": "未找到目标精注条目"})
                             return
                         spec_path.write_text(json.dumps(spec_obj, ensure_ascii=False), encoding="utf-8")
-                        persist_html_sync()
+                        book.persist_html_sync()
                         self._send_json(200, {"ok": True, "summary": summary})
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
@@ -455,30 +522,28 @@ def cmd_serve(args):
                 length = int(self.headers.get("Content-Length", "0"))
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
 
-                if parsed.path == "/api/ask":
+                if api == "/api/ask":
                     messages = body.get("messages") or []
                     if not messages:
                         self._send_json(400, {"ok": False, "error": "问题不能为空"})
                         return
-                    prompt = build_prompt(body.get("location", ""), body.get("context", ""), messages)
-                    self._send_json(202, {"ok": True, "job": start_job("ask", lambda: ask_job(prompt))})
+                    prompt = build_prompt(book, body.get("location", ""), body.get("context", ""), messages)
+                    self._send_json(202, {"ok": True, "job": start_job("ask", lambda: ask_job(book, prompt))})
                     return
 
                 # /api/edit — single-turn JSON Patch job; the page hot-applies the returned ops
-                if not can_edit:
-                    self._send_json(400, {
-                        "ok": False,
-                        "error": "未开启改书模式：请在启动 serve 时传入 --spec <spec.json>。",
-                    })
+                if spec_path is None:
+                    self._send_json(400, {"ok": False, "error": no_spec_msg})
                     return
                 instruction = (body.get("instruction") or "").strip()
                 if not instruction:
                     self._send_json(400, {"ok": False, "error": "修改指令不能为空"})
                     return
-                with edit_lock:
+                book.ensure_src()
+                with book.edit_lock:
                     spec_obj = json.loads(spec_path.read_bytes().decode("utf-8"))
                 spec_meta = {
-                    "files": all_rels,
+                    "files": book.rels,
                     "chapters": [f"{c['id']}({c['title']})" for c in (spec_obj.get("chapters") or [])],
                 }
                 prompt = build_edit_prompt(
@@ -488,7 +553,7 @@ def cmd_serve(args):
                     instruction,
                     spec_meta,
                 )
-                self._send_json(202, {"ok": True, "job": start_job("edit", lambda: edit_job(prompt))})
+                self._send_json(202, {"ok": True, "job": start_job("edit", lambda: edit_job(book, prompt))})
             except Exception as exc:
                 self._send_json(500, {"ok": False, "error": str(exc)})
 
@@ -498,18 +563,19 @@ def cmd_serve(args):
                 sys.stderr.write(f"[codebook] {fmt % margs}\n")
 
     server = http.server.ThreadingHTTPServer((args.host, args.port), Handler)
+    base = f"http://{args.host}:{args.port}"
     status_str = f"copilot CLI ready ({copilot_bin})" if copilot_bin else "WARNING: copilot CLI not found (Q&A will show setup hint)"
-    edit_str = f"ENABLED ({spec_path})" if (copilot_bin and can_edit) else "disabled (pass --spec to enable)"
-    print(f"Serving {book_path.name} at http://{args.host}:{args.port}/{book_path.name}")
+    found = [b for b in (get_book(p.name) for p in sorted(root.iterdir()) if p.is_dir()) if b is not None]
+    print(f"Serving {len(found)} book(s) from {root} at {base}/ (pick one on the index page)")
+    for b in found:
+        print(f"  - {base}/{b.name}/{b.html.name}  [{'editable (spec.json)' if b.spec else 'read-only (no spec.json)'}]")
     print(f"Q&A backend: {status_str}")
-    print(f"Source tree: {src_origin}")
-    print(f"Live edit:   {edit_str}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:
-        if tmp_src_ctx is not None:
-            tmp_src_ctx.cleanup()
+        for b in list(books.values()):
+            b.cleanup()
 
 

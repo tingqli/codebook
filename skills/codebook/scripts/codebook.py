@@ -7,7 +7,7 @@ build the GitHub Pages index.
 Subcommands:
   inventory <target> [--out FILE] [--follow-imports]
   render    --src <target>|--from-html <book.html> --spec <spec.json> --out <book.html> [--strict]
-  serve     <book.html> [--src <target>] [--spec <spec.json>] [--port 8080]
+  serve     [books_dir] [--port 8080]     (default books/; pick a book on the index page)
   index     [--books-dir books] [--out index.html] [--title codebook]
 """
 
@@ -43,11 +43,8 @@ def main():
     p_ren.add_argument("--strict", action="store_true", help="Fail if any file or inline note anchor is missed")
     p_ren.set_defaults(func=cmd_render)
 
-    p_srv = sub.add_parser("serve", help="Serve an HTML codebook with live Q&A and note editing")
-    p_srv.add_argument("book", help="Path to rendered codebook .html")
-    p_srv.add_argument("--src", help="Optional source directory or entry .py file (enables cross-file read-only Q&A)")
-    p_srv.add_argument("--spec", help="Optional spec.json to enable live note editing and Copilot patching")
-    p_srv.add_argument("--follow-imports", action="store_true")
+    p_srv = sub.add_parser("serve", help="Serve a books directory with live Q&A and note editing (pick a book in the browser)")
+    p_srv.add_argument("books_dir", nargs="?", default="books", help="Directory of books/<name>/ (<name>_book.html + spec.json); default: books")
     p_srv.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     p_srv.add_argument("--port", type=int, default=8080, help="Bind port (default: 8080)")
     p_srv.add_argument("--model", default="", help="Optional --model passed to copilot CLI")

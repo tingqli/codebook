@@ -24,11 +24,8 @@
 git clone https://github.com/tingqli/codebook.git
 cd codebook
 
-# 启动本地服务（默认 http://127.0.0.1:8080）
-python3 skills/codebook/scripts/codebook.py serve \
-  books/mega_moe_gfx942/mega_moe_gfx942_book.html \
-  --spec books/mega_moe_gfx942/spec.json \
-  --port 8080
+# 启动本地服务（默认 http://127.0.0.1:8080），打开后在书架页任选一本阅读/编辑
+python3 skills/codebook/scripts/codebook.py serve books --port 8080
 ```
 
 > **开启实时问答前置条件**（一次性）：安装并登录本机 [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli)：
@@ -36,7 +33,7 @@ python3 skills/codebook/scripts/codebook.py serve \
 > curl -fsSL https://gh.io/copilot-install | bash
 > copilot   # 进入后输入 /login 完成授权
 > ```
-> 如需指定模型，可在 `serve` 后追加 `--model <模型名>`；如果本机也有原始源码目录，可追加 `--src <源码路径>`。
+> 如需指定模型，可在 `serve` 后追加 `--model <模型名>`。`serve` 按 `books/<name>/<name>_book.html` + `spec.json` 识别每本书，有 `spec.json` 的书即可在网页中编辑。
 
 修改满意后，直接提交并推送即可同步到其他电脑与 GitHub Pages：
 ```bash

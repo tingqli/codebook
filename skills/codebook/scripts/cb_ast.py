@@ -523,15 +523,18 @@ def extract_sources_from_html(html_path: pathlib.Path, dst_dir: pathlib.Path) ->
     deep_pill_re = re.compile(r'<span class="deep-pill"[^>]*>.*?</span>')
     tag_re = re.compile(r'<[^>]+>')
     rels = []
+    root = dst_dir.resolve()
     for cm in cell_re.finditer(text):
         rel = html.unescape(cm.group(1)).strip()
+        out_f = (root / rel).resolve()
+        if not out_f.is_relative_to(root):
+            continue  # a crafted src-path must never write outside dst_dir
         body = cm.group(2)
         lines = []
         for lm in line_re.finditer(body):
             raw = deep_pill_re.sub("", lm.group(1))
             plain = tag_re.sub("", raw)
             lines.append("" if plain == "&nbsp;" else html.unescape(plain))
-        out_f = dst_dir / rel
         out_f.parent.mkdir(parents=True, exist_ok=True)
         out_f.write_text("\n".join(lines) + "\n", encoding="utf-8")
         rels.append(rel)
