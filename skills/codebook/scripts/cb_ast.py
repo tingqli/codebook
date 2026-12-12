@@ -21,7 +21,10 @@ PY_KEYWORDS = {
 
 TOKEN_RE = re.compile(
     r'(?P<comment>#[^\n]*)'
-    r'|(?P<string>(?:[furbFURB]*)(?:"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'))'
+    r'|(?P<string>(?:[furbFURB]*)(?:"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?!"")(?:\\.|[^"\\\n])*"|\'(?!\'\')(?:\\.|[^\'\\\n])*\'))'
+    # A triple quote not closed on this line: the string runs to the end of the line
+    # (the renderer carries it over to the following lines).
+    r'|(?P<string_open>(?:[furbFURB]*)(?:"""|\'\'\')[\s\S]*)'
     r'|(?P<decorator>@[A-Za-z_][A-Za-z0-9_\.]*)'
     r'|(?P<number>\b(?:0x[0-9a-fA-F_]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b)'
     r'|(?P<ident>\b[A-Za-z_][A-Za-z0-9_]*\b)'

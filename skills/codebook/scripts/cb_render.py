@@ -30,6 +30,19 @@ def load_html_template() -> str:
     return shell.replace("__BOOK_CSS__", css).replace("__BOOK_JS__", js)
 
 
+def _triple_close(line: str, q: str) -> int:
+    """Index just past the first unescaped closing triple quote q in line, or -1."""
+    i = 0
+    while (j := line.find(q, i)) >= 0:
+        k = j
+        while k > 0 and line[k - 1] == "\\":
+            k -= 1
+        if (j - k) % 2 == 0:
+            return j + 3
+        i = j + 1
+    return -1
+
+
 def cmd_render(args):
     tmp_ctx = None
     if args.src:
@@ -152,6 +165,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     func_refs_seen = set()
 
     def highlight_line(line, rel_path, lineno, func_key):
+        """Returns (html, open_q): open_q is the triple quote left open at the end of the line."""
         file_ovr = file_var_overrides.get(rel_path, {})
         def_span = None
         if func_key:
@@ -160,6 +174,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 def_span = dm.span(3)
         out = []
         pos = 0
+        open_q = None
         n_line = len(line)
         for m in TOKEN_RE.finditer(line):
             if m.start() > pos:
@@ -174,6 +189,9 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 out.append(f'<span class="cm">{txt}</span>')
             elif kind == "string":
                 out.append(f'<span class="str">{txt}</span>')
+            elif kind == "string_open":
+                out.append(f'<span class="str">{txt}</span>')
+                open_q = raw_tok.lstrip("furbFURB")[:3]
             elif kind == "decorator":
                 out.append(f'<span class="dec">{txt}</span>')
             elif kind == "number":
@@ -229,7 +247,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             pos = m.end()
         if pos < len(line):
             out.append(html.escape(line[pos:]))
-        return "".join(out)
+        return "".join(out), open_q
 
     _note_ref_re = re.compile(r"\[\[([^\[\]]+)\]\]")
     short_notes = {}
@@ -309,6 +327,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         fslug = slug(rel_path)
         func_cnt = 0
         rows_html = []
+        open_q = None  # triple quote of a string still open from earlier lines
         for i, line in enumerate(lines, start=1):
             loc_idx = 0
             fkey = f"{rel_path}::{i}"
@@ -316,7 +335,16 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             has_deep = fkey in func_deep_dives
             if has_func:
                 func_cnt += 1
-            hl = highlight_line(line, rel_path, i, fkey if has_func else "") or "&nbsp;"
+            if open_q:
+                close = _triple_close(line, open_q)
+                if close < 0:
+                    hl = f'<span class="str">{html.escape(line)}</span>' if line else ""
+                else:
+                    rest_hl, open_q = highlight_line(line[close:], rel_path, i, "")
+                    hl = f'<span class="str">{html.escape(line[:close])}</span>' + rest_hl
+            else:
+                hl, open_q = highlight_line(line, rel_path, i, fkey if has_func else "")
+            hl = hl or "&nbsp;"
             fbadge = (
                 f'<span class="fdoc-pin ftok" data-f="{html.escape(fkey)}">ƒ</span>'
                 if has_func
