@@ -662,7 +662,7 @@
     if (it.hideTimer) clearTimeout(it.hideTimer);
     it.hideTimer = setTimeout(() => closePopFrom(fromLevel, false), 140);
   }
-  function openFloatPopover(triggerEl, nid, pin = false) {
+  function openFloatPopover(triggerEl, nid, pin = false, tip = false) {
     const note = SHORT_NOTES[nid];
     if (!note) return null;
     const level = Math.min(2, popoverLevelOf(triggerEl));
@@ -682,7 +682,7 @@
     const [ntitle, nbody, nloc, _nopts, _nneedle, locStr] = note;
     const locDisp = nloc ? nloc.replace("::", ":L") : "";
     const pop = document.createElement("div");
-    pop.className = "note-popover" + (pin ? " pinned" : "");
+    pop.className = "note-popover" + (pin ? " pinned" : "") + (tip ? " np-tip" : "");
     pop.dataset.level = String(level);
     pop.style.zIndex = String(9920 + level * 10);
     pop.innerHTML = `
@@ -695,18 +695,24 @@
           ${locStr ? `<button class="np-btn" data-copy-ref="${escHtml(locStr)}" title="复制引用 [[${escHtml(locStr)}]]">🔗</button>` : ""}
           <button class="np-btn nb-edit-only" data-edit-note="${escHtml(nid)}" title="编辑此精注">✏️</button>
           <button class="np-btn nb-tool-del nb-edit-only" data-del-note="${escHtml(nid)}" title="删除此精注">🗑</button>
-          <button class="np-btn np-pin${pin ? " on" : ""}" title="固定/取消固定">📌</button>
-          <button class="np-btn np-close" title="关闭">✕</button>
+          ${tip ? "" : `<button class="np-btn np-pin${pin ? " on" : ""}" title="固定/取消固定">📌</button>
+          <button class="np-btn np-close" title="关闭">✕</button>`}
         </div>
       </div>
       <div class="np-body">${compileNoteRefsJS(nbody)}</div>
-      ${nloc ? `<div class="np-foot" data-jump="${escHtml(nloc)}">↵ 点击跳转到源码 · ${escHtml(locDisp)}</div>` : ""}`;
+      ${nloc && !tip ? `<div class="np-foot" data-jump="${escHtml(nloc)}">↵ 点击跳转到源码 · ${escHtml(locDisp)}</div>` : ""}`;
     linkifySymbols(pop.querySelector(".np-body"), nloc ? nloc.split("::")[0] : "");
     document.body.appendChild(pop);
     const rect = triggerEl.getBoundingClientRect();
     const pw = pop.offsetWidth, ph = pop.offsetHeight;
     let x = level === 0 ? rect.left : rect.right + 10;
     let y = level === 0 ? rect.bottom + 6 : rect.top - 8;
+    if (tip) {
+      // Above-right of the pill, just touching its right end so the pointer can move in.
+      x = rect.right - 16;
+      y = rect.top - ph - 4;
+      if (y < 12) y = rect.bottom + 4;
+    }
     if (x + pw > window.innerWidth - 12) x = Math.max(12, window.innerWidth - pw - 12);
     if (y + ph > window.innerHeight - 12) y = Math.max(12, rect.top - ph - 6);
     pop.style.left = x + "px";
@@ -763,11 +769,21 @@
       jumpToTarget(note[2], refPill);
     }
   }
+  // Notes without explicit display/trigger/click options pick a display by content: image-free
+  // ones are a hover tip above-right of the pill (not pinnable), ones with SVG/img the card below.
+  function noteDisplay(npill, note) {
+    const o = note[3] || {};
+    const explicit = npill.dataset.display || o.display;
+    if (explicit) return explicit;
+    if (npill.dataset.trigger || npill.dataset.click || o.trigger || o.click) return "below";
+    return /<(svg|img)\b/i.test(note[1] || "") ? "below" : "tip";
+  }
   function handleNotePillClick(npill) {
     const nid = npill.dataset.note;
     const note = SHORT_NOTES[nid];
     if (!note || !(note[1] && note[1].trim())) return;
-    const disp = npill.dataset.display || (note[3] && note[3].display) || "below";
+    const disp = noteDisplay(npill, note);
+    if (disp === "tip") return;  // hover tips are not pinnable
     const trig = npill.dataset.trigger || (note[3] && note[3].trigger) || "both";
     const clk = npill.dataset.click || (note[3] && note[3].click) || "pin";
     if (trig === "hover" || clk === "none") return;
@@ -990,7 +1006,7 @@
     const lc = lineEl.querySelector(".lc");
     const lineText = (lc ? lc.textContent : "").trim();
     const curOpts = (existing && existing[3]) || {};
-    const curDisp = curOpts.display === "float" ? "float" : "below";
+    const curDisp = ["below", "float"].includes(curOpts.display) ? curOpts.display : "auto";
     const curTrig = curOpts.trigger || "both";
     const curClick = curOpts.click || "pin";
 
@@ -1018,6 +1034,7 @@
       ${isDeep ? "" : `<div class="ne-row" style="margin-top:6px;">
         <span class="ne-lbl">显示</span>
         <select class="ne-select ne-disp">
+          <option value="auto">自动：无图→右上方悬浮提示，含图→下方卡片</option>
           <option value="below">行尾胶囊 → 下方卡片</option>
           <option value="float">行尾胶囊 → 暗色浮窗</option>
         </select>
@@ -1156,7 +1173,7 @@
       const newBody = getBodyHtml();
       if (!newTitle) { showToast("标题不能为空", true); titleIn.focus(); return; }
       const opts = {};
-      if (dispSel && dispSel.value !== "below") opts.display = dispSel.value;
+      if (dispSel && dispSel.value !== "auto") opts.display = dispSel.value;
       if (trigSel && trigSel.value !== "both") opts.trigger = trigSel.value;
       if (clickSel && clickSel.value !== "pin") opts.click = clickSel.value;
 
@@ -1352,10 +1369,10 @@
       const note = SHORT_NOTES[npill.dataset.note];
       if (note && note[1] && note[1].trim()) {
         if (!suppressPopup) {
-          const disp = npill.dataset.display || (note[3] && note[3].display) || "below";
+          const disp = noteDisplay(npill, note);
           const trig = npill.dataset.trigger || (note[3] && note[3].trigger) || "both";
           if (trig === "click") return;
-          if (disp === "float") openFloatPopover(npill, npill.dataset.note, false);
+          if (disp === "float" || disp === "tip") openFloatPopover(npill, npill.dataset.note, false, disp === "tip");
           else previewNoteBox(npill);
         }
         return;
@@ -1415,7 +1432,12 @@
     if (activeTok && tip.style.display === "block") moveTip(e);
   });
   document.addEventListener("mouseout", e => {
-    const leftRef = e.target.closest && e.target.closest(".ref-pill[data-ref-note], .note-pill[data-display='float']");
+    let leftRef = e.target.closest && e.target.closest(".ref-pill[data-ref-note]");
+    if (!leftRef) {
+      const np = e.target.closest && e.target.closest(".note-pill[data-note]");
+      const nn = np && SHORT_NOTES[np.dataset.note];
+      if (nn && ["float", "tip"].includes(noteDisplay(np, nn))) leftRef = np;
+    }
     if (leftRef) {
       const rt = e.relatedTarget;
       const lvl = Math.min(2, popoverLevelOf(leftRef));
