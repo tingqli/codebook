@@ -16,29 +16,77 @@
   const tocCh = document.getElementById("toc-ch"), tocFl = document.getElementById("toc-fl");
   tabCh.onclick = () => { tabCh.classList.add("active"); tabFl.classList.remove("active"); tocCh.classList.remove("hidden"); tocFl.classList.add("hidden"); };
   tabFl.onclick = () => { tabFl.classList.add("active"); tabCh.classList.remove("active"); tocFl.classList.remove("hidden"); tocCh.classList.add("hidden"); };
-  // 收起/展开目录: the sidebar folds to a rail (click it or the toggle to reopen); the choice
-  // is remembered across books and applied before the first slide can show
+  // 目录: a docked sidebar on wide screens, a panel over the page on narrow ones; closed, it is the
+  // square #toc-btn. The wide-screen choice is remembered across books and applied before the first
+  // slide can show; on narrow screens the panel starts closed and closes again once a link is picked.
   (function initSideToggle() {
-    const btn = document.getElementById("side-toggle"), side = document.querySelector("aside.sidebar");
-    if (!btn || !side) return;
+    const btn = document.getElementById("side-toggle"), tocBtn = document.getElementById("toc-btn");
+    const side = document.querySelector("aside.sidebar"), backdrop = document.getElementById("toc-backdrop");
+    if (!btn || !tocBtn || !side || !backdrop) return;
     const KEY = "codebook:sidebar-collapsed";
-    const set = collapsed => {
+    const narrow = window.matchMedia("(max-width: 1020px)");
+    let wideCollapsed = false, narrowOpen = false;
+    try { wideCollapsed = localStorage.getItem(KEY) === "1"; } catch (_) {}
+    const apply = () => {
+      const collapsed = narrow.matches ? !narrowOpen : wideCollapsed;
       document.body.classList.toggle("side-collapsed", collapsed);
-      btn.title = collapsed ? "展开目录" : "收起目录";
       btn.setAttribute("aria-expanded", String(!collapsed));
+      tocBtn.setAttribute("aria-expanded", String(!collapsed));
     };
-    const toggle = collapsed => {
-      set(collapsed);
-      try { localStorage.setItem(KEY, collapsed ? "1" : "0"); } catch (_) {}
+    const setOpen = open => {
+      if (narrow.matches) narrowOpen = open;
+      else {
+        wideCollapsed = !open;
+        try { localStorage.setItem(KEY, open ? "0" : "1"); } catch (_) {}
+      }
+      apply();
     };
-    let saved = false;
-    try { saved = localStorage.getItem(KEY) === "1"; } catch (_) {}
     document.body.classList.add("side-init");
-    set(saved);
+    apply();
     requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove("side-init")));
-    btn.addEventListener("click", e => { e.stopPropagation(); toggle(!document.body.classList.contains("side-collapsed")); });
-    side.addEventListener("click", () => { if (document.body.classList.contains("side-collapsed")) toggle(false); });
+    btn.addEventListener("click", () => setOpen(false));
+    tocBtn.addEventListener("click", () => setOpen(true));
+    backdrop.addEventListener("click", () => setOpen(false));
+    side.addEventListener("click", e => { if (narrow.matches && e.target.closest("nav.toc a")) setOpen(false); });
+    const onWidth = () => { narrowOpen = false; apply(); };
+    if (narrow.addEventListener) narrow.addEventListener("change", onWidth);
+    else if (narrow.addListener) narrow.addListener(onWidth);
   })();
+  // position: fixed pins to the layout viewport, which pinch-zoom (and, on phones, content wider than
+  // the screen) leaves partly off screen. #cb-vv holds the floating controls (目录, 返回上一处) and the
+  // popups, and is kept on the visual viewport, counter-scaled so they keep their screen size.
+  (function initVisualViewport() {
+    const layer = document.getElementById("cb-vv"), vv = window.visualViewport;
+    if (!layer || !vv) return;
+    let placed = "";
+    function place() {
+      const s = vv.scale, key = `${vv.offsetLeft},${vv.offsetTop},${vv.width},${vv.height},${s}`;
+      if (key === placed) return;
+      placed = key;
+      layer.style.width = vv.width * s + "px";
+      layer.style.height = vv.height * s + "px";
+      layer.style.transform = `translate(${vv.offsetLeft}px, ${vv.offsetTop}px) scale(${1 / s})`;
+    }
+    vv.addEventListener("resize", place);
+    vv.addEventListener("scroll", place);
+    window.addEventListener("scroll", place, { passive: true });
+    place();
+  })();
+  // Popups are placed in #cb-vv px (screen px of the visual viewport); getBoundingClientRect() and
+  // clientX/Y are layout-viewport px.
+  const vvLayer = document.getElementById("cb-vv");
+  function vvPoint(x, y) {
+    const v = window.visualViewport;
+    return v ? [(x - v.offsetLeft) * v.scale, (y - v.offsetTop) * v.scale] : [x, y];
+  }
+  function vvRect(el) {
+    const r = el.getBoundingClientRect(), [left, top] = vvPoint(r.left, r.top), [right, bottom] = vvPoint(r.right, r.bottom);
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  }
+  function vvSize() {
+    const v = window.visualViewport;
+    return v ? [v.width * v.scale, v.height * v.scale] : [window.innerWidth, window.innerHeight];
+  }
   function openFile(id) {
     const el = document.getElementById(id);
     if (!el) return;
@@ -244,25 +292,29 @@
   });
   const tip = document.getElementById("var-tooltip");
   let activeTok = null;
+  // The last pointer was a finger: the hover handlers skip its mouse events (see "Touch" below).
+  let touchInput = false;
+  for (const t of ["pointerover", "pointerdown"]) document.addEventListener(t, e => { touchInput = e.pointerType === "touch"; }, true);
+  const tapWord = () => (touchInput ? "再点一次" : "点击");
   // Like the note-capsule tips: above-right of the symbol, below it when there is no room
   // above, beside it when it fits neither; it stays put while the mouse moves.
   function placeTip(anchor) {
-    const r = anchor.getBoundingClientRect(), tw = tip.offsetWidth, th = tip.offsetHeight, m = 12;
+    const r = vvRect(anchor), [vw, vh] = vvSize(), tw = tip.offsetWidth, th = tip.offsetHeight, m = 12;
     let x = r.right - 6, y = r.top - th - 6;
     if (y < m) {
       y = r.bottom + 6;
-      if (y + th > window.innerHeight - m) {
+      if (y + th > vh - m) {
         x = r.right + 10;
-        y = Math.min(r.top + r.height / 2 - th / 2, window.innerHeight - th - m);
+        y = Math.min(r.top + r.height / 2 - th / 2, vh - th - m);
       }
     }
-    tip.style.left = Math.max(m, Math.min(x, window.innerWidth - tw - m)) + "px";
+    tip.style.left = Math.max(m, Math.min(x, vw - tw - m)) + "px";
     tip.style.top = Math.max(m, y) + "px";
   }
   document.addEventListener("scroll", () => { if (activeTok && tip.style.display === "block") placeTip(activeTok); }, { capture: true, passive: true });
   function showVarTip(tok) {
     const key = tok.dataset.v, meta = VAR_META[key];
-    if (!meta) return;
+    if (!meta) return false;
     let [vtype, vshape, vdesc, svgKey, assignExpr, scopeTag] = meta;
     const disp = key.includes("::") ? key.split("::")[1] : key;
     if (!assignExpr && tok.dataset.def) {
@@ -283,20 +335,21 @@
     if (svgKey && LAYOUT_SVGS[svgKey]) h += `<div class="vt-svg">${LAYOUT_SVGS[svgKey]}</div>`;
     if (tok.dataset.def) {
       const [dr, dl] = tok.dataset.def.split("::");
-      h += `<div class="vt-jump-hint">↵ 点击跳转到定义 · ${escHtml(dr)}:L${dl}</div>`;
+      h += `<div class="vt-jump-hint">↵ ${tapWord()}跳转到定义 · ${escHtml(dr)}:L${dl}</div>`;
     }
     tip.innerHTML = h; tip.style.display = "block"; placeTip(tok);
+    return true;
   }
   function showFuncTip(tok) {
     if (tok.dataset.mod) {
       const rel = tok.dataset.mod, summary = MOD_DOCS[rel];
-      if (!summary) return;
+      if (!summary) return false;
       tip.className = "mod-tip";
       tip.innerHTML = `<div class="vt-head"><span class="vt-name">📄 ${escHtml(rel)}</span><span class="vt-badge vt-shape">模块中文说明</span></div><div class="vt-desc">${escHtml(summary)}</div>`;
-      tip.style.display = "block"; placeTip(tok); return;
+      tip.style.display = "block"; placeTip(tok); return true;
     }
     const fkey = tok.dataset.f, info = FUNC_DOCS[fkey];
-    if (!info) return;
+    if (!info) return false;
     const [rel, ln] = fkey.split("::");
     tip.className = "func-tip";
     let h = `<div class="vt-head"><span class="vt-name">${escHtml(info.qname)}</span><span class="vt-badge">${escHtml(info.kind || "def")}</span><span class="vt-badge vt-shape">${escHtml(rel)}:L${ln}</span></div><div class="vt-desc">${escHtml(info.summary)}</div>`;
@@ -308,11 +361,12 @@
     const isDefTok = tok.classList.contains("fdef") || tok.classList.contains("fdoc-pin");
     const refCnt = (FUNC_REFS[fkey] || []).length;
     if (isDefTok) {
-      h += `<div class="vt-jump-hint" style="color:#d2a8ff;">🔍 点击查看全部 ${refCnt} 处引用/调用位置` + (SHORT_NOTES["d::" + fkey] ? ` · 悬浮/点击行尾精注胶囊展开` : "") + `</div>`;
+      h += `<div class="vt-jump-hint" style="color:#d2a8ff;">🔍 ${tapWord()}查看全部 ${refCnt} 处引用/调用位置` + (SHORT_NOTES["d::" + fkey] ? ` · 悬浮/点击行尾精注胶囊展开` : "") + `</div>`;
     } else {
-      h += `<div class="vt-jump-hint">↵ 点击跳转到定义 · ${escHtml(rel)}:L${ln}</div>`;
+      h += `<div class="vt-jump-hint">↵ ${tapWord()}跳转到定义 · ${escHtml(rel)}:L${ln}</div>`;
     }
     tip.innerHTML = h; tip.style.display = "block"; placeTip(tok);
+    return true;
   }
 
   // Function References / Call Sites Popover (on clicking a function definition)
@@ -348,11 +402,11 @@
     tip.style.display = "none";
     activeTok = null;
     refsPop.style.display = "block";
-    const pw = refsPop.offsetWidth, ph = refsPop.offsetHeight;
-    let x = (clickEvt ? clickEvt.clientX : 200) + 10;
-    let y = (clickEvt ? clickEvt.clientY : 160) + 12;
-    if (x + pw > window.innerWidth - 12) x = Math.max(12, window.innerWidth - pw - 12);
-    if (y + ph > window.innerHeight - 12) y = Math.max(12, (clickEvt ? clickEvt.clientY : 160) - ph - 12);
+    const pw = refsPop.offsetWidth, ph = refsPop.offsetHeight, [vw, vh] = vvSize();
+    const [cx, cy] = clickEvt ? vvPoint(clickEvt.clientX, clickEvt.clientY) : [200, 160];
+    let x = cx + 10, y = cy + 12;
+    if (x + pw > vw - 12) x = Math.max(12, vw - pw - 12);
+    if (y + ph > vh - 12) y = Math.max(12, cy - ph - 12);
     refsPop.style.left = x + "px";
     refsPop.style.top = y + "px";
     const cbtn = document.getElementById("refs-close");
@@ -733,8 +787,8 @@
       <div class="np-body">${compileNoteRefsJS(nbody)}</div>
       ${nloc && !tip ? `<div class="np-foot" data-jump="${escHtml(nloc)}">↵ 点击跳转到源码 · ${escHtml(locDisp)}</div>` : ""}`;
     linkifySymbols(pop.querySelector(".np-body"), nloc ? nloc.split("::")[0] : "");
-    document.body.appendChild(pop);
-    const rect = triggerEl.getBoundingClientRect();
+    vvLayer.appendChild(pop);
+    const rect = vvRect(triggerEl), [vw, vh] = vvSize();
     const pw = pop.offsetWidth, ph = pop.offsetHeight;
     let x = level === 0 ? rect.left : rect.right + 10;
     let y = level === 0 ? rect.bottom + 6 : rect.top - 8;
@@ -744,8 +798,8 @@
       y = rect.top - ph - 4;
       if (y < 12) y = rect.bottom + 4;
     }
-    if (x + pw > window.innerWidth - 12) x = Math.max(12, window.innerWidth - pw - 12);
-    if (y + ph > window.innerHeight - 12) y = Math.max(12, rect.top - ph - 6);
+    if (x + pw > vw - 12) x = Math.max(12, vw - pw - 12);
+    if (y + ph > vh - 12) y = Math.max(12, rect.top - ph - 6);
     pop.style.left = x + "px";
     pop.style.top = y + "px";
     triggerEl.classList.add("active");
@@ -756,6 +810,7 @@
 
     pop.addEventListener("mouseenter", () => clearPopTimersUpTo(level));
     pop.addEventListener("mouseleave", e => {
+      if (touchInput) return;
       const rt = e.relatedTarget;
       const inChild = popStack.some((p, idx) => idx > level && p.popEl.contains(rt));
       if (!inChild && (!rt || !triggerEl.contains(rt))) scheduleClosePopFrom(level);
@@ -1385,77 +1440,74 @@
     }
   }
 
-  document.addEventListener("mouseover", e => {
-    const suppressPopup = !!e.ctrlKey;
-    const refPill = e.target.closest && e.target.closest(".ref-pill[data-ref-note]");
+  // What hovering `target` shows: a note popover/box, or a symbol's tip and highlight (none of the
+  // popups when `quiet`, i.e. Ctrl held). Returns whether a popup is up; taps use it too (Touch).
+  function hoverOn(target, quiet) {
+    const refPill = target.closest(".ref-pill[data-ref-note]");
     if (refPill) {
-      if (!suppressPopup) {
-        const trig = refPill.dataset.trigger || "both";
-        if (trig !== "click") openFloatPopover(refPill, refPill.dataset.refNote, false);
-      }
-      return;
+      if (quiet || (refPill.dataset.trigger || "both") === "click") return false;
+      return !!openFloatPopover(refPill, refPill.dataset.refNote, false);
     }
-    const npill = e.target.closest && e.target.closest(".note-pill[data-note]");
+    const npill = target.closest(".note-pill[data-note]");
     if (npill && !npill.classList.contains("title-only")) {
       const note = SHORT_NOTES[npill.dataset.note];
       if (note && note[1] && note[1].trim()) {
-        if (!suppressPopup) {
-          const disp = noteDisplay(npill, note);
-          const trig = npill.dataset.trigger || (note[3] && note[3].trigger) || "both";
-          if (trig === "click") return;
-          if (disp === "float" || disp === "tip") openFloatPopover(npill, npill.dataset.note, false, disp === "tip");
-          else previewNoteBox(npill);
-        }
-        return;
+        const disp = noteDisplay(npill, note);
+        const trig = npill.dataset.trigger || (note[3] && note[3].trigger) || "both";
+        if (quiet || trig === "click") return false;
+        if (disp === "float" || disp === "tip") return !!openFloatPopover(npill, npill.dataset.note, false, disp === "tip");
+        previewNoteBox(npill);
+        return hoverNotePill === npill;
       }
     }
-    if (hoverNoteBox && hoverNoteBox.contains(e.target)) {
+    if (hoverNoteBox && hoverNoteBox.contains(target)) {
       if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
-      return;
+      return false;
     }
-    const ftok = e.target.closest && e.target.closest(".ftok");
+    const ftok = target.closest(".ftok");
     if (ftok) {
       activeTok = ftok;
       highlightSymbol(ftok);
-      if (suppressPopup) tip.style.display = "none"; else showFuncTip(ftok);
-      return;
+      if (quiet) { tip.style.display = "none"; return false; }
+      return showFuncTip(ftok);
     }
-    const vtok = e.target.closest && e.target.closest(".vtok");
+    const vtok = target.closest(".vtok");
     if (vtok) {
       activeTok = vtok;
       highlightSymbol(vtok);
-      if (suppressPopup) tip.style.display = "none"; else showVarTip(vtok);
-      return;
+      if (quiet) { tip.style.display = "none"; return false; }
+      return showVarTip(vtok);
     }
-    const jtok = e.target.closest && e.target.closest(".jtok[data-def]");
-    if (jtok) {
-      activeTok = jtok;
-      highlightSymbol(jtok);
-      if (suppressPopup) { tip.style.display = "none"; return; }
-      const [dr, dl] = jtok.dataset.def.split("::");
-      const ld = LOCAL_DEFS[jtok.dataset.def + "::" + jtok.textContent];
-      tip.className = "";
-      if (ld) {
-        const [vtype, assignExpr, cmt, scopeTag] = ld;
-        let h = `<div class="vt-head"><span class="vt-name">${escHtml(jtok.textContent)}</span>`
-          + `<span class="vt-badge">${escHtml(vtype)}</span>`
-          + `<span class="vt-badge" style="color:#f5c451;border-color:#5c4414;background:#2c220e;">${escHtml(scopeTag)}</span></div>`;
-        if (assignExpr) {
-          h += `<div class="vt-assign"><span class="vt-assign-k">赋值</span>= ${escHtml(assignExpr)}</div>`;
-        }
-        if (cmt) {
-          h += `<div class="vt-desc">${escHtml(cmt)}</div>`;
-        }
-        h += `<div class="vt-jump-hint">↵ 点击跳转到定义 · ${escHtml(dr)}:L${dl}</div>`;
-        tip.innerHTML = h;
-      } else {
-        tip.className = "vt-capsule";
-        tip.innerHTML = `<div class="vt-head"><span class="vt-name">${escHtml(jtok.textContent)}</span><span class="vt-badge vt-shape">${escHtml(dr)}:L${dl}</span><span class="vt-go">↵ 点击跳转</span></div>`;
+    const jtok = target.closest(".jtok[data-def]");
+    if (!jtok) return false;
+    activeTok = jtok;
+    highlightSymbol(jtok);
+    if (quiet) { tip.style.display = "none"; return false; }
+    const [dr, dl] = jtok.dataset.def.split("::");
+    const ld = LOCAL_DEFS[jtok.dataset.def + "::" + jtok.textContent];
+    tip.className = "";
+    if (ld) {
+      const [vtype, assignExpr, cmt, scopeTag] = ld;
+      let h = `<div class="vt-head"><span class="vt-name">${escHtml(jtok.textContent)}</span>`
+        + `<span class="vt-badge">${escHtml(vtype)}</span>`
+        + `<span class="vt-badge" style="color:#f5c451;border-color:#5c4414;background:#2c220e;">${escHtml(scopeTag)}</span></div>`;
+      if (assignExpr) {
+        h += `<div class="vt-assign"><span class="vt-assign-k">赋值</span>= ${escHtml(assignExpr)}</div>`;
       }
-      tip.style.display = "block";
-      placeTip(jtok);
+      if (cmt) {
+        h += `<div class="vt-desc">${escHtml(cmt)}</div>`;
+      }
+      h += `<div class="vt-jump-hint">↵ ${tapWord()}跳转到定义 · ${escHtml(dr)}:L${dl}</div>`;
+      tip.innerHTML = h;
+    } else {
+      tip.className = "vt-capsule";
+      tip.innerHTML = `<div class="vt-head"><span class="vt-name">${escHtml(jtok.textContent)}</span><span class="vt-badge vt-shape">${escHtml(dr)}:L${dl}</span><span class="vt-go">↵ ${tapWord()}跳转</span></div>`;
     }
-  });
+    tip.style.display = "block";
+    placeTip(jtok);
+    return true;
+  }
+  document.addEventListener("mouseover", e => { if (!touchInput && e.target.closest) hoverOn(e.target, !!e.ctrlKey); });
   document.addEventListener("mousemove", e => {
     if (e.ctrlKey) {
       if (tip.style.display !== "none") tip.style.display = "none";
@@ -1463,6 +1515,7 @@
     }
   });
   document.addEventListener("mouseout", e => {
+    if (touchInput) return;
     let leftRef = e.target.closest && e.target.closest(".ref-pill[data-ref-note]");
     if (!leftRef) {
       const np = e.target.closest && e.target.closest(".note-pill[data-note]");
@@ -1490,6 +1543,58 @@
       activeTok = null; tip.style.display = "none"; clearSymHi();
     }
   });
+
+  // ===== Touch: a tap shows what hovering shows, a second tap on the same thing clicks it =====
+  // A tap's mouse events (mouseover ... click), if the browser sends them at all, follow its
+  // pointer events; the hover handlers skip them. A tap on a symbol or pill is handled on
+  // pointerup and its own click dropped: the first tap shows the hover, unless the click opens
+  // the same content itself (a note pill shown as a card or below its line, which the click
+  // pins); otherwise, and on a second tap, the tap clicks.
+  function tapHovers(el) {
+    if (el.classList.contains("ref-pill")) return (el.dataset.trigger || "both") !== "click" && el.dataset.click !== "pin";
+    if (!el.classList.contains("note-pill")) return true;
+    const note = SHORT_NOTES[el.dataset.note];
+    if (!note) return false;
+    const o = note[3] || {};
+    return noteDisplay(el, note) === "tip" || (el.dataset.trigger || o.trigger) === "hover" || (el.dataset.click || o.click || "pin") !== "pin";
+  }
+  function hoverOff(el) {
+    if (el === activeTok) { activeTok = null; tip.style.display = "none"; clearSymHi(); }
+    if (el === hoverNotePill) hideHoverNoteBox();
+    const i = popStack.findIndex(p => p.triggerEl === el);
+    if (i >= 0) closePopFrom(i, false);
+  }
+  let tapDown = null, dropClickUntil = 0;
+  document.addEventListener("pointerdown", e => {
+    tapDown = null;
+    dropClickUntil = 0;
+    if (e.pointerType !== "touch") return;
+    // touching anything else closes what a tap showed; popups stay while touched inside
+    const t = e.target;
+    if (activeTok && !activeTok.contains(t)) { activeTok = null; tip.style.display = "none"; clearSymHi(); }
+    if (!t.closest(".note-popover, .nb-annot") && !popStack.some(p => p.triggerEl.contains(t)) && !(hoverNotePill && hoverNotePill.contains(t))) {
+      closePopFrom(0, false);
+      hideHoverNoteBox();
+    }
+    if (refsPop.style.display === "block" && !refsPop.contains(t)) closeRefsPop();
+    const el = e.isPrimary && t.closest(".ftok, .vtok, .jtok[data-def], .ref-pill[data-ref-note], .note-pill[data-note]:not(.title-only)");
+    if (el) tapDown = { el, t, x: e.clientX, y: e.clientY };
+  }, true);
+  document.addEventListener("pointercancel", () => { tapDown = null; }, true);
+  document.addEventListener("pointerup", e => {
+    const d = tapDown;
+    tapDown = null;
+    if (!d || e.pointerType !== "touch" || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 10) return;
+    const showing = d.el === activeTok || d.el === hoverNotePill || popStack.some(p => p.triggerEl === d.el);
+    if (showing) hoverOff(d.el);
+    if (showing || !tapHovers(d.el) || !hoverOn(d.el, false)) {
+      d.t.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window, clientX: e.clientX, clientY: e.clientY }));
+    }
+    dropClickUntil = e.timeStamp + 600;
+  }, true);
+  document.addEventListener("click", e => {
+    if (e.isTrusted && e.timeStamp < dropClickUntil) { dropClickUntil = 0; e.preventDefault(); e.stopPropagation(); }
+  }, true);
   const bar = document.getElementById("progress-bar");
   window.addEventListener("scroll", () => { const h = document.documentElement; bar.style.width = Math.min(100, Math.max(0, (h.scrollTop / (h.scrollHeight - h.clientHeight || 1)) * 100)) + "%"; }, { passive: true });
 

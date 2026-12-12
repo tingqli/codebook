@@ -11,7 +11,7 @@
     --text: #1f2328; --text-muted: #59636e; --text-code: #e6edf3;
     --border: #d8dee4; --accent: #0969da; --accent-soft: #ddf4ff;
     --warn-border: #d4a72c; --shadow: 0 1px 3px rgba(31,35,40,0.06), 0 4px 12px rgba(31,35,40,0.04);
-    --sidebar-w: 300px; --rail-w: 40px; --drawer-w: 44vw;
+    --sidebar-w: 300px; --drawer-w: 44vw;
     --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
     --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
@@ -26,25 +26,31 @@
   html { scroll-behavior: smooth; }
   body { margin: 0; font-family: var(--font-sans); background: var(--bg); color: var(--text); line-height: 1.7; font-size: 15px; display: flex; min-height: 100vh; }
   #progress-bar { position: fixed; top: 0; left: 0; height: 3px; width: 0%; z-index: 1000; background: linear-gradient(90deg, #0969da, #2da44e, #a371f7); }
-  aside.sidebar { position: fixed; top: 0; left: 0; width: var(--sidebar-w); height: 100vh; background: var(--bg-sidebar); color: var(--text); border-right: 1px solid var(--border); display: flex; flex-direction: column; z-index: 100; }
+  aside.sidebar { position: fixed; top: 0; bottom: 0; left: 0; width: var(--sidebar-w); background: var(--bg-sidebar); color: var(--text); border-right: 1px solid var(--border); display: flex; flex-direction: column; z-index: 3; }
   .sidebar-header { padding: 16px 16px 12px; border-bottom: 1px solid var(--border); }
   .book-badge { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.05em; color: var(--accent); background: var(--accent-soft); padding: 2px 8px; border-radius: 999px; margin-bottom: 5px; }
   .sidebar-title { margin: 0; font-size: 15.5px; font-weight: 700; }
   .sidebar-sub { font-size: 11.5px; color: var(--text-muted); margin-top: 3px; }
-  /* 收起目录: the sidebar slides left to a rail that keeps the toggle (book.js initSideToggle) */
-  #side-toggle { position: absolute; top: 10px; right: 8px; z-index: 1; width: 26px; height: 26px; padding: 0; display: flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text-muted); font-size: 15px; line-height: 1; cursor: pointer; transition: transform 0.22s; }
+  /* Floating controls and popups (tips, popovers) sit on #cb-vv, which book.js (initVisualViewport) keeps on
+     the visual viewport at screen scale; its transform makes position: fixed inside it relative to it */
+  #cb-vv { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 9999; pointer-events: none; transform-origin: 0 0; transform: translate(0, 0); }
+  #cb-vv > * { pointer-events: auto; }
+  /* 目录: docked on wide screens, over the page on narrow ones; closed, it is the square #toc-btn at the
+     top-left (book.js initSideToggle) */
+  #side-toggle { position: absolute; top: 10px; right: 8px; z-index: 1; width: 26px; height: 26px; padding: 0; display: flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text-muted); font-size: 15px; line-height: 1; cursor: pointer; }
   #side-toggle:hover { color: var(--accent); border-color: var(--accent); }
-  aside.sidebar { transition: transform 0.22s ease; }
-  aside.sidebar > :not(#side-toggle) { transition: opacity 0.18s, visibility 0.18s; }
-  body.side-collapsed aside.sidebar { transform: translateX(calc(var(--rail-w) - 100%)); cursor: pointer; }
-  body.side-collapsed aside.sidebar > :not(#side-toggle) { opacity: 0; visibility: hidden; }
-  body.side-collapsed #side-toggle { transform: rotate(180deg); }
+  #toc-btn { position: fixed; top: 10px; left: 10px; z-index: 4; width: 38px; height: 38px; padding: 0; display: none; align-items: center; justify-content: center; border: 1px solid #388bfd; border-radius: 8px; background: #161b22; color: #79c0ff; cursor: pointer; box-shadow: 0 6px 20px rgba(0,0,0,0.45); }
+  #toc-btn:hover { background: #1f6feb; color: #ffffff; }
+  #toc-backdrop { position: fixed; inset: 0; z-index: 2; display: none; background: rgba(1, 4, 9, 0.45); }
+  aside.sidebar { transition: transform 0.22s ease, visibility 0.22s; }
+  body.side-collapsed aside.sidebar { transform: translateX(-100%); visibility: hidden; }
+  body.side-collapsed #toc-btn { display: flex; }
   body.side-collapsed main.content { margin-left: auto; margin-right: auto; }
-  body.side-init aside.sidebar, body.side-init aside.sidebar > *, body.side-init #side-toggle { transition: none !important; }
+  body.side-init aside.sidebar { transition: none !important; }
   .sidebar-tabs { display: flex; border-bottom: 1px solid var(--border); }
   .tab-btn { flex: 1; padding: 8px; border: none; background: transparent; color: var(--text-muted); font-size: 12.5px; font-weight: 600; cursor: pointer; border-bottom: 2px solid transparent; }
   .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
-  nav.toc { flex: 1; overflow-y: auto; padding: 10px 8px 28px; }
+  nav.toc { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 10px 8px 28px; }
   nav.toc.hidden { display: none; }
   .toc a { display: flex; align-items: baseline; gap: 7px; padding: 5px 9px; border-radius: 6px; text-decoration: none; color: var(--text); font-size: 13px; line-height: 1.4; }
   .toc a:hover, .toc a.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
@@ -393,6 +399,8 @@
   .nb-annot.nb-annot-below { margin-top: 2px; margin-bottom: 4px; }
   .vtok { border-bottom: 1px dotted rgba(139, 148, 158, 0.50); cursor: help; border-radius: 2px; transition: background 0.12s; }
   .vtok[data-def] { cursor: pointer; }
+  /* touch screens tap symbols for their tips (book.js); iOS sends taps only to a pointer cursor */
+  @media (hover: none) { .vtok { cursor: pointer; } }
   .vtok:hover { background: rgba(88, 166, 255, 0.22); border-bottom-color: #58a6ff; }
   .vtok.has-svg { border-bottom: 1.5px dashed rgba(56, 189, 248, 0.72); }
   .vtok.has-svg:hover { background: rgba(56, 189, 248, 0.25); border-bottom-color: #38bdf8; }
@@ -433,7 +441,7 @@
   }
   .line-jump:hover { border-color: #79c0ff; background: rgba(56, 139, 253, 0.30); }
   #jump-back-btn {
-    position: fixed; right: 24px; bottom: 24px; z-index: 950; display: none;
+    position: fixed; right: 24px; bottom: 24px; z-index: 1; display: none;
     padding: 8px 14px; border-radius: 999px; border: 1px solid #388bfd;
     background: #161b22; color: #79c0ff; font-family: var(--font-sans); font-size: 12.5px; font-weight: 600;
     cursor: pointer; box-shadow: 0 6px 20px rgba(0,0,0,0.45);
@@ -486,33 +494,41 @@
   .ft-ret { margin-top: 6px; padding-top: 5px; border-top: 1px dashed #30363d; font-size: 11.8px; color: #7ee787; font-family: var(--font-mono); }
   .kw { color: #ff7b72; } .cm { color: #8b949e; font-style: italic; } .str { color: #a5d6ff; } .num { color: #79c0ff; } .dec { color: #d2a8ff; }
   code { font-family: var(--font-mono); font-size: 0.88em; background: var(--bg-sidebar); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--border); }
-  @media (max-width: 1020px) { aside.sidebar { display: none; } main.content { margin-left: 0; padding: 20px 16px 64px; } }
+  @media (max-width: 1020px) {
+    main.content { margin-left: 0; padding: 56px 16px 64px; }
+    aside.sidebar { width: min(var(--sidebar-w), calc(100% - 48px)); box-shadow: 0 8px 32px rgba(1, 4, 9, 0.4); }
+    body:not(.side-collapsed) #toc-backdrop { display: block; }
+  }
 </style>
 </head>
 <body>
-<div id="progress-bar"></div>
-<div id="var-tooltip"></div>
-<div id="refs-popover"></div>
 <button id="sel-ask-btn">💬 问 Copilot</button>
-<button id="jump-back-btn" title="Alt + ←">↩ 返回上一处 (Alt+←)</button>
-<aside class="sidebar">
-  <button id="side-toggle" type="button" title="收起目录" aria-expanded="true">«</button>
-  <div class="sidebar-header">
-    <div class="book-badge">100% 离线全源码精读版</div>
-    <h1 class="sidebar-title">深入剖析 MegaMoE gfx942：全源码内嵌精读版</h1>
-    <div class="sidebar-sub">23 文件 · 6,144 行 · 286 函数悬浮注</div>
-    <div id="copilot-status">⏳ 检测 Copilot CLI 后端...</div>
-  </div>
-  <div class="sidebar-tabs">
-    <button class="tab-btn active" id="tab-ch">📚 章节导航</button>
-    <button class="tab-btn" id="tab-fl">📄 23 文件索引</button>
-  </div>
-  <nav class="toc" id="toc-ch">
-    <a href="#ch0"><span class="toc-num">00</span>全景图与阅读导航</a>
-    <a href="#principles"><span class="toc-num">★</span>全局原理：两种跨卡执行流程深度剖析（Small_M vs Hybrid/Main）</a><a href="#ch1"><span class="toc-num">01</span>入口、三路分流与运行时</a><a href="#ch2"><span class="toc-num">02</span>MXFP4 fd2 权重格式与极速解码</a><a href="#ch3"><span class="toc-num">03</span>跨卡通信协议与前置编排</a><a href="#ch4"><span class="toc-num">04</span>Persistent Mega Kernel 调度骨架</a><a href="#ch5"><span class="toc-num">05</span>Main 引擎：128-Row 流式权重 GEMM</a><a href="#ch6"><span class="toc-num">06</span>Large_M 引擎：256-Row 极致吞吐</a><a href="#ch7"><span class="toc-num">07</span>Small_M 引擎：Decode 单次融合</a><a href="#ch8"><span class="toc-num">08</span>gfx942 硬件与编译器对抗手册</a>
-  </nav>
-  <nav class="toc hidden" id="toc-fl"><a href="#file-__init__-py" onclick="openFile('file-__init__-py')"><span class="toc-num">01</span>__init__.py</a><a href="#file-mega_moe-py" onclick="openFile('file-mega_moe-py')"><span class="toc-num">01</span>mega_moe.py</a><a href="#file-routes-py" onclick="openFile('file-routes-py')"><span class="toc-num">01</span>routes.py</a><a href="#file-host-py" onclick="openFile('file-host-py')"><span class="toc-num">01</span>host.py</a><a href="#file-weights-py" onclick="openFile('file-weights-py')"><span class="toc-num">02</span>weights.py</a><a href="#file-cvt-py" onclick="openFile('file-cvt-py')"><span class="toc-num">02</span>cvt.py</a><a href="#file-protocol-py" onclick="openFile('file-protocol-py')"><span class="toc-num">03</span>protocol.py</a><a href="#file-comm-py" onclick="openFile('file-comm-py')"><span class="toc-num">03</span>comm.py</a><a href="#file-mega-py" onclick="openFile('file-mega-py')"><span class="toc-num">04</span>mega.py</a><a href="#file-hybrid-py" onclick="openFile('file-hybrid-py')"><span class="toc-num">04</span>hybrid.py</a><a href="#file-main-py" onclick="openFile('file-main-py')"><span class="toc-num">05</span>main.py</a><a href="#file-tasks-py" onclick="openFile('file-tasks-py')"><span class="toc-num">05</span>tasks.py</a><a href="#file-kloop-py" onclick="openFile('file-kloop-py')"><span class="toc-num">05</span>kloop.py</a><a href="#file-large_m-__init__-py" onclick="openFile('file-large_m-__init__-py')"><span class="toc-num">06</span>large_m/__init__.py</a><a href="#file-large_m-tasks-py" onclick="openFile('file-large_m-tasks-py')"><span class="toc-num">06</span>large_m/tasks.py</a><a href="#file-large_m-kloop-py" onclick="openFile('file-large_m-kloop-py')"><span class="toc-num">06</span>large_m/kloop.py</a><a href="#file-large_m-gateup-py" onclick="openFile('file-large_m-gateup-py')"><span class="toc-num">06</span>large_m/gateup.py</a><a href="#file-large_m-down-py" onclick="openFile('file-large_m-down-py')"><span class="toc-num">06</span>large_m/down.py</a><a href="#file-large_m-util-py" onclick="openFile('file-large_m-util-py')"><span class="toc-num">06</span>large_m/util.py</a><a href="#file-small_m-py" onclick="openFile('file-small_m-py')"><span class="toc-num">07</span>small_m.py</a><a href="#file-hw-py" onclick="openFile('file-hw-py')"><span class="toc-num">08</span>hw.py</a><a href="#file-atomic-py" onclick="openFile('file-atomic-py')"><span class="toc-num">08</span>atomic.py</a><a href="#file-mem-py" onclick="openFile('file-mem-py')"><span class="toc-num">08</span>mem.py</a></nav>
-</aside>
+<div id="cb-vv">
+  <div id="progress-bar"></div>
+  <div id="var-tooltip"></div>
+  <div id="refs-popover"></div>
+  <button id="jump-back-btn" title="Alt + ←">↩ 返回上一处 (Alt+←)</button>
+  <div id="toc-backdrop"></div>
+  <aside class="sidebar">
+    <button id="side-toggle" type="button" title="收起目录" aria-expanded="true">«</button>
+    <div class="sidebar-header">
+      <div class="book-badge">100% 离线全源码精读版</div>
+      <h1 class="sidebar-title">深入剖析 MegaMoE gfx942：全源码内嵌精读版</h1>
+      <div class="sidebar-sub">23 文件 · 6,144 行 · 286 函数悬浮注</div>
+      <div id="copilot-status">⏳ 检测 Copilot CLI 后端...</div>
+    </div>
+    <div class="sidebar-tabs">
+      <button class="tab-btn active" id="tab-ch">📚 章节导航</button>
+      <button class="tab-btn" id="tab-fl">📄 23 文件索引</button>
+    </div>
+    <nav class="toc" id="toc-ch">
+      <a href="#ch0"><span class="toc-num">00</span>全景图与阅读导航</a>
+      <a href="#principles"><span class="toc-num">★</span>全局原理：两种跨卡执行流程深度剖析（Small_M vs Hybrid/Main）</a><a href="#ch1"><span class="toc-num">01</span>入口、三路分流与运行时</a><a href="#ch2"><span class="toc-num">02</span>MXFP4 fd2 权重格式与极速解码</a><a href="#ch3"><span class="toc-num">03</span>跨卡通信协议与前置编排</a><a href="#ch4"><span class="toc-num">04</span>Persistent Mega Kernel 调度骨架</a><a href="#ch5"><span class="toc-num">05</span>Main 引擎：128-Row 流式权重 GEMM</a><a href="#ch6"><span class="toc-num">06</span>Large_M 引擎：256-Row 极致吞吐</a><a href="#ch7"><span class="toc-num">07</span>Small_M 引擎：Decode 单次融合</a><a href="#ch8"><span class="toc-num">08</span>gfx942 硬件与编译器对抗手册</a>
+    </nav>
+    <nav class="toc hidden" id="toc-fl"><a href="#file-__init__-py" onclick="openFile('file-__init__-py')"><span class="toc-num">01</span>__init__.py</a><a href="#file-mega_moe-py" onclick="openFile('file-mega_moe-py')"><span class="toc-num">01</span>mega_moe.py</a><a href="#file-routes-py" onclick="openFile('file-routes-py')"><span class="toc-num">01</span>routes.py</a><a href="#file-host-py" onclick="openFile('file-host-py')"><span class="toc-num">01</span>host.py</a><a href="#file-weights-py" onclick="openFile('file-weights-py')"><span class="toc-num">02</span>weights.py</a><a href="#file-cvt-py" onclick="openFile('file-cvt-py')"><span class="toc-num">02</span>cvt.py</a><a href="#file-protocol-py" onclick="openFile('file-protocol-py')"><span class="toc-num">03</span>protocol.py</a><a href="#file-comm-py" onclick="openFile('file-comm-py')"><span class="toc-num">03</span>comm.py</a><a href="#file-mega-py" onclick="openFile('file-mega-py')"><span class="toc-num">04</span>mega.py</a><a href="#file-hybrid-py" onclick="openFile('file-hybrid-py')"><span class="toc-num">04</span>hybrid.py</a><a href="#file-main-py" onclick="openFile('file-main-py')"><span class="toc-num">05</span>main.py</a><a href="#file-tasks-py" onclick="openFile('file-tasks-py')"><span class="toc-num">05</span>tasks.py</a><a href="#file-kloop-py" onclick="openFile('file-kloop-py')"><span class="toc-num">05</span>kloop.py</a><a href="#file-large_m-__init__-py" onclick="openFile('file-large_m-__init__-py')"><span class="toc-num">06</span>large_m/__init__.py</a><a href="#file-large_m-tasks-py" onclick="openFile('file-large_m-tasks-py')"><span class="toc-num">06</span>large_m/tasks.py</a><a href="#file-large_m-kloop-py" onclick="openFile('file-large_m-kloop-py')"><span class="toc-num">06</span>large_m/kloop.py</a><a href="#file-large_m-gateup-py" onclick="openFile('file-large_m-gateup-py')"><span class="toc-num">06</span>large_m/gateup.py</a><a href="#file-large_m-down-py" onclick="openFile('file-large_m-down-py')"><span class="toc-num">06</span>large_m/down.py</a><a href="#file-large_m-util-py" onclick="openFile('file-large_m-util-py')"><span class="toc-num">06</span>large_m/util.py</a><a href="#file-small_m-py" onclick="openFile('file-small_m-py')"><span class="toc-num">07</span>small_m.py</a><a href="#file-hw-py" onclick="openFile('file-hw-py')"><span class="toc-num">08</span>hw.py</a><a href="#file-atomic-py" onclick="openFile('file-atomic-py')"><span class="toc-num">08</span>atomic.py</a><a href="#file-mem-py" onclick="openFile('file-mem-py')"><span class="toc-num">08</span>mem.py</a></nav>
+  </aside>
+  <button id="toc-btn" type="button" title="目录" aria-label="目录" aria-expanded="false"><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path d="M2 3.5h12M2 8h12M2 12.5h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+</div>
 <main class="content">
   <div class="hero" id="ch0">
     <div class="book-badge">AITER · FlyDSL · MI300X / MI325X / MI308X</div>
@@ -1662,29 +1678,77 @@
   const tocCh = document.getElementById("toc-ch"), tocFl = document.getElementById("toc-fl");
   tabCh.onclick = () => { tabCh.classList.add("active"); tabFl.classList.remove("active"); tocCh.classList.remove("hidden"); tocFl.classList.add("hidden"); };
   tabFl.onclick = () => { tabFl.classList.add("active"); tabCh.classList.remove("active"); tocFl.classList.remove("hidden"); tocCh.classList.add("hidden"); };
-  // 收起/展开目录: the sidebar folds to a rail (click it or the toggle to reopen); the choice
-  // is remembered across books and applied before the first slide can show
+  // 目录: a docked sidebar on wide screens, a panel over the page on narrow ones; closed, it is the
+  // square #toc-btn. The wide-screen choice is remembered across books and applied before the first
+  // slide can show; on narrow screens the panel starts closed and closes again once a link is picked.
   (function initSideToggle() {
-    const btn = document.getElementById("side-toggle"), side = document.querySelector("aside.sidebar");
-    if (!btn || !side) return;
+    const btn = document.getElementById("side-toggle"), tocBtn = document.getElementById("toc-btn");
+    const side = document.querySelector("aside.sidebar"), backdrop = document.getElementById("toc-backdrop");
+    if (!btn || !tocBtn || !side || !backdrop) return;
     const KEY = "codebook:sidebar-collapsed";
-    const set = collapsed => {
+    const narrow = window.matchMedia("(max-width: 1020px)");
+    let wideCollapsed = false, narrowOpen = false;
+    try { wideCollapsed = localStorage.getItem(KEY) === "1"; } catch (_) {}
+    const apply = () => {
+      const collapsed = narrow.matches ? !narrowOpen : wideCollapsed;
       document.body.classList.toggle("side-collapsed", collapsed);
-      btn.title = collapsed ? "展开目录" : "收起目录";
       btn.setAttribute("aria-expanded", String(!collapsed));
+      tocBtn.setAttribute("aria-expanded", String(!collapsed));
     };
-    const toggle = collapsed => {
-      set(collapsed);
-      try { localStorage.setItem(KEY, collapsed ? "1" : "0"); } catch (_) {}
+    const setOpen = open => {
+      if (narrow.matches) narrowOpen = open;
+      else {
+        wideCollapsed = !open;
+        try { localStorage.setItem(KEY, open ? "0" : "1"); } catch (_) {}
+      }
+      apply();
     };
-    let saved = false;
-    try { saved = localStorage.getItem(KEY) === "1"; } catch (_) {}
     document.body.classList.add("side-init");
-    set(saved);
+    apply();
     requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove("side-init")));
-    btn.addEventListener("click", e => { e.stopPropagation(); toggle(!document.body.classList.contains("side-collapsed")); });
-    side.addEventListener("click", () => { if (document.body.classList.contains("side-collapsed")) toggle(false); });
+    btn.addEventListener("click", () => setOpen(false));
+    tocBtn.addEventListener("click", () => setOpen(true));
+    backdrop.addEventListener("click", () => setOpen(false));
+    side.addEventListener("click", e => { if (narrow.matches && e.target.closest("nav.toc a")) setOpen(false); });
+    const onWidth = () => { narrowOpen = false; apply(); };
+    if (narrow.addEventListener) narrow.addEventListener("change", onWidth);
+    else if (narrow.addListener) narrow.addListener(onWidth);
   })();
+  // position: fixed pins to the layout viewport, which pinch-zoom (and, on phones, content wider than
+  // the screen) leaves partly off screen. #cb-vv holds the floating controls (目录, 返回上一处) and the
+  // popups, and is kept on the visual viewport, counter-scaled so they keep their screen size.
+  (function initVisualViewport() {
+    const layer = document.getElementById("cb-vv"), vv = window.visualViewport;
+    if (!layer || !vv) return;
+    let placed = "";
+    function place() {
+      const s = vv.scale, key = `${vv.offsetLeft},${vv.offsetTop},${vv.width},${vv.height},${s}`;
+      if (key === placed) return;
+      placed = key;
+      layer.style.width = vv.width * s + "px";
+      layer.style.height = vv.height * s + "px";
+      layer.style.transform = `translate(${vv.offsetLeft}px, ${vv.offsetTop}px) scale(${1 / s})`;
+    }
+    vv.addEventListener("resize", place);
+    vv.addEventListener("scroll", place);
+    window.addEventListener("scroll", place, { passive: true });
+    place();
+  })();
+  // Popups are placed in #cb-vv px (screen px of the visual viewport); getBoundingClientRect() and
+  // clientX/Y are layout-viewport px.
+  const vvLayer = document.getElementById("cb-vv");
+  function vvPoint(x, y) {
+    const v = window.visualViewport;
+    return v ? [(x - v.offsetLeft) * v.scale, (y - v.offsetTop) * v.scale] : [x, y];
+  }
+  function vvRect(el) {
+    const r = el.getBoundingClientRect(), [left, top] = vvPoint(r.left, r.top), [right, bottom] = vvPoint(r.right, r.bottom);
+    return { left, top, right, bottom, width: right - left, height: bottom - top };
+  }
+  function vvSize() {
+    const v = window.visualViewport;
+    return v ? [v.width * v.scale, v.height * v.scale] : [window.innerWidth, window.innerHeight];
+  }
   function openFile(id) {
     const el = document.getElementById(id);
     if (!el) return;
@@ -1890,25 +1954,29 @@
   });
   const tip = document.getElementById("var-tooltip");
   let activeTok = null;
+  // The last pointer was a finger: the hover handlers skip its mouse events (see "Touch" below).
+  let touchInput = false;
+  for (const t of ["pointerover", "pointerdown"]) document.addEventListener(t, e => { touchInput = e.pointerType === "touch"; }, true);
+  const tapWord = () => (touchInput ? "再点一次" : "点击");
   // Like the note-capsule tips: above-right of the symbol, below it when there is no room
   // above, beside it when it fits neither; it stays put while the mouse moves.
   function placeTip(anchor) {
-    const r = anchor.getBoundingClientRect(), tw = tip.offsetWidth, th = tip.offsetHeight, m = 12;
+    const r = vvRect(anchor), [vw, vh] = vvSize(), tw = tip.offsetWidth, th = tip.offsetHeight, m = 12;
     let x = r.right - 6, y = r.top - th - 6;
     if (y < m) {
       y = r.bottom + 6;
-      if (y + th > window.innerHeight - m) {
+      if (y + th > vh - m) {
         x = r.right + 10;
-        y = Math.min(r.top + r.height / 2 - th / 2, window.innerHeight - th - m);
+        y = Math.min(r.top + r.height / 2 - th / 2, vh - th - m);
       }
     }
-    tip.style.left = Math.max(m, Math.min(x, window.innerWidth - tw - m)) + "px";
+    tip.style.left = Math.max(m, Math.min(x, vw - tw - m)) + "px";
     tip.style.top = Math.max(m, y) + "px";
   }
   document.addEventListener("scroll", () => { if (activeTok && tip.style.display === "block") placeTip(activeTok); }, { capture: true, passive: true });
   function showVarTip(tok) {
     const key = tok.dataset.v, meta = VAR_META[key];
-    if (!meta) return;
+    if (!meta) return false;
     let [vtype, vshape, vdesc, svgKey, assignExpr, scopeTag] = meta;
     const disp = key.includes("::") ? key.split("::")[1] : key;
     if (!assignExpr && tok.dataset.def) {
@@ -1929,20 +1997,21 @@
     if (svgKey && LAYOUT_SVGS[svgKey]) h += `<div class="vt-svg">${LAYOUT_SVGS[svgKey]}</div>`;
     if (tok.dataset.def) {
       const [dr, dl] = tok.dataset.def.split("::");
-      h += `<div class="vt-jump-hint">↵ 点击跳转到定义 · ${escHtml(dr)}:L${dl}</div>`;
+      h += `<div class="vt-jump-hint">↵ ${tapWord()}跳转到定义 · ${escHtml(dr)}:L${dl}</div>`;
     }
     tip.innerHTML = h; tip.style.display = "block"; placeTip(tok);
+    return true;
   }
   function showFuncTip(tok) {
     if (tok.dataset.mod) {
       const rel = tok.dataset.mod, summary = MOD_DOCS[rel];
-      if (!summary) return;
+      if (!summary) return false;
       tip.className = "mod-tip";
       tip.innerHTML = `<div class="vt-head"><span class="vt-name">📄 ${escHtml(rel)}</span><span class="vt-badge vt-shape">模块中文说明</span></div><div class="vt-desc">${escHtml(summary)}</div>`;
-      tip.style.display = "block"; placeTip(tok); return;
+      tip.style.display = "block"; placeTip(tok); return true;
     }
     const fkey = tok.dataset.f, info = FUNC_DOCS[fkey];
-    if (!info) return;
+    if (!info) return false;
     const [rel, ln] = fkey.split("::");
     tip.className = "func-tip";
     let h = `<div class="vt-head"><span class="vt-name">${escHtml(info.qname)}</span><span class="vt-badge">${escHtml(info.kind || "def")}</span><span class="vt-badge vt-shape">${escHtml(rel)}:L${ln}</span></div><div class="vt-desc">${escHtml(info.summary)}</div>`;
@@ -1954,11 +2023,12 @@
     const isDefTok = tok.classList.contains("fdef") || tok.classList.contains("fdoc-pin");
     const refCnt = (FUNC_REFS[fkey] || []).length;
     if (isDefTok) {
-      h += `<div class="vt-jump-hint" style="color:#d2a8ff;">🔍 点击查看全部 ${refCnt} 处引用/调用位置` + (SHORT_NOTES["d::" + fkey] ? ` · 悬浮/点击行尾精注胶囊展开` : "") + `</div>`;
+      h += `<div class="vt-jump-hint" style="color:#d2a8ff;">🔍 ${tapWord()}查看全部 ${refCnt} 处引用/调用位置` + (SHORT_NOTES["d::" + fkey] ? ` · 悬浮/点击行尾精注胶囊展开` : "") + `</div>`;
     } else {
-      h += `<div class="vt-jump-hint">↵ 点击跳转到定义 · ${escHtml(rel)}:L${ln}</div>`;
+      h += `<div class="vt-jump-hint">↵ ${tapWord()}跳转到定义 · ${escHtml(rel)}:L${ln}</div>`;
     }
     tip.innerHTML = h; tip.style.display = "block"; placeTip(tok);
+    return true;
   }
 
   // Function References / Call Sites Popover (on clicking a function definition)
@@ -1994,11 +2064,11 @@
     tip.style.display = "none";
     activeTok = null;
     refsPop.style.display = "block";
-    const pw = refsPop.offsetWidth, ph = refsPop.offsetHeight;
-    let x = (clickEvt ? clickEvt.clientX : 200) + 10;
-    let y = (clickEvt ? clickEvt.clientY : 160) + 12;
-    if (x + pw > window.innerWidth - 12) x = Math.max(12, window.innerWidth - pw - 12);
-    if (y + ph > window.innerHeight - 12) y = Math.max(12, (clickEvt ? clickEvt.clientY : 160) - ph - 12);
+    const pw = refsPop.offsetWidth, ph = refsPop.offsetHeight, [vw, vh] = vvSize();
+    const [cx, cy] = clickEvt ? vvPoint(clickEvt.clientX, clickEvt.clientY) : [200, 160];
+    let x = cx + 10, y = cy + 12;
+    if (x + pw > vw - 12) x = Math.max(12, vw - pw - 12);
+    if (y + ph > vh - 12) y = Math.max(12, cy - ph - 12);
     refsPop.style.left = x + "px";
     refsPop.style.top = y + "px";
     const cbtn = document.getElementById("refs-close");
@@ -2379,8 +2449,8 @@
       <div class="np-body">${compileNoteRefsJS(nbody)}</div>
       ${nloc && !tip ? `<div class="np-foot" data-jump="${escHtml(nloc)}">↵ 点击跳转到源码 · ${escHtml(locDisp)}</div>` : ""}`;
     linkifySymbols(pop.querySelector(".np-body"), nloc ? nloc.split("::")[0] : "");
-    document.body.appendChild(pop);
-    const rect = triggerEl.getBoundingClientRect();
+    vvLayer.appendChild(pop);
+    const rect = vvRect(triggerEl), [vw, vh] = vvSize();
     const pw = pop.offsetWidth, ph = pop.offsetHeight;
     let x = level === 0 ? rect.left : rect.right + 10;
     let y = level === 0 ? rect.bottom + 6 : rect.top - 8;
@@ -2390,8 +2460,8 @@
       y = rect.top - ph - 4;
       if (y < 12) y = rect.bottom + 4;
     }
-    if (x + pw > window.innerWidth - 12) x = Math.max(12, window.innerWidth - pw - 12);
-    if (y + ph > window.innerHeight - 12) y = Math.max(12, rect.top - ph - 6);
+    if (x + pw > vw - 12) x = Math.max(12, vw - pw - 12);
+    if (y + ph > vh - 12) y = Math.max(12, rect.top - ph - 6);
     pop.style.left = x + "px";
     pop.style.top = y + "px";
     triggerEl.classList.add("active");
@@ -2402,6 +2472,7 @@
 
     pop.addEventListener("mouseenter", () => clearPopTimersUpTo(level));
     pop.addEventListener("mouseleave", e => {
+      if (touchInput) return;
       const rt = e.relatedTarget;
       const inChild = popStack.some((p, idx) => idx > level && p.popEl.contains(rt));
       if (!inChild && (!rt || !triggerEl.contains(rt))) scheduleClosePopFrom(level);
@@ -3031,77 +3102,74 @@
     }
   }
 
-  document.addEventListener("mouseover", e => {
-    const suppressPopup = !!e.ctrlKey;
-    const refPill = e.target.closest && e.target.closest(".ref-pill[data-ref-note]");
+  // What hovering `target` shows: a note popover/box, or a symbol's tip and highlight (none of the
+  // popups when `quiet`, i.e. Ctrl held). Returns whether a popup is up; taps use it too (Touch).
+  function hoverOn(target, quiet) {
+    const refPill = target.closest(".ref-pill[data-ref-note]");
     if (refPill) {
-      if (!suppressPopup) {
-        const trig = refPill.dataset.trigger || "both";
-        if (trig !== "click") openFloatPopover(refPill, refPill.dataset.refNote, false);
-      }
-      return;
+      if (quiet || (refPill.dataset.trigger || "both") === "click") return false;
+      return !!openFloatPopover(refPill, refPill.dataset.refNote, false);
     }
-    const npill = e.target.closest && e.target.closest(".note-pill[data-note]");
+    const npill = target.closest(".note-pill[data-note]");
     if (npill && !npill.classList.contains("title-only")) {
       const note = SHORT_NOTES[npill.dataset.note];
       if (note && note[1] && note[1].trim()) {
-        if (!suppressPopup) {
-          const disp = noteDisplay(npill, note);
-          const trig = npill.dataset.trigger || (note[3] && note[3].trigger) || "both";
-          if (trig === "click") return;
-          if (disp === "float" || disp === "tip") openFloatPopover(npill, npill.dataset.note, false, disp === "tip");
-          else previewNoteBox(npill);
-        }
-        return;
+        const disp = noteDisplay(npill, note);
+        const trig = npill.dataset.trigger || (note[3] && note[3].trigger) || "both";
+        if (quiet || trig === "click") return false;
+        if (disp === "float" || disp === "tip") return !!openFloatPopover(npill, npill.dataset.note, false, disp === "tip");
+        previewNoteBox(npill);
+        return hoverNotePill === npill;
       }
     }
-    if (hoverNoteBox && hoverNoteBox.contains(e.target)) {
+    if (hoverNoteBox && hoverNoteBox.contains(target)) {
       if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
-      return;
+      return false;
     }
-    const ftok = e.target.closest && e.target.closest(".ftok");
+    const ftok = target.closest(".ftok");
     if (ftok) {
       activeTok = ftok;
       highlightSymbol(ftok);
-      if (suppressPopup) tip.style.display = "none"; else showFuncTip(ftok);
-      return;
+      if (quiet) { tip.style.display = "none"; return false; }
+      return showFuncTip(ftok);
     }
-    const vtok = e.target.closest && e.target.closest(".vtok");
+    const vtok = target.closest(".vtok");
     if (vtok) {
       activeTok = vtok;
       highlightSymbol(vtok);
-      if (suppressPopup) tip.style.display = "none"; else showVarTip(vtok);
-      return;
+      if (quiet) { tip.style.display = "none"; return false; }
+      return showVarTip(vtok);
     }
-    const jtok = e.target.closest && e.target.closest(".jtok[data-def]");
-    if (jtok) {
-      activeTok = jtok;
-      highlightSymbol(jtok);
-      if (suppressPopup) { tip.style.display = "none"; return; }
-      const [dr, dl] = jtok.dataset.def.split("::");
-      const ld = LOCAL_DEFS[jtok.dataset.def + "::" + jtok.textContent];
-      tip.className = "";
-      if (ld) {
-        const [vtype, assignExpr, cmt, scopeTag] = ld;
-        let h = `<div class="vt-head"><span class="vt-name">${escHtml(jtok.textContent)}</span>`
-          + `<span class="vt-badge">${escHtml(vtype)}</span>`
-          + `<span class="vt-badge" style="color:#f5c451;border-color:#5c4414;background:#2c220e;">${escHtml(scopeTag)}</span></div>`;
-        if (assignExpr) {
-          h += `<div class="vt-assign"><span class="vt-assign-k">赋值</span>= ${escHtml(assignExpr)}</div>`;
-        }
-        if (cmt) {
-          h += `<div class="vt-desc">${escHtml(cmt)}</div>`;
-        }
-        h += `<div class="vt-jump-hint">↵ 点击跳转到定义 · ${escHtml(dr)}:L${dl}</div>`;
-        tip.innerHTML = h;
-      } else {
-        tip.className = "vt-capsule";
-        tip.innerHTML = `<div class="vt-head"><span class="vt-name">${escHtml(jtok.textContent)}</span><span class="vt-badge vt-shape">${escHtml(dr)}:L${dl}</span><span class="vt-go">↵ 点击跳转</span></div>`;
+    const jtok = target.closest(".jtok[data-def]");
+    if (!jtok) return false;
+    activeTok = jtok;
+    highlightSymbol(jtok);
+    if (quiet) { tip.style.display = "none"; return false; }
+    const [dr, dl] = jtok.dataset.def.split("::");
+    const ld = LOCAL_DEFS[jtok.dataset.def + "::" + jtok.textContent];
+    tip.className = "";
+    if (ld) {
+      const [vtype, assignExpr, cmt, scopeTag] = ld;
+      let h = `<div class="vt-head"><span class="vt-name">${escHtml(jtok.textContent)}</span>`
+        + `<span class="vt-badge">${escHtml(vtype)}</span>`
+        + `<span class="vt-badge" style="color:#f5c451;border-color:#5c4414;background:#2c220e;">${escHtml(scopeTag)}</span></div>`;
+      if (assignExpr) {
+        h += `<div class="vt-assign"><span class="vt-assign-k">赋值</span>= ${escHtml(assignExpr)}</div>`;
       }
-      tip.style.display = "block";
-      placeTip(jtok);
+      if (cmt) {
+        h += `<div class="vt-desc">${escHtml(cmt)}</div>`;
+      }
+      h += `<div class="vt-jump-hint">↵ ${tapWord()}跳转到定义 · ${escHtml(dr)}:L${dl}</div>`;
+      tip.innerHTML = h;
+    } else {
+      tip.className = "vt-capsule";
+      tip.innerHTML = `<div class="vt-head"><span class="vt-name">${escHtml(jtok.textContent)}</span><span class="vt-badge vt-shape">${escHtml(dr)}:L${dl}</span><span class="vt-go">↵ ${tapWord()}跳转</span></div>`;
     }
-  });
+    tip.style.display = "block";
+    placeTip(jtok);
+    return true;
+  }
+  document.addEventListener("mouseover", e => { if (!touchInput && e.target.closest) hoverOn(e.target, !!e.ctrlKey); });
   document.addEventListener("mousemove", e => {
     if (e.ctrlKey) {
       if (tip.style.display !== "none") tip.style.display = "none";
@@ -3109,6 +3177,7 @@
     }
   });
   document.addEventListener("mouseout", e => {
+    if (touchInput) return;
     let leftRef = e.target.closest && e.target.closest(".ref-pill[data-ref-note]");
     if (!leftRef) {
       const np = e.target.closest && e.target.closest(".note-pill[data-note]");
@@ -3136,6 +3205,58 @@
       activeTok = null; tip.style.display = "none"; clearSymHi();
     }
   });
+
+  // ===== Touch: a tap shows what hovering shows, a second tap on the same thing clicks it =====
+  // A tap's mouse events (mouseover ... click), if the browser sends them at all, follow its
+  // pointer events; the hover handlers skip them. A tap on a symbol or pill is handled on
+  // pointerup and its own click dropped: the first tap shows the hover, unless the click opens
+  // the same content itself (a note pill shown as a card or below its line, which the click
+  // pins); otherwise, and on a second tap, the tap clicks.
+  function tapHovers(el) {
+    if (el.classList.contains("ref-pill")) return (el.dataset.trigger || "both") !== "click" && el.dataset.click !== "pin";
+    if (!el.classList.contains("note-pill")) return true;
+    const note = SHORT_NOTES[el.dataset.note];
+    if (!note) return false;
+    const o = note[3] || {};
+    return noteDisplay(el, note) === "tip" || (el.dataset.trigger || o.trigger) === "hover" || (el.dataset.click || o.click || "pin") !== "pin";
+  }
+  function hoverOff(el) {
+    if (el === activeTok) { activeTok = null; tip.style.display = "none"; clearSymHi(); }
+    if (el === hoverNotePill) hideHoverNoteBox();
+    const i = popStack.findIndex(p => p.triggerEl === el);
+    if (i >= 0) closePopFrom(i, false);
+  }
+  let tapDown = null, dropClickUntil = 0;
+  document.addEventListener("pointerdown", e => {
+    tapDown = null;
+    dropClickUntil = 0;
+    if (e.pointerType !== "touch") return;
+    // touching anything else closes what a tap showed; popups stay while touched inside
+    const t = e.target;
+    if (activeTok && !activeTok.contains(t)) { activeTok = null; tip.style.display = "none"; clearSymHi(); }
+    if (!t.closest(".note-popover, .nb-annot") && !popStack.some(p => p.triggerEl.contains(t)) && !(hoverNotePill && hoverNotePill.contains(t))) {
+      closePopFrom(0, false);
+      hideHoverNoteBox();
+    }
+    if (refsPop.style.display === "block" && !refsPop.contains(t)) closeRefsPop();
+    const el = e.isPrimary && t.closest(".ftok, .vtok, .jtok[data-def], .ref-pill[data-ref-note], .note-pill[data-note]:not(.title-only)");
+    if (el) tapDown = { el, t, x: e.clientX, y: e.clientY };
+  }, true);
+  document.addEventListener("pointercancel", () => { tapDown = null; }, true);
+  document.addEventListener("pointerup", e => {
+    const d = tapDown;
+    tapDown = null;
+    if (!d || e.pointerType !== "touch" || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 10) return;
+    const showing = d.el === activeTok || d.el === hoverNotePill || popStack.some(p => p.triggerEl === d.el);
+    if (showing) hoverOff(d.el);
+    if (showing || !tapHovers(d.el) || !hoverOn(d.el, false)) {
+      d.t.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window, clientX: e.clientX, clientY: e.clientY }));
+    }
+    dropClickUntil = e.timeStamp + 600;
+  }, true);
+  document.addEventListener("click", e => {
+    if (e.isTrusted && e.timeStamp < dropClickUntil) { dropClickUntil = 0; e.preventDefault(); e.stopPropagation(); }
+  }, true);
   const bar = document.getElementById("progress-bar");
   window.addEventListener("scroll", () => { const h = document.documentElement; bar.style.width = Math.min(100, Math.max(0, (h.scrollTop / (h.scrollHeight - h.clientHeight || 1)) * 100)) + "%"; }, { passive: true });
 

@@ -8,29 +8,33 @@
 __BOOK_CSS__</style>
 </head>
 <body>
-<div id="progress-bar"></div>
-<div id="var-tooltip"></div>
-<div id="refs-popover"></div>
 <button id="sel-ask-btn">💬 问 Copilot</button>
-<button id="jump-back-btn" title="Alt + ←">↩ 返回上一处 (Alt+←)</button>
-<aside class="sidebar">
-  <button id="side-toggle" type="button" title="收起目录" aria-expanded="true">«</button>
-  <div class="sidebar-header">
-    <div class="book-badge">__BADGE__</div>
-    <h1 class="sidebar-title">__TITLE__</h1>
-    <div class="sidebar-sub">__SUBTITLE__</div>
-    <div id="copilot-status">⏳ 检测 Copilot CLI 后端...</div>
-  </div>
-  <div class="sidebar-tabs">
-    <button class="tab-btn active" id="tab-ch">📚 章节导航</button>
-    <button class="tab-btn" id="tab-fl">📄 __FILE_COUNT__ 文件索引</button>
-  </div>
-  <nav class="toc" id="toc-ch">
-    <a href="#ch0"><span class="toc-num">00</span>全景图与阅读导航</a>
-    __TOC_CH__
-  </nav>
-  <nav class="toc hidden" id="toc-fl">__TOC_FL__</nav>
-</aside>
+<div id="cb-vv">
+  <div id="progress-bar"></div>
+  <div id="var-tooltip"></div>
+  <div id="refs-popover"></div>
+  <button id="jump-back-btn" title="Alt + ←">↩ 返回上一处 (Alt+←)</button>
+  <div id="toc-backdrop"></div>
+  <aside class="sidebar">
+    <button id="side-toggle" type="button" title="收起目录" aria-expanded="true">«</button>
+    <div class="sidebar-header">
+      <div class="book-badge">__BADGE__</div>
+      <h1 class="sidebar-title">__TITLE__</h1>
+      <div class="sidebar-sub">__SUBTITLE__</div>
+      <div id="copilot-status">⏳ 检测 Copilot CLI 后端...</div>
+    </div>
+    <div class="sidebar-tabs">
+      <button class="tab-btn active" id="tab-ch">📚 章节导航</button>
+      <button class="tab-btn" id="tab-fl">📄 __FILE_COUNT__ 文件索引</button>
+    </div>
+    <nav class="toc" id="toc-ch">
+      <a href="#ch0"><span class="toc-num">00</span>全景图与阅读导航</a>
+      __TOC_CH__
+    </nav>
+    <nav class="toc hidden" id="toc-fl">__TOC_FL__</nav>
+  </aside>
+  <button id="toc-btn" type="button" title="目录" aria-label="目录" aria-expanded="false"><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path d="M2 3.5h12M2 8h12M2 12.5h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+</div>
 <main class="content">
   <div class="hero" id="ch0">
     <div class="book-badge">__HERO_BADGE__</div>
