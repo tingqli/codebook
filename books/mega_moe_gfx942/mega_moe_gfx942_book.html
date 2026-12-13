@@ -31,10 +31,14 @@
   .book-badge { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.05em; color: var(--accent); background: var(--accent-soft); padding: 2px 8px; border-radius: 999px; margin-bottom: 5px; }
   .sidebar-title { margin: 0; font-size: 15.5px; font-weight: 700; }
   .sidebar-sub { font-size: 11.5px; color: var(--text-muted); margin-top: 3px; }
-  /* Floating controls and popups (tips, popovers) sit on #cb-vv, which book.js (initVisualViewport) keeps on
-     the visual viewport at screen scale; its transform makes position: fixed inside it relative to it */
+  /* Floating controls (目录, 返回上一处) sit on #cb-vv, which book.js (initVisualViewport) keeps on the visual
+     viewport at screen scale; popups (tips, popovers) sit on #cb-pop, kept on the visual viewport at page
+     scale, so pinch-zoom enlarges them with the page. A layer's transform makes position: fixed inside it
+     relative to it; --vvw / --vvh: the visible area in CSS px (popup sizes) */
   #cb-vv { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 9999; pointer-events: none; transform-origin: 0 0; transform: translate(0, 0); }
   #cb-vv > * { pointer-events: auto; }
+  #cb-pop { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 10000; pointer-events: none; transform-origin: 0 0; transform: translate(0, 0); --vvw: 100vw; --vvh: 100vh; }
+  #cb-pop > * { pointer-events: auto; }
   /* 目录: docked on wide screens, over the page on narrow ones; closed, it is the square #toc-btn at the
      top-left (book.js initSideToggle) */
   #side-toggle { position: absolute; top: 10px; right: 8px; z-index: 1; width: 26px; height: 26px; padding: 0; display: flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text-muted); font-size: 15px; line-height: 1; cursor: pointer; }
@@ -290,7 +294,7 @@
   .qa-box.collapsed .qa-msgs, .qa-box.collapsed .qa-input-row, .qa-box.collapsed .qa-warn { display: none; }
   /* Function References / Callers Popover */
   #refs-popover {
-    position: fixed; z-index: 9850; display: none; width: 470px; max-width: 92vw;
+    position: fixed; z-index: 9850; display: none; width: 470px; max-width: calc(var(--vvw) * 0.92);
     background: #161b22; color: #e6edf3; border: 1px solid #a371f7; border-radius: 10px;
     box-shadow: 0 12px 34px rgba(0, 0, 0, 0.62); overflow: hidden; font-family: var(--font-sans);
   }
@@ -363,13 +367,13 @@
   }
   .ref-pill:hover, .ref-pill.active { background: rgba(56, 139, 253, 0.38); border-color: #79c0ff; color: #ffffff; }
   .note-popover {
-    position: fixed; z-index: 9920; width: 460px; max-width: 90vw; max-height: 62vh;
+    position: fixed; z-index: 9920; width: 460px; max-width: calc(var(--vvw) * 0.9); max-height: calc(var(--vvh) * 0.62);
     display: flex; flex-direction: column; overflow: hidden;
     background: #161b22; color: #e6edf3; border: 1px solid #388bfd; border-radius: 10px;
     box-shadow: 0 12px 34px rgba(0, 0, 0, 0.65); font-family: var(--font-sans); font-size: 12.5px; line-height: 1.56;
   }
   .note-popover.pinned { border-color: #79c0ff; box-shadow: 0 12px 36px rgba(56, 139, 253, 0.28), 0 0 0 1px rgba(121, 192, 255, 0.4); }
-  .note-popover.np-tip { width: max-content; max-width: min(460px, 90vw); }
+  .note-popover.np-tip { width: max-content; max-width: min(460px, calc(var(--vvw) * 0.9)); }
   .note-popover.np-tip .np-head { padding: 6px 10px; }
   .note-popover.np-tip .np-body { padding: 8px 12px; }
   .np-head {
@@ -423,7 +427,7 @@
     font-family: var(--font-mono); font-size: 11.2px; color: #c9d1d9; white-space: pre-wrap; word-break: break-word;
   }
   #refs-popover.ext-pop { width: 640px; border-color: #39c5cf; }
-  .xt-detail { max-height: 46vh; overflow-y: auto; padding: 9px 13px; border-bottom: 1px solid #2b323c; font-size: 12.5px; line-height: 1.5; }
+  .xt-detail { max-height: calc(var(--vvh) * 0.46); overflow-y: auto; padding: 9px 13px; border-bottom: 1px solid #2b323c; font-size: 12.5px; line-height: 1.5; }
   /* TV layout pictures (spec tv_layouts; tvlayout.js draws, book.js initTvPanel shows): [[tv:name]] pills */
   .tv-pill {
     display: inline-flex; align-items: center; padding: 0 7px; margin: 0 2px; border-radius: 999px;
@@ -436,10 +440,10 @@
   [data-theme="light"] .chapter .tv-pill:not(.src-cell *) { background: rgba(130, 80, 223, 0.08); border-color: rgba(130, 80, 223, 0.45); color: #8250df; }
   [data-theme="light"] .chapter .tv-pill:not(.src-cell *):hover,
   [data-theme="light"] .chapter .tv-pill.open:not(.src-cell *) { background: rgba(130, 80, 223, 0.18); color: #6639ba; }
-  #var-tooltip.tv-tip { border-color: #a371f7; max-width: min(560px, 92vw); }
+  #var-tooltip.tv-tip { border-color: #a371f7; max-width: min(560px, calc(var(--vvw) * 0.92)); }
   .tv-tip .vt-name { color: #d2a8ff; }
   /* a variable whose svgKey names a tv_layouts entry: the layout drawn in its tip */
-  #var-tooltip.tv-var { max-width: min(560px, 92vw); }
+  #var-tooltip.tv-var { max-width: min(560px, calc(var(--vvw) * 0.92)); }
   .vt-tv-head { color: #d2a8ff; font-size: 11.5px; font-weight: 600; }
   .vt-tv-form { margin: 1px 0 5px; color: #c9d1d9; font-family: var(--font-mono); font-size: 11px; }
   .vt-tv svg { border-radius: 4px; }
@@ -453,7 +457,7 @@
   .tv-pill.acc-pill.acc-nolay { border-style: dashed; color: #8b949e; border-color: rgba(139, 148, 158, 0.45); background: none; cursor: help; }
   #tv-pop {
     position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9960; display: none;
-    flex-direction: column; width: min(1320px, 96vw); max-height: 92vh;
+    flex-direction: column; width: min(1320px, calc(var(--vvw) * 0.96)); max-height: calc(var(--vvh) * 0.92);
     background: #161b22; color: #e6edf3; border: 1px solid #a371f7; border-radius: 10px;
     box-shadow: 0 16px 48px rgba(0, 0, 0, 0.62); font-family: var(--font-sans);
   }
@@ -525,15 +529,16 @@
   main.content .nb-annot th { background: #182232; color: #79c0ff; font-weight: 600; }
   main.content .nb-annot tr:nth-child(even) td { background: rgba(255, 255, 255, 0.02); }
   main.content .nb-annot tr:last-child td { border-bottom: none; }
-  #var-tooltip { position: fixed; z-index: 9999; pointer-events: none; display: none; width: max-content; max-width: min(440px, 90vw); background: #161b22; color: #e6edf3; border: 1px solid #388bfd; border-radius: 10px; padding: 8px 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.58); font-family: var(--font-sans); font-size: 12.5px; line-height: 1.52; animation: vt-pop 0.12s ease-out; }
+  #var-tooltip { position: fixed; z-index: 9999; pointer-events: none; display: none; width: max-content; max-width: min(440px, calc(var(--vvw) * 0.9)); max-height: calc(var(--vvh) - 16px); overflow-y: auto; overscroll-behavior: contain; background: #161b22; color: #e6edf3; border: 1px solid #388bfd; border-radius: 10px; padding: 8px 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.58); font-family: var(--font-sans); font-size: 12.5px; line-height: 1.52; animation: vt-pop 0.12s ease-out; }
   @keyframes vt-pop { from { opacity: 0; transform: translateY(3px); } }
   #var-tooltip.vt-capsule { border-radius: 999px; padding: 3px 12px; }
+  #var-tooltip.tip-touch { pointer-events: auto; }
   .vt-capsule .vt-head { margin: 0; flex-wrap: nowrap; white-space: nowrap; }
   .vt-go { font-family: var(--font-mono); font-size: 11px; color: #8b949e; }
   #var-tooltip.func-tip { border-color: #a371f7; }
   #var-tooltip.mod-tip { border-color: #3fb950; }
   .vt-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
-  .vt-name { font-family: var(--font-mono); font-size: 13.2px; font-weight: 700; color: #79c0ff; }
+  .vt-name { font-family: var(--font-mono); font-size: 13.2px; font-weight: 700; color: #79c0ff; min-width: 0; overflow-wrap: anywhere; }
   .func-tip .vt-name { color: #d2a8ff; }
   .mod-tip .vt-name { color: #56d364; }
   .vt-badge { font-family: var(--font-mono); font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: #21262d; border: 1px solid #30363d; color: #d2a8ff; }
@@ -549,11 +554,12 @@
   .vt-desc code { background: #26303d; border-color: #364152; color: #a5d6ff; }
   .vt-svg { margin-top: 8px; border-top: 1px solid #30363d; background: #0d1117; border-radius: 6px; padding: 6px; }
   .vt-svg svg { display: block; width: 100%; height: auto; }
-  .ft-params { margin-top: 7px; padding-top: 6px; border-top: 1px solid #2b323c; font-size: 11.8px; max-height: 210px; overflow: hidden; }
-  .ft-param-row { display: flex; gap: 6px; margin-bottom: 3px; align-items: baseline; }
+  .ft-params { margin-top: 7px; padding-top: 6px; border-top: 1px solid #2b323c; font-size: 11.8px; }
+  .ft-param-row { display: flex; flex-wrap: wrap; column-gap: 6px; margin-bottom: 3px; align-items: baseline; }
   .ft-pname { font-family: var(--font-mono); color: #79c0ff; font-weight: 600; white-space: nowrap; }
-  .ft-ptype { font-family: var(--font-mono); font-size: 10.5px; color: #a5d6ff; background: #21262d; padding: 0 5px; border-radius: 3px; white-space: nowrap; }
-  .ft-pdesc { color: #b1bac4; }
+  .ft-ptype { font-family: var(--font-mono); font-size: 10.5px; color: #a5d6ff; background: #21262d; padding: 0 5px; border-radius: 3px; max-width: 100%; overflow-wrap: anywhere; }
+  /* the description takes the rest of the row, or a row of its own when that is too narrow */
+  .ft-pdesc { color: #b1bac4; flex: 1 1 9em; min-width: 0; }
   .ft-ret { margin-top: 6px; padding-top: 5px; border-top: 1px dashed #30363d; font-size: 11.8px; color: #7ee787; font-family: var(--font-mono); }
   .kw { color: #ff7b72; } .cm { color: #8b949e; font-style: italic; } .str { color: #a5d6ff; } .num { color: #79c0ff; } .dec { color: #d2a8ff; }
   code { font-family: var(--font-mono); font-size: 0.88em; background: var(--bg-sidebar); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--border); }
@@ -586,8 +592,6 @@
 <button id="sel-ask-btn">💬 问 Copilot</button>
 <div id="cb-vv">
   <div id="progress-bar"></div>
-  <div id="var-tooltip"></div>
-  <div id="refs-popover"></div>
   <button id="jump-back-btn" title="Alt + ←">↩ 返回上一处 (Alt+←)</button>
   <div id="toc-backdrop"></div>
   <aside class="sidebar">
@@ -609,6 +613,10 @@
     <nav class="toc hidden" id="toc-fl"><a href="#file-__init__-py" onclick="openFile('file-__init__-py')"><span class="toc-num">01</span>__init__.py</a><a href="#file-mega_moe-py" onclick="openFile('file-mega_moe-py')"><span class="toc-num">01</span>mega_moe.py</a><a href="#file-routes-py" onclick="openFile('file-routes-py')"><span class="toc-num">01</span>routes.py</a><a href="#file-host-py" onclick="openFile('file-host-py')"><span class="toc-num">01</span>host.py</a><a href="#file-weights-py" onclick="openFile('file-weights-py')"><span class="toc-num">02</span>weights.py</a><a href="#file-cvt-py" onclick="openFile('file-cvt-py')"><span class="toc-num">02</span>cvt.py</a><a href="#file-protocol-py" onclick="openFile('file-protocol-py')"><span class="toc-num">03</span>protocol.py</a><a href="#file-comm-py" onclick="openFile('file-comm-py')"><span class="toc-num">03</span>comm.py</a><a href="#file-mega-py" onclick="openFile('file-mega-py')"><span class="toc-num">04</span>mega.py</a><a href="#file-hybrid-py" onclick="openFile('file-hybrid-py')"><span class="toc-num">04</span>hybrid.py</a><a href="#file-main-py" onclick="openFile('file-main-py')"><span class="toc-num">05</span>main.py</a><a href="#file-tasks-py" onclick="openFile('file-tasks-py')"><span class="toc-num">05</span>tasks.py</a><a href="#file-kloop-py" onclick="openFile('file-kloop-py')"><span class="toc-num">05</span>kloop.py</a><a href="#file-large_m-__init__-py" onclick="openFile('file-large_m-__init__-py')"><span class="toc-num">06</span>large_m/__init__.py</a><a href="#file-large_m-tasks-py" onclick="openFile('file-large_m-tasks-py')"><span class="toc-num">06</span>large_m/tasks.py</a><a href="#file-large_m-kloop-py" onclick="openFile('file-large_m-kloop-py')"><span class="toc-num">06</span>large_m/kloop.py</a><a href="#file-large_m-gateup-py" onclick="openFile('file-large_m-gateup-py')"><span class="toc-num">06</span>large_m/gateup.py</a><a href="#file-large_m-down-py" onclick="openFile('file-large_m-down-py')"><span class="toc-num">06</span>large_m/down.py</a><a href="#file-large_m-util-py" onclick="openFile('file-large_m-util-py')"><span class="toc-num">06</span>large_m/util.py</a><a href="#file-small_m-py" onclick="openFile('file-small_m-py')"><span class="toc-num">07</span>small_m.py</a><a href="#file-hw-py" onclick="openFile('file-hw-py')"><span class="toc-num">08</span>hw.py</a><a href="#file-atomic-py" onclick="openFile('file-atomic-py')"><span class="toc-num">08</span>atomic.py</a><a href="#file-mem-py" onclick="openFile('file-mem-py')"><span class="toc-num">08</span>mem.py</a></nav>
   </aside>
   <button id="toc-btn" type="button" title="目录" aria-label="目录" aria-expanded="false"><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path d="M2 3.5h12M2 8h12M2 12.5h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+</div>
+<div id="cb-pop">
+  <div id="var-tooltip"></div>
+  <div id="refs-popover"></div>
 </div>
 <main class="content">
   <div class="hero" id="ch0">
@@ -2410,10 +2418,11 @@
     else if (narrow.addListener) narrow.addListener(onWidth);
   })();
   // position: fixed pins to the layout viewport, which pinch-zoom (and, on phones, content wider than
-  // the screen) leaves partly off screen. #cb-vv holds the floating controls (目录, 返回上一处) and the
-  // popups, and is kept on the visual viewport, counter-scaled so they keep their screen size.
+  // the screen) leaves partly off screen. Two layers follow the visual viewport: #cb-vv holds the
+  // floating controls (目录, 返回上一处), counter-scaled so they keep their screen size; #cb-pop holds
+  // the popups at page scale, so pinch-zoom enlarges them like the page (--vvw / --vvh: its size).
   (function initVisualViewport() {
-    const layer = document.getElementById("cb-vv"), vv = window.visualViewport;
+    const layer = document.getElementById("cb-vv"), pops = document.getElementById("cb-pop"), vv = window.visualViewport;
     if (!layer || !vv) return;
     let placed = "";
     function place() {
@@ -2423,18 +2432,25 @@
       layer.style.width = vv.width * s + "px";
       layer.style.height = vv.height * s + "px";
       layer.style.transform = `translate(${vv.offsetLeft}px, ${vv.offsetTop}px) scale(${1 / s})`;
+      if (pops) {
+        pops.style.width = vv.width + "px";
+        pops.style.height = vv.height + "px";
+        pops.style.transform = `translate(${vv.offsetLeft}px, ${vv.offsetTop}px)`;
+        pops.style.setProperty("--vvw", vv.width + "px");
+        pops.style.setProperty("--vvh", vv.height + "px");
+      }
     }
     vv.addEventListener("resize", place);
     vv.addEventListener("scroll", place);
     window.addEventListener("scroll", place, { passive: true });
     place();
   })();
-  // Popups are placed in #cb-vv px (screen px of the visual viewport); getBoundingClientRect() and
-  // clientX/Y are layout-viewport px.
-  const vvLayer = document.getElementById("cb-vv");
+  // Popups are placed in #cb-pop px (CSS px from the visual viewport's top-left); getBoundingClientRect()
+  // and clientX/Y are layout-viewport px.
+  const vvLayer = document.getElementById("cb-pop") || document.getElementById("cb-vv");
   function vvPoint(x, y) {
     const v = window.visualViewport;
-    return v ? [(x - v.offsetLeft) * v.scale, (y - v.offsetTop) * v.scale] : [x, y];
+    return v ? [x - v.offsetLeft, y - v.offsetTop] : [x, y];
   }
   function vvRect(el) {
     const r = el.getBoundingClientRect(), [left, top] = vvPoint(r.left, r.top), [right, bottom] = vvPoint(r.right, r.bottom);
@@ -2442,7 +2458,7 @@
   }
   function vvSize() {
     const v = window.visualViewport;
-    return v ? [v.width * v.scale, v.height * v.scale] : [window.innerWidth, window.innerHeight];
+    return v ? [v.width, v.height] : [window.innerWidth, window.innerHeight];
   }
   function openFile(id) {
     const el = document.getElementById(id);
@@ -2655,7 +2671,12 @@
   const tapWord = () => (touchInput ? "再点一次" : "点击");
   // Like the note-capsule tips: above-right of the symbol, below it when there is no room
   // above, beside it when it fits neither; it stays put while the mouse moves.
+  let tipAnchor = null;
   function placeTip(anchor) {
+    // shown by a tap, a tip taller than the screen scrolls: it takes touches (see "Touch")
+    tip.classList.toggle("tip-touch", touchInput);
+    if (anchor !== tipAnchor) tip.scrollTop = 0;
+    tipAnchor = anchor;
     const r = vvRect(anchor), [vw, vh] = vvSize(), tw = tip.offsetWidth, th = tip.offsetHeight, m = 12;
     let x = r.right - 6, y = r.top - th - 6;
     if (y < m) {
@@ -2668,7 +2689,7 @@
     tip.style.left = Math.max(m, Math.min(x, vw - tw - m)) + "px";
     tip.style.top = Math.max(m, y) + "px";
   }
-  document.addEventListener("scroll", () => { if (activeTok && tip.style.display === "block") placeTip(activeTok); }, { capture: true, passive: true });
+  document.addEventListener("scroll", e => { if (e.target !== tip && activeTok && tip.style.display === "block") placeTip(activeTok); }, { capture: true, passive: true });
   function showVarTip(tok) {
     const key = tok.dataset.v, meta = VAR_META[key];
     if (!meta) return false;
@@ -2715,8 +2736,7 @@
     tip.className = "func-tip";
     let h = `<div class="vt-head"><span class="vt-name">${escHtml(info.qname)}</span><span class="vt-badge">${escHtml(info.kind || "def")}</span><span class="vt-badge vt-shape">${escHtml(rel)}:L${ln}</span></div><div class="vt-desc">${escHtml(info.summary)}</div>`;
     if (info.params && info.params.length) {
-      const shown = info.params.slice(0, 10);
-      h += `<div class="ft-params">` + shown.map(([pn, pt, pd]) => `<div class="ft-param-row"><span class="ft-pname">${escHtml(pn)}</span><span class="ft-ptype">${escHtml(pt)}</span><span class="ft-pdesc">${escHtml(pd)}</span></div>`).join("") + (info.params.length > 10 ? `<div class="ft-pdesc">… 其余 ${info.params.length - 10} 个参数见定义</div>` : "") + `</div>`;
+      h += `<div class="ft-params">` + info.params.map(([pn, pt, pd]) => `<div class="ft-param-row"><span class="ft-pname">${escHtml(pn)}</span><span class="ft-ptype">${escHtml(pt)}</span><span class="ft-pdesc">${escHtml(pd)}</span></div>`).join("") + `</div>`;
     }
     if (info.ret) h += `<div class="ft-ret">→ 返回: ${escHtml(info.ret)}</div>`;
     const isDefTok = tok.classList.contains("fdef") || tok.classList.contains("fdoc-pin");
@@ -4070,7 +4090,7 @@
     if (e.pointerType !== "touch") return;
     // touching anything else closes what a tap showed; popups stay while touched inside
     const t = e.target;
-    if (activeTok && !activeTok.contains(t)) { activeTok = null; tip.style.display = "none"; clearSymHi(); }
+    if (activeTok && !activeTok.contains(t) && !tip.contains(t)) { activeTok = null; tip.style.display = "none"; clearSymHi(); }
     if (!t.closest(".note-popover, .nb-annot") && !popStack.some(p => p.triggerEl.contains(t)) && !(hoverNotePill && hoverNotePill.contains(t))) {
       closePopFrom(0, false);
       hideHoverNoteBox();
