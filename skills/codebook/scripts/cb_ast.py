@@ -522,7 +522,8 @@ def extract_sources_from_html(html_path: pathlib.Path, dst_dir: pathlib.Path) ->
         r'.*?<div class="src-body">(.*?)</div>\s*</details>',
         re.S,
     )
-    line_re = re.compile(r'<span class="lc">(.*?)</span>(?=<span class="note-pill\b|</div>)')
+    # a line's code ends where its pills (notes, access layouts) or the line end begin
+    line_re = re.compile(r'<span class="lc">(.*?)</span>(?=<span class="(?:note-pill|tv-pill)\b|</div>)')
     deep_pill_re = re.compile(r'<span class="deep-pill"[^>]*>.*?</span>')
     tag_re = re.compile(r'<[^>]+>')
     rels = []
