@@ -62,14 +62,19 @@ python3 skills/codebook/scripts/codebook.py externals \
   --src path/to/dir --spec books/<name>/spec.json --package <目录对应的包名> \
   --root path/to/repo --root path/to/site-packages
 
-# 3. 按 spec.json 渲染单文件离线 HTML
+# 3. （可选，FlyDSL 内核）每条访存指令的 TV layout 写进 spec 的 access_layouts：
+#    先在内核的运行镜像里用 FLYDSL_DUMP_IR=1 + flyc.compile(..., compile_only=True) 编译出各内核的 IR（不需 GPU）
+python3 skills/codebook/scripts/codebook.py access \
+  --spec books/<name>/spec.json --dump <内核 1 的 dump 目录> --dump <内核 2 的 dump 目录>
+
+# 4. 按 spec.json 渲染单文件离线 HTML
 python3 skills/codebook/scripts/codebook.py render \
   --src path/to/dir \
   --spec books/<name>/spec.json \
   --out books/<name>/<name>_book.html \
   --strict
 
-# 4. 刷新 GitHub Pages 首页 index.html（启用下面的 git hook 后，commit 时自动完成）
+# 5. 刷新 GitHub Pages 首页 index.html（启用下面的 git hook 后，commit 时自动完成）
 python3 skills/codebook/scripts/codebook.py index
 ```
 
@@ -91,6 +96,7 @@ python3 skills/codebook/scripts/codebook.py index
 | **`Alt + ←`** 或右下角返回按钮 | 沿跳转历史栈一键返回上一处 |
 | **悬浮 / 点击**行尾蓝色精注胶囊（`▸ 标题`） | 悬浮在代码正下方临时展开精注卡片（移走自动隐藏）；点击固定打开/关闭 |
 | **悬浮 / 点击**紫色 layout 胶囊（`▦ …`，spec 的 `tv_layouts`） | 悬浮：这个 thread-value layout 的简洁形式（CuTe TV `(线程,值):(步长)` / Gluon linear 各 bit 的基）；点击：按需画出 layout 图（`分层放大` / `逐元素`，同 [flydsl_block](https://github.com/tingqli/flydsl_block/tree/main/figs) 的图），✕ 或 Esc 关闭 |
+| **悬浮 / 点击**代码行尾的访存胶囊（`ld·LDS 16B`、`st·HBM 4B`…，spec 的 `access_layouts`，FlyDSL 内核） | 悬浮：这条访存指令的 TV layout（每个 lane 访问哪些字节，LDS 按一行 128 B = 32 个 bank 画）、指令条数与调用链；点击：完整的图。虚线胶囊 = 没有静态 layout（地址取决于读到的数据、所有 lane 同一地址…），悬浮说明原因 |
 | **点击**代码行左侧 **`💬`** / 章节 **`💬 对本章提问`** / **划词选中** | 原地展开多轮 Copilot 问答框；点击 **`✏️ 写入电子书`** 秒级热更新并支持一键 **`↩ 撤销`** |
 | **手机 / 触屏**：轻点函数、变量或精注胶囊 | 第一次点显示悬浮信息框，再点同一处才执行点击动作（跳转 / 引用列表）；点别处关闭 |
 | 代码行最左侧的彩色竖条（spec 设了 `layout_files` 的书） | 颜色 = 这一行算出的值的 layout（每个 lane 持有哪个元素），同色 = 同一 layout；虚线竖条 = 跨 lane 操作（shuffle / bcast / readlane…）；**点击**行号右边的彩色圆点 ●（一类的起点）加亮这一类的整行底色并突出其竖条，再点或 Esc 取消 |

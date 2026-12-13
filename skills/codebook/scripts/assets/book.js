@@ -405,11 +405,50 @@
     return true;
   }
   // A [[tv:name]] pill: the concise forms of the layout; a click draws it (initTvPanel)
+  const ACC_WHY = {
+    broadcast: "所有 lane 访问同一个地址（广播）",
+    data: "地址取决于从内存读到的数据（如 token 下标、路由表），没有静态 layout",
+    runtime: "lane 的地址模式取决于运行时的参数",
+    nonlinear: "lane 的地址不是 lane 编号各位的线性组合（取模、钳位或步长不规则）",
+    partial: "只有一部分 lane 执行，且地址不成线性",
+    inactive: "第一轮迭代时没有 lane 执行这条指令（由循环状态决定的条件）",
+  };
+  function accLines(a) {
+    const out = [];
+    const n = a.count > 1 ? `${a.count} 条指令（同一 lane 模式，地址相差 wave 内统一的偏移）` : "1 条指令";
+    out.push(`${n} · 内核 ${a.kernels.map((k) => k.replace(/_[a-z]+\d.*$/, "")).join("、")}`);
+    if (a.linear) {
+      const u = a.unit === 4 ? "一格 = 4 B" : "一格 = 1 B";
+      const shape = a.space === "lds" && a.linear.shape.length === 2 && !a.pitch ? "，一行 = 128 B（32 个 bank）" : a.pitch ? `，行距 ${a.pitch} B` : "";
+      const wb = a.linear.warp_bases;
+      let waves = `${a.waves} 个 wave`;
+      if (a.waves > 1 && wb.length && wb.every((b) => b.every((c) => !c))) waves += "（访问同样的地址）";
+      else if (a.waves > 1 && !wb.length) waves += "（wave 之间的偏移取决于运行时值或不成线性，只画一个 wave）";
+      if (a.other_waves) waves += `；另有 ${a.other_waves} 个 wave 的地址模式不同`;
+      out.push(`${u}${shape}；${a.lane_count < 64 ? a.lane_count : 64} 个 lane × ${waves}`);
+    } else {
+      out.push(ACC_WHY[a.status] || a.status);
+    }
+    if (a.conditional) out.push("在取决于运行时值的条件内（按条件成立画）");
+    return out;
+  }
   function showTvTip(tok) {
     const name = tok.dataset.tv, e = TV_LAYOUTS[name];
     if (!e || !window.TVL) return false;
     tip.className = "tv-tip";
-    let h = `<div class="vt-head"><span class="vt-name">▦ ${escHtml(e.title || name)}</span><span class="vt-badge">TV layout</span></div>`;
+    let h = `<div class="vt-head"><span class="vt-name">▦ ${escHtml(e.title || name)}</span><span class="vt-badge">${e.acc ? "访存指令" : "TV layout"}</span></div>`;
+    if (e.acc) {
+      h += accLines(e.acc).map((l) => `<div class="vt-desc">${escHtml(l)}</div>`).join("");
+      h += `<div class="xt-src">${e.acc.calls.slice(0, 2).map(escHtml).join("<br>")}${e.acc.calls.length > 2 ? `<br>… 另有 ${e.acc.calls.length - 2} 条调用链` : ""}</div>`;
+      if (!e.linear) {
+        tip.innerHTML = h; tip.style.display = "block"; placeTip(tok);
+        return true;
+      }
+      h += tvTipFigure(name, true);
+      h += `<div class="vt-jump-hint">🔍 ${tapWord()}画完整的 layout 图</div>`;
+      tip.innerHTML = h; tip.style.display = "block"; placeTip(tok);
+      return true;
+    }
     try {
       const r = TVL.fromSpec(e), L = r.layout;
       h += `<div class="xt-sig">cute   ${escHtml(r.cute || "–")}</div><div class="xt-sig">linear ${escHtml(r.linear)}</div>`
@@ -423,7 +462,7 @@
   }
   // A variable's tip: the drawing of its tv_layouts entry (panels only; Shift+click: the full one)
   const tvBare = {};
-  function tvTipFigure(name) {
+  function tvTipFigure(name, noHead) {
     const e = TV_LAYOUTS[name];
     try {
       if (!tvBare[name]) {
@@ -431,7 +470,7 @@
         tvBare[name] = { cute: r.cute, svg: TVL.layoutSvg(r.layout, { style: e.style, bare: true }) };
       }
       const f = tvBare[name];
-      return `<div class="vt-svg vt-tv"><div class="vt-tv-head">▦ ${escHtml(e.title || name)}</div>`
+      return `<div class="vt-svg vt-tv">${noHead ? "" : `<div class="vt-tv-head">▦ ${escHtml(e.title || name)}</div>`}`
         + (f.cute ? `<div class="vt-tv-form">cute ${escHtml(f.cute)}</div>` : "") + f.svg + `</div>`;
     } catch (err) {
       return `<div class="vt-svg vt-tv"><div class="tv-err">画不出来：${escHtml(err.message)}</div></div>`;
@@ -2583,6 +2622,8 @@
       ev.stopPropagation();
       if (t.hasAttribute("data-tv-close")) { close(); return; }
       if (t.dataset.tvStyle) { if (cur) open(cur.name, t.dataset.tvStyle); return; }
+      const te = TV_LAYOUTS[t.dataset.tv];
+      if (te && !te.linear && !te.cute) return;  // an access without a static layout: the tip says why
       if (cur && cur.name === t.dataset.tv && pop.style.display !== "none") { close(); return; }
       tip.style.display = "none";
       open(t.dataset.tv, null, t);

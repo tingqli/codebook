@@ -93,6 +93,23 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     tv_vars = [n for n, m in var_meta.items() if len(m) > 3 and m[3] in tv_layouts] + [
         f"{f}:{n}" for f, d in file_var_overrides.items() for n, m in d.items() if len(m) > 3 and m[3] in tv_layouts
     ]
+    # The layouts of the memory instructions (codebook.py access, from FlyDSL IR dumps): one pill per
+    # line and layout, drawn like tv_layouts (generated entries "@rel:line#k")
+    access_layouts = spec.get("access_layouts", {})
+    acc_pills = {}
+    if access_layouts:
+        tv_layouts = dict(tv_layouts)
+        for key, ents in access_layouts.items():
+            for k, e in enumerate(ents):
+                name = f"@{key}#{k}"
+                what = {"load": "读", "store": "写", "atomic": "原子"}.get(e["op"], e["op"])
+                where = "LDS" if e["space"] == "lds" else "HBM"
+                ent = {"title": f"{where} {what} {e['bytes']} B/lane · {key}", "acc": e}
+                if e.get("linear"):
+                    ent["linear"] = e["linear"]
+                tv_layouts[name] = ent
+                short = {"load": "ld", "store": "st", "atomic": "atom"}.get(e["op"], e["op"])
+                acc_pills.setdefault(key, []).append((name, f"{short}·{where} {e['bytes']}B", bool(e.get("linear"))))
 
     # Build call-site resolution indices
     file_funcs = {}
@@ -448,7 +465,10 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                     note_pills_parts.append(
                         f'<span class="{cls}" data-note="{nid}"{disp_attr}{trig_attr}{clk_attr}>{prefix}{html.escape(ititle)}{mini_tools}</span>'
                     )
-            note_pills_html = "".join(note_pills_parts)
+            note_pills_html = "".join(note_pills_parts) + "".join(
+                f'<span class="tv-pill acc-pill{"" if drawn else " acc-nolay"}" data-tv="{html.escape(nm)}">{html.escape(lab)}</span>'
+                for nm, lab, drawn in acc_pills.get(f"{rel_path}:{i}", [])
+            )
             ask_btn = (
                 f'<span class="ask-line-btn" data-ask-line="{html.escape(rel_path)}::{i}" title="在此行插入 Copilot 问答">💬</span>'
                 f'<span class="add-note-btn" data-add-note="{html.escape(rel_path)}::{i}" title="在此行手动新增精注">＋</span>'
@@ -590,10 +610,15 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             if ext_docs else ""
         )
         + (
-            f" | TV layouts: {len(tv_layouts)} ({len(tv_refs)} pills, {len(tv_vars)} variables"
+            f" | TV layouts: {len(spec.get('tv_layouts', {}))} ({len(tv_refs)} pills, {len(tv_vars)} variables"
             + (f", unknown: {sorted(set(n.strip() for n in tv_refs) - set(tv_layouts))}" if set(n.strip() for n in tv_refs) - set(tv_layouts) else "")
             + ")"
             if tv_layouts or tv_refs else ""
+        )
+        + (
+            f" | Access: {len(access_layouts)} lines, {sum(len(v) for v in acc_pills.values())} pills "
+            f"({sum(1 for v in acc_pills.values() for _, _, d in v if d)} drawn)"
+            if access_layouts else ""
         )
     )
     if args.strict and stats["missed_notes"]:

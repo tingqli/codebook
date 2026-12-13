@@ -438,6 +438,12 @@
   .vt-tv svg { border-radius: 4px; }
   .vt-tv .tv-err { color: #ffa198; font-size: 12px; }
   .vt-jump-hint.tv-hint { color: #d2a8ff; }
+  /* a memory instruction's layout (spec access_layouts, codebook.py access): small pills at the line end */
+  .tv-pill.acc-pill {
+    margin-left: 6px; padding: 0 5px; font-family: var(--font-mono); font-size: 0.78em; font-weight: 500;
+    background: rgba(163, 113, 247, 0.08); border-color: rgba(163, 113, 247, 0.35); color: #b392f0;
+  }
+  .tv-pill.acc-pill.acc-nolay { border-style: dashed; color: #8b949e; border-color: rgba(139, 148, 158, 0.45); background: none; cursor: help; }
   #tv-pop {
     position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9960; display: none;
     flex-direction: column; width: min(1320px, 96vw); max-height: 92vh;

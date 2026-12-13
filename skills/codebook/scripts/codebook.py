@@ -8,6 +8,7 @@ Subcommands:
   inventory <target> [--out FILE] [--follow-imports]
   render    --src <target>|--from-html <book.html> --spec <spec.json> --out <book.html> [--strict]
   externals --src <target>|--from-html <book.html> --spec <spec.json> --root [LABEL=]DIR ... [--package P]
+  access    --spec <spec.json> --dump <FlyDSL IR dump dir> ... [--src-root DIR]
   serve     [books_dir] [--port 8080]     (default books/; pick a book on the index page)
   index     [--books-dir books] [--out index.html] [--title codebook] [--repo owner/name] [--branch main] [--static] [--rev REV] [--check] [-q]
 """
@@ -20,6 +21,7 @@ _SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent)
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
+from cb_access import cmd_access
 from cb_ast import cmd_inventory
 from cb_ext import cmd_externals
 from cb_render import cmd_index, cmd_render
@@ -52,6 +54,12 @@ def main():
     p_ext.add_argument("--root", action="append", default=[], help="[LABEL=]DIR holding imported packages as source (a repo checkout, site-packages); repeat; LABEL defaults to the dist-info version or git commit")
     p_ext.add_argument("--package", default=None, help="Dotted package of the book's directory, for relative imports above it (stored in the spec)")
     p_ext.set_defaults(func=cmd_externals)
+
+    p_acc = sub.add_parser("access", help="Write the thread-value layout of every memory instruction of FlyDSL kernels (from their IR dumps) into spec.json (access_layouts)")
+    p_acc.add_argument("--spec", required=True, help="spec.json to update")
+    p_acc.add_argument("--dump", action="append", required=True, help="A kernel's FLYDSL_DUMP_IR=1 directory (or its IR file after convert_fly_to_rocdl); repeat per kernel")
+    p_acc.add_argument("--src-root", default=None, help="The book's directory as the dump's source locations name it (default: from the spec's package, e.g. /aiter/ops/flydsl/kernels/mega_moe_gfx942/)")
+    p_acc.set_defaults(func=cmd_access)
 
     p_srv = sub.add_parser("serve", help="Serve a books directory with live Q&A and note editing (pick a book in the browser)")
     p_srv.add_argument("books_dir", nargs="?", default="books", help="Directory of books/<name>/ (<name>_book.html + spec.json); default: books")

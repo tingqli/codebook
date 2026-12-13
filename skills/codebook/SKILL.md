@@ -18,7 +18,7 @@ The CLI is `scripts/codebook.py` together with its sibling modules (`cb_*.py`) a
    Without git: `curl -fsSL https://github.com/tingqli/codebook/archive/refs/heads/main.tar.gz | tar -xz -C /tmp && mv /tmp/codebook-main /tmp/codebook`.
 3. Set `CB=<that directory>/codebook.py` (fetched: `CB=/tmp/codebook/skills/codebook/scripts/codebook.py`); every command below runs `python3 $CB`.
 
-Done when `python3 $CB --help` lists `inventory`, `render`, `externals`, `serve` and `index`.
+Done when `python3 $CB --help` lists `inventory`, `render`, `externals`, `access`, `serve` and `index`.
 
 ## Step 1: AST Inventory
 
@@ -112,7 +112,7 @@ Write `/tmp/codebook_spec.json` (or a small generator script that emits it) matc
 
 ## Step 4: Layout Bars (Per-Lane Kernel Code)
 
-Code that computes per lane (GPU kernels written with `thread_idx`, lane / wave ids, `shuffle`, `readlane`, `ballot`) gets layout bars: every line has a bar at its left in the color of the lane layout of what it computes. `cb_layout.py` finds the classes from dataflow (no annotations); lines with a lane-dependent cross-lane call get a dashed bar, and a ● after the line number marks where a class starts (clicking it tints the class's lines). Code without per-lane values goes on to Step 5.
+Code that computes per lane (GPU kernels written with `thread_idx`, lane / wave ids, `shuffle`, `readlane`, `ballot`) gets layout bars: every line has a bar at its left in the color of the lane layout of what it computes. `cb_layout.py` finds the classes from dataflow (no annotations); lines with a lane-dependent cross-lane call get a dashed bar, and a ● after the line number marks where a class starts (clicking it tints the class's lines). Code without per-lane values goes on to Step 6.
 
 1. Add `"layout_files": "*"` (or the list of kernel files) to the spec.
 2. Grep the code for `thread_idx`, `lane`, `shuffle`, `readlane`, `readfirstlane`, `ballot` and the helpers wrapping them, and name the book's own ones in `layout_rules`. The defaults already know `lane`/`tid`/`tx`, `wave`/`warp`, `readlane`/`readfirstlane`/`ballot`, `shuffle_*` and `gemm`; lists extend them, dicts update them:
@@ -134,9 +134,22 @@ Code that computes per lane (GPU kernels written with `thread_idx`, lane / wave 
    }
    ```
 
-Done when every lane, uniform, gather and cross-lane helper the grep found is in `layout_rules` (Step 6 checks the bars).
+Done when every lane, uniform, gather and cross-lane helper the grep found is in `layout_rules` (Step 7 checks the bars).
 
-## Step 5: External Tips
+## Step 5: Access Layouts (FlyDSL Kernels)
+
+Every memory instruction of a FlyDSL kernel (buffer / global / LDS load, store, atomic) maps (lane, byte) to an address: a thread-value layout. `codebook.py access` reads it off the kernel's compiled IR, and the book shows it as a pill at the end of the line that computes the address (hover: the drawing, LDS in rows of 128 B = its 32 banks; click: the full picture). An access without a static layout (an address from loaded data, a broadcast, a non-linear one) gets a dashed pill saying why. Code that is no FlyDSL kernel goes on to Step 6.
+
+1. Compile every kernel the book shows, once, for one representative configuration, with IR dumps and no GPU: in the image the code runs in, with the FlyDSL version the target pins, set `FLYDSL_DUMP_IR=1 FLYDSL_DUMP_DIR=<dir> FLYDSL_GPU_ARCH=<gfx>` and call `flyc.compile(launcher, *dummy_args, compile_only=True)` on each kernel builder's launcher (integers for pointer and size arguments). Keep each kernel's dump in its own directory (variants of one kernel share FlyDSL's dump name), and keep the script next to the book (`books/<name>/access_dumps.py`; mega_moe_gfx942's is an example).
+2. Run:
+   ```bash
+   python3 $CB access --spec /tmp/codebook_spec.json --dump <dump dir> --dump <dump dir> ...
+   ```
+   It takes the IR right after `convert_fly_to_rocdl`, evaluates each access's address for every thread of the workgroup (first loop iteration; conditions on kernel arguments or memory taken as met), fits lane and wave bases, attaches each access to the innermost line of its call stack that is not a helper passing the address through, and writes `access_layouts` and `access_kernels` into the spec. `--src-root` names the book's directory as the dump's source locations spell it, when the spec's `package` does not.
+
+Done when it lists every kernel with its memory ops and prints `access_layouts: N lines, M entries (K drawn)`.
+
+## Step 6: External Tips
 
 Names the code imports from outside the target (its framework, torch, the rest of its repo: `rocdl.ballot`, `fx.Int32`, a helper an embedded module re-exports as `_u`) get hover tips from their original source: kind, signature, docstring, short body, and the defining file, version and line.
 
@@ -154,7 +167,7 @@ Names the code imports from outside the target (its framework, torch, the rest o
 
 Done when a re-run prints `0 without zh` and its `not found` list holds only names without Python source (C extensions, builtins); a missing root shows up there.
 
-## Step 6: Render & Verify
+## Step 7: Render & Verify
 
 Render into a books-directory layout (`<books_dir>/<name>/<name>_book.html` next to its `spec.json`; use `/tmp/codebook_books` for previews, or the repo's `books/` when publishing) with `--strict`:
 ```bash
@@ -168,6 +181,7 @@ Confirm:
 - with `layout_files`: `Layout: N classes on M lines`, and the `.code-line` of a line computing only wave-uniform values (a `readfirstlane` result, a loop bound) carries no `data-lyl` (a missing `uniform` rule merges unrelated classes)
 - with `ext_docs`: `External: … (K zh, 0 without entry)`, K = the symbols
 - with `tv_layouts`: `TV layouts: N (M pills, K variables)` with no `unknown:` list
+- with `access_layouts`: `Access: N lines, M pills (K drawn)`
 
 Tell the user the output HTML path and a one-line preview command with live multi-turn Copilot CLI Q&A and in-browser book editing (it serves every book in the directory; open `http://127.0.0.1:8080/` and pick one):
 ```bash
