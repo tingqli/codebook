@@ -98,7 +98,7 @@ python3 skills/codebook/scripts/codebook.py index
 | **悬浮 / 点击**紫色 layout 胶囊（`▦ …`，spec 的 `tv_layouts`） | 悬浮：这个 thread-value layout 的简洁形式（CuTe TV `(线程,值):(步长)` / Gluon linear 各 bit 的基）；点击：按需画出 layout 图（`分层放大` / `逐元素`，同 [flydsl_block](https://github.com/tingqli/flydsl_block/tree/main/figs) 的图），✕ 或 Esc 关闭 |
 | **悬浮 / 点击**代码行尾的访存胶囊（`ld·LDS 16B`、`st·HBM 4B`…，spec 的 `access_layouts`，FlyDSL 内核） | 悬浮：这条访存指令的 TV layout（每个 lane 访问哪些字节，LDS 按一行 128 B = 32 个 bank 画）、指令条数与调用链；点击：完整的图。虚线胶囊 = 没有静态 layout（地址取决于读到的数据、所有 lane 同一地址…），悬浮说明原因 |
 | **点击**代码行左侧 **`💬`** / 章节 **`💬 对本章提问`** / **划词选中** | 原地展开多轮 Copilot 问答框；点击 **`✏️ 写入电子书`** 秒级热更新并支持一键 **`↩ 撤销`** |
-| **手机 / 触屏**：轻点函数、变量或精注胶囊 | 第一次点显示悬浮信息框，再点同一处才执行点击动作（跳转 / 引用列表）；点别处关闭 |
+| **手机 / 触屏**：轻点函数、变量或精注胶囊 | 第一次点显示悬浮信息框，再点同一处才执行点击动作（跳转 / 引用列表）；点别处关闭。信息框和弹出框随双指缩放一起放大缩小，始终留在屏幕内；比屏幕高时在框内上下滑动 |
 | 代码行最左侧的彩色竖条（spec 设了 `layout_files` 的书） | 颜色 = 这一行算出的值的 layout（每个 lane 持有哪个元素），同色 = 同一 layout；虚线竖条 = 跨 lane 操作（shuffle / bcast / readlane…）；**点击**行号右边的彩色圆点 ●（一类的起点）加亮这一类的整行底色并突出其竖条，再点或 Esc 取消 |
 
 ---

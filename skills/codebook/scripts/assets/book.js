@@ -59,10 +59,11 @@
     else if (narrow.addListener) narrow.addListener(onWidth);
   })();
   // position: fixed pins to the layout viewport, which pinch-zoom (and, on phones, content wider than
-  // the screen) leaves partly off screen. #cb-vv holds the floating controls (目录, 返回上一处) and the
-  // popups, and is kept on the visual viewport, counter-scaled so they keep their screen size.
+  // the screen) leaves partly off screen. Two layers follow the visual viewport: #cb-vv holds the
+  // floating controls (目录, 返回上一处), counter-scaled so they keep their screen size; #cb-pop holds
+  // the popups at page scale, so pinch-zoom enlarges them like the page (--vvw / --vvh: its size).
   (function initVisualViewport() {
-    const layer = document.getElementById("cb-vv"), vv = window.visualViewport;
+    const layer = document.getElementById("cb-vv"), pops = document.getElementById("cb-pop"), vv = window.visualViewport;
     if (!layer || !vv) return;
     let placed = "";
     function place() {
@@ -72,18 +73,25 @@
       layer.style.width = vv.width * s + "px";
       layer.style.height = vv.height * s + "px";
       layer.style.transform = `translate(${vv.offsetLeft}px, ${vv.offsetTop}px) scale(${1 / s})`;
+      if (pops) {
+        pops.style.width = vv.width + "px";
+        pops.style.height = vv.height + "px";
+        pops.style.transform = `translate(${vv.offsetLeft}px, ${vv.offsetTop}px)`;
+        pops.style.setProperty("--vvw", vv.width + "px");
+        pops.style.setProperty("--vvh", vv.height + "px");
+      }
     }
     vv.addEventListener("resize", place);
     vv.addEventListener("scroll", place);
     window.addEventListener("scroll", place, { passive: true });
     place();
   })();
-  // Popups are placed in #cb-vv px (screen px of the visual viewport); getBoundingClientRect() and
-  // clientX/Y are layout-viewport px.
-  const vvLayer = document.getElementById("cb-vv");
+  // Popups are placed in #cb-pop px (CSS px from the visual viewport's top-left); getBoundingClientRect()
+  // and clientX/Y are layout-viewport px.
+  const vvLayer = document.getElementById("cb-pop") || document.getElementById("cb-vv");
   function vvPoint(x, y) {
     const v = window.visualViewport;
-    return v ? [(x - v.offsetLeft) * v.scale, (y - v.offsetTop) * v.scale] : [x, y];
+    return v ? [x - v.offsetLeft, y - v.offsetTop] : [x, y];
   }
   function vvRect(el) {
     const r = el.getBoundingClientRect(), [left, top] = vvPoint(r.left, r.top), [right, bottom] = vvPoint(r.right, r.bottom);
@@ -91,7 +99,7 @@
   }
   function vvSize() {
     const v = window.visualViewport;
-    return v ? [v.width * v.scale, v.height * v.scale] : [window.innerWidth, window.innerHeight];
+    return v ? [v.width, v.height] : [window.innerWidth, window.innerHeight];
   }
   function openFile(id) {
     const el = document.getElementById(id);
@@ -304,7 +312,12 @@
   const tapWord = () => (touchInput ? "再点一次" : "点击");
   // Like the note-capsule tips: above-right of the symbol, below it when there is no room
   // above, beside it when it fits neither; it stays put while the mouse moves.
+  let tipAnchor = null;
   function placeTip(anchor) {
+    // shown by a tap, a tip taller than the screen scrolls: it takes touches (see "Touch")
+    tip.classList.toggle("tip-touch", touchInput);
+    if (anchor !== tipAnchor) tip.scrollTop = 0;
+    tipAnchor = anchor;
     const r = vvRect(anchor), [vw, vh] = vvSize(), tw = tip.offsetWidth, th = tip.offsetHeight, m = 12;
     let x = r.right - 6, y = r.top - th - 6;
     if (y < m) {
@@ -317,7 +330,7 @@
     tip.style.left = Math.max(m, Math.min(x, vw - tw - m)) + "px";
     tip.style.top = Math.max(m, y) + "px";
   }
-  document.addEventListener("scroll", () => { if (activeTok && tip.style.display === "block") placeTip(activeTok); }, { capture: true, passive: true });
+  document.addEventListener("scroll", e => { if (e.target !== tip && activeTok && tip.style.display === "block") placeTip(activeTok); }, { capture: true, passive: true });
   function showVarTip(tok) {
     const key = tok.dataset.v, meta = VAR_META[key];
     if (!meta) return false;
@@ -364,8 +377,7 @@
     tip.className = "func-tip";
     let h = `<div class="vt-head"><span class="vt-name">${escHtml(info.qname)}</span><span class="vt-badge">${escHtml(info.kind || "def")}</span><span class="vt-badge vt-shape">${escHtml(rel)}:L${ln}</span></div><div class="vt-desc">${escHtml(info.summary)}</div>`;
     if (info.params && info.params.length) {
-      const shown = info.params.slice(0, 10);
-      h += `<div class="ft-params">` + shown.map(([pn, pt, pd]) => `<div class="ft-param-row"><span class="ft-pname">${escHtml(pn)}</span><span class="ft-ptype">${escHtml(pt)}</span><span class="ft-pdesc">${escHtml(pd)}</span></div>`).join("") + (info.params.length > 10 ? `<div class="ft-pdesc">… 其余 ${info.params.length - 10} 个参数见定义</div>` : "") + `</div>`;
+      h += `<div class="ft-params">` + info.params.map(([pn, pt, pd]) => `<div class="ft-param-row"><span class="ft-pname">${escHtml(pn)}</span><span class="ft-ptype">${escHtml(pt)}</span><span class="ft-pdesc">${escHtml(pd)}</span></div>`).join("") + `</div>`;
     }
     if (info.ret) h += `<div class="ft-ret">→ 返回: ${escHtml(info.ret)}</div>`;
     const isDefTok = tok.classList.contains("fdef") || tok.classList.contains("fdoc-pin");
@@ -1719,7 +1731,7 @@
     if (e.pointerType !== "touch") return;
     // touching anything else closes what a tap showed; popups stay while touched inside
     const t = e.target;
-    if (activeTok && !activeTok.contains(t)) { activeTok = null; tip.style.display = "none"; clearSymHi(); }
+    if (activeTok && !activeTok.contains(t) && !tip.contains(t)) { activeTok = null; tip.style.display = "none"; clearSymHi(); }
     if (!t.closest(".note-popover, .nb-annot") && !popStack.some(p => p.triggerEl.contains(t)) && !(hoverNotePill && hoverNotePill.contains(t))) {
       closePopFrom(0, false);
       hideHoverNoteBox();
