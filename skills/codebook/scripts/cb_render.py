@@ -120,10 +120,10 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     file_var_defs, global_var_defs = collect_var_defs(src_root, all_rels)
     file_globals, all_globals = collect_global_meta(src_root, all_rels)
     local_defs = collect_single_def_locals(src_root, all_rels)
-    # Layout background: classes of per-lane variables in the spec's layout_files ("*": all)
+    # Layout bars: classes of per-lane values in the spec's layout_files ("*": all)
     layout_sel = spec.get("layout_files", [])
     layout_files = {r for r in all_rels if layout_sel == "*" or r in layout_sel}
-    ly_tok, ly_marks, ly_xtok, ly_info, ly_lines = collect_layout(
+    _, ly_marks, ly_xtok, ly_info, ly_lines = collect_layout(
         src_root, sorted(layout_files), spec.get("layout_rules")
     )
     # External tips: tokens naming what the book imports from outside it (spec ext_docs,
@@ -237,10 +237,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                     while nxt < n_line and line[nxt] == " ":
                         nxt += 1
                     is_call = nxt < n_line and line[nxt] == "("
-                    lyv = None if is_call else ly_tok.get((rel_path, lineno, raw_tok))
-                    ly_attr = (f' data-ly="{lyv}"' if lyv else "") + (
-                        ' data-lyx="1"' if (rel_path, lineno, raw_tok) in ly_xtok else ""
-                    )
+                    ly_attr = ' data-lyx="1"' if (rel_path, lineno, raw_tok) in ly_xtok else ""
                     xp = ext_tok.get((rel_path, lineno, m.start()))
                     if xp:
                         out.append(ext_span(xp, rel_path, lineno, "xtok", txt, ly_attr))
@@ -285,7 +282,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                             cls = "jtok vdef" if is_vdef else "jtok"
                             out.append(f'<span class="{cls}"{def_attr}{ly_attr}>{txt}</span>')
                         else:
-                            out.append(f'<span class="lyv"{ly_attr}>{txt}</span>' if ly_attr else txt)
+                            out.append(f'<span{ly_attr}>{txt}</span>' if ly_attr else txt)
             pos = m.end()
         if pos < len(line):
             out.append(html.escape(line[pos:]))
@@ -446,7 +443,10 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             ly_mark = ly_div = ""
             if rel_path in layout_files:
                 mk = ly_marks.get((rel_path, i), {})
-                dot = f'<span class="ly-dot" data-ly="{mk["birth"]}">●</span>' if "birth" in mk else ""
+                dot = (
+                    f'<span class="ly-dot" data-ly="{mk["birth"]}" title="一类 layout 的起点：点击突出这一类的竖条（再点或 Esc 取消）">●</span>'
+                    if "birth" in mk else ""
+                )
                 xs = '<span class="ly-x">⇄</span>' if mk.get("cross") else ""
                 ly_mark = f'<span class="ly-mark">{dot}{xs}</span>'
                 labs = ly_lines.get((rel_path, i), [])
@@ -551,7 +551,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         .replace("__SHORT_NOTES_JSON__", json.dumps(short_notes, ensure_ascii=False)) \
         .replace("__NOTE_BY_LOC_JSON__", json.dumps(note_by_loc, ensure_ascii=False)) \
         .replace("__MOD_DOCS_JSON__", json.dumps(mod_docs, ensure_ascii=False)) \
-        .replace("__LY_INFO_JSON__", json.dumps(ly_info, ensure_ascii=False)) \
+        .replace("__LY_INFO_JSON__", json.dumps({k: {"color": v["color"]} for k, v in ly_info.items()})) \
         .replace("__EXT_DOCS_JSON__", json.dumps(
             {k: {f: v for f, v in e.items() if f != "uses"} for k, e in sorted(ext_used.items()) if e},
             ensure_ascii=False,
@@ -568,7 +568,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         f"Var hovers: {stats['vtoks']} ({stats['vsvgs']} SVG) | "
         f"Var jumps: {stats['vjumps']} | Inline notes: {stats['notes']} "
         f"(pills: {stats['pill_notes']}, blocks: {stats['notes'] - stats['pill_notes']}, missed: {len(stats['missed_notes'])})"
-        + (f" | Layout: {len(ly_info)} classes, {len(ly_lines)} tinted lines" if layout_files else "")
+        + (f" | Layout: {len(ly_info)} classes on {len(ly_lines)} lines" if layout_files else "")
         + (
             f" | External: {stats['xtoks']} tokens, {len(ext_used)} symbols "
             f"({sum(1 for e in ext_used.values() if e.get('zh'))} zh, "

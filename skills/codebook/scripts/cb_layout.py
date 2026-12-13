@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""cb_layout.py — Layout classes of SIMT kernel code (the 🎨 Layout background).
+"""cb_layout.py — Layout classes of SIMT kernel code (the layout bars of a book).
 
 Each lane of a wave holds its own value of a variable; which element a lane holds is the
 variable's layout. Variables connected by dataflow share a layout and form one class,
@@ -13,9 +13,9 @@ found without annotations:
 - a helper called once joins its parameters with the arguments; one called from several
   places is summarized per call.
 
-Values that never depend on a lane name are wave-uniform ("U"). Each line is tinted by
-the class of what it computes; lines with a lane-dependent cross-lane call are marked.
-A book adds its own names and helpers with ``layout_rules`` in its spec.
+Values that never depend on a lane name are wave-uniform ("U"). Each line gets a bar in
+the color of the class of what it computes; lines with a lane-dependent cross-lane call
+are marked. A book adds its own names and helpers with ``layout_rules`` in its spec.
 """
 
 import ast
@@ -38,10 +38,10 @@ DEFAULT_RULES = {
     # other cross-lane calls: marked on their lines, element-wise for the classes
     "cross": ["shuffle_xor", "shuffle_up", "shuffle_down", "gemm"],
 }
-# No red: red stripes mark the cross-lane lines. Consecutive entries (what nearby
-# classes usually get) are far apart in hue.
+# No red: red marks the cross-lane calls. Consecutive entries (what nearby classes
+# usually get) are far apart in hue.
 PALETTE = ["#ff9e64", "#7aa2f7", "#9ece6a", "#bb9af7", "#e6c35c", "#3fd5c4", "#e27ee2", "#7dcfff"]
-NEAR = 40  # classes whose tinted lines are this close never share a color
+NEAR = 40  # classes whose lines are this close never share a color
 
 
 def merge_rules(extra=None):
@@ -570,7 +570,7 @@ def collect_layout(src_root, rels, rules=None):
     rules = merge_rules(rules)
     tok, marks, xtok, info, lines = {}, {}, set(), {}, {}
     n = 0
-    near = {}  # label -> labels with tinted lines within NEAR lines
+    near = {}  # label -> labels with lines within NEAR lines
     for rel in rels:
         try:
             fl = FileLayout((src_root / rel).read_text(encoding="utf-8"), rules)
@@ -603,20 +603,20 @@ def collect_layout(src_root, rels, rules=None):
             if glines or deps & fl.dep:
                 marks.setdefault((rel, line), {})["cross"] = True
                 xtok.add((rel, line, fname))
-        tinted = []
+        barred = []
         for line, roots in fl.line_roots().items():
             labs = [label[r] for r in roots if r in label]
             if labs:
                 lines[(rel, line)] = labs
-                tinted.extend((line, lab) for lab in labs)
-        tinted.sort()
-        for i, (ln, lab) in enumerate(tinted):
+                barred.extend((line, lab) for lab in labs)
+        barred.sort()
+        for i, (ln, lab) in enumerate(barred):
             near.setdefault(lab, set())
             j = i - 1
-            while j >= 0 and ln - tinted[j][0] <= NEAR:
-                if tinted[j][1] != lab:
-                    near[lab].add(tinted[j][1])
-                    near.setdefault(tinted[j][1], set()).add(lab)
+            while j >= 0 and ln - barred[j][0] <= NEAR:
+                if barred[j][1] != lab:
+                    near[lab].add(barred[j][1])
+                    near.setdefault(barred[j][1], set()).add(lab)
                 j -= 1
         for root, lab in label.items():
             info[lab] = {

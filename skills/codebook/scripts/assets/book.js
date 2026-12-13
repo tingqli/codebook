@@ -2421,142 +2421,42 @@
     kick();
   })();
 
-  // ===== Layout background (books whose spec sets layout_files; classes from cb_layout.py) =====
-  // A switch at the top of the 目录 tints every line by the layout class of what it computes
-  // (data-lyl, two classes: data-lyl2) and stripes the lines with a cross-lane call (data-lyxl).
-  // Hovering a variable or a line number keeps only its class tinted; a click pins it.
-  (function initLayoutBackground() {
+  // ===== Layout bars (books whose spec sets layout_files; classes from cb_layout.py) =====
+  // Each line has a bar at its left in the color of the layout class of what it computes
+  // (data-lyl, two classes: data-lyl2), dashed where the line has a cross-lane call
+  // (data-lyxl). A click on a ● (where a class starts) brightens the bars of its class and
+  // dims the others in that file; another click on that class's ●, or Esc, ends it.
+  (function initLayoutBars() {
     const classes = Object.keys(LY_INFO);
     if (!classes.length) return;
-    const KEY = "codebook.layoutBg";
-    const body = document.body;
-    const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-    const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)).join(", ");
     const style = document.createElement("style");
     style.textContent = classes.map(k => {
-      const c = LY_INFO[k].color, v = rgb(c);
-      return `[data-ly="${k}"]{--c:${c};--cb:rgba(${v},.30)}`
-        + `.code-line[data-lyl="${k}"]{--c:${c};--lb:rgba(${v},.16);--lbh:rgba(${v},.36)}`
-        + `.code-line[data-lyl2="${k}"]{--lb2:rgba(${v},.16)}`;
+      const c = LY_INFO[k].color;
+      return `.ly-dot[data-ly="${k}"],.code-line[data-lyl="${k}"]{--c:${c}}.code-line[data-lyl2="${k}"]{--c2:${c}}`;
     }).join("");
     document.head.appendChild(style);
-    const panel = document.createElement("div");
-    panel.id = "ly-panel";
-    panel.innerHTML = '<div class="ly-title">🎨 Layout</div><div class="ly-body"></div>';
-    (vvLayer || body).appendChild(panel);
-    const pbody = panel.querySelector(".ly-body");
-    const HINT = '<div class="ly-h">悬浮变量或行号，看这一类的全部成员和起点；点击选中。</div>';
-    pbody.innerHTML = HINT;
-    const isOn = () => body.classList.contains("ly-on");
-    let hl = [], focus = null, pin = null;
-
-    function clearView() {
-      for (const x of hl) x.classList.remove("ly-lhl");
-      hl = [];
-      if (focus) focus.classList.remove("ly-focus");
-      focus = null;
+    let cur = null;  // the brightened class: {k, cell, lines, dot}
+    function clear() {
+      if (!cur) return;
+      for (const x of cur.lines) x.classList.remove("ly-lhl");
+      cur.cell.classList.remove("ly-focus");
+      cur.dot.classList.remove("ly-dot-on");
+      cur = null;
     }
-    // class k stands out in its file: only its lines stay tinted
-    function highlight(cell, k) {
-      clearView();
-      hl = Array.from(cell.querySelectorAll(`.code-line[data-lyl="${k}"], .code-line[data-lyl2="${k}"]`));
-      for (const x of hl) x.classList.add("ly-lhl");
-      cell.classList.add("ly-focus");
-      focus = cell;
-    }
-    function show(k) {
-      if (k === "U") { pbody.innerHTML = '<div class="ly-h"><b>U</b> · 全 wave 一致：表达式里没有 lane，不着色</div>'; return; }
-      if (k === "G") { pbody.innerHTML = '<div class="ly-h"><b>lane</b> · 线程坐标：每一类都从含它的表达式开始（● 行）</div>'; return; }
-      const d = LY_INFO[k];
-      if (!d) return;
-      const n = d.members.reduce((s, m) => s + m[1].length, 0);
-      let h = "";
-      if (pin) {
-        const what = pin.name ? `<b>${esc(pin.name)}</b>（类 ${esc(k)}）` : `<b>类 ${esc(k)}</b>`;
-        h += `<div class="ly-pin">📌 已选中 ${what} · 再点一次或 Esc 取消<button id="ly-unpin" type="button">✕</button></div>`;
-      }
-      h += `<div class="ly-h"><span class="ly-chip" style="background:${d.color}"></span><b>类 ${esc(k)}</b> · ${n} 个变量</div>`;
-      h += d.members.map(([s, vs]) => `<div class="ly-row"><span class="ly-scope">${esc(s)}</span><span class="ly-vars" style="color:${d.color}">${vs.map(esc).join(" ")}</span></div>`).join("");
-      h += '<div class="ly-sub">起点（含线程坐标的表达式）</div>';
-      h += d.births.map(([rel, ln, t]) => `<div class="ly-row"><a class="line-jump" href="javascript:void(0)" data-jump="${esc(rel)}::${ln}">L${ln}</a><code>${esc(t)}</code></div>`).join("");
-      pbody.innerHTML = h;
-    }
-    function unpin() {
-      if (!pin) return;
-      for (const x of pin.sel) x.classList.remove("ly-sel");
-      pin = null;
-      clearView();
-      pbody.innerHTML = HINT;
-    }
-    // pin class k; tok: the clicked variable (its occurrences of the class get selected),
-    // null for a line number or ●. The same click again unpins.
-    function setPin(cell, k, tok) {
-      const name = tok ? tok.textContent : null;
-      const same = pin && pin.cell === cell && pin.k === k && pin.name === name;
-      unpin();
-      if (same) return;
-      const sel = tok ? Array.from(cell.querySelectorAll(`[data-ly="${k}"]:not(.ly-dot)`)).filter(x => x.textContent === name) : [];
-      for (const x of sel) x.classList.add("ly-sel");
-      pin = { cell, k, sel, name };
-      highlight(cell, k);
-      show(k);
-    }
-
-    // capture phase: a click on a tinted variable selects it instead of jumping to its definition
     document.addEventListener("click", e => {
-      if (!e.target.closest) return;
-      if (e.target.closest("#ly-unpin")) { e.preventDefault(); e.stopPropagation(); unpin(); return; }
-      if (!isOn() || e.ctrlKey || e.metaKey) return;  // Ctrl/Cmd+click: jump to the definition
-      const cell = e.target.closest("details.src-cell");
-      if (!cell) return;
-      const t = e.target.closest("[data-ly]");
-      let k = t && LY_INFO[t.dataset.ly] ? t.dataset.ly : null;
-      const tok = k && !t.classList.contains("ly-dot") ? t : null;
-      if (!k && e.target.closest(".ln, .ly-mark")) {
-        const line = e.target.closest(".code-line");
-        if (line && line.dataset.lyl) k = line.dataset.lyl;
-      }
-      if (!k) return;
+      const dot = e.target.closest && e.target.closest(".ly-dot[data-ly]");
+      if (!dot) return;
       e.preventDefault();
       e.stopPropagation();
-      setPin(cell, k, tok);
+      const k = dot.dataset.ly, cell = dot.closest("details.src-cell");
+      const same = cur && cur.k === k;
+      clear();
+      if (same || !cell) return;
+      const lines = Array.from(cell.querySelectorAll(`.code-line[data-lyl="${k}"], .code-line[data-lyl2="${k}"]`));
+      for (const x of lines) x.classList.add("ly-lhl");
+      cell.classList.add("ly-focus");
+      dot.classList.add("ly-dot-on");
+      cur = { k, cell, lines, dot };
     }, true);
-    document.addEventListener("keydown", e => { if (e.key === "Escape" && pin) unpin(); });
-    document.addEventListener("mouseover", e => {
-      if (pin || !isOn() || !e.target.closest || e.target.closest("#ly-panel")) return;
-      const cell = e.target.closest("details.src-cell");
-      if (!cell) { clearView(); return; }
-      const t = e.target.closest("[data-ly]");
-      const line = e.target.closest(".code-line");
-      const gutter = e.target.closest(".ln, .ly-mark");
-      let k = t && LY_INFO[t.dataset.ly] ? t.dataset.ly : null;
-      if (!k && gutter && line && line.dataset.lyl) k = line.dataset.lyl;
-      if (!k && !t && !gutter) return;  // plain code text keeps the view: no flicker while reading
-      clearView();
-      if (!k) { if (t) show(t.dataset.ly); return; }
-      show(k);
-      highlight(cell, k);
-    });
-
-    function setOn(on) {
-      if (!on) unpin();
-      clearView();
-      body.classList.toggle("ly-on", on);
-      const cb = document.getElementById("ly-switch-cb");
-      if (cb) cb.checked = on;
-      try { localStorage.setItem(KEY, on ? "1" : "0"); } catch (_) {}
-    }
-    const head = document.querySelector("aside.sidebar .sidebar-header");
-    if (head) {
-      const box = document.createElement("div");
-      box.className = "ly-switch";
-      box.innerHTML = '<label><input type="checkbox" id="ly-switch-cb"> 🎨 Layout 背景</label>'
-        + '<div class="ly-hint">底色相同 = 同一 layout（每个 lane 持有哪个元素）· <span class="ly-xdemo">红纹</span> = 跨 lane（shuffle / bcast / readlane…）· '
-        + '无底色 = 全 wave 一致 · 悬浮变量或行号看这一类，点击选中（Esc 取消，Ctrl+点击跳定义）</div>';
-      head.appendChild(box);
-      box.querySelector("input").addEventListener("change", e => setOn(e.target.checked));
-    }
-    let saved = false;
-    try { saved = localStorage.getItem(KEY) === "1"; } catch (_) {}
-    if (saved) setOn(true);
+    document.addEventListener("keydown", e => { if (e.key === "Escape") clear(); });
   })();
