@@ -86,9 +86,13 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     file_var_overrides = spec.get("file_var_overrides", {})
     layout_svgs = spec.get("layout_svgs", {})
     # Thread-value layouts in concise form (CuTe TV and / or Gluon linear), drawn on demand by
-    # tvlayout.js when a [[tv:name]] pill in a note, intro or deep dive is clicked
+    # tvlayout.js when a [[tv:name]] pill in a note, intro or deep dive is clicked, and in the hover
+    # tip of a variable whose var_meta svgKey names one
     tv_layouts = spec.get("tv_layouts", {})
     tv_refs = re.findall(r"\[\[tv:([^\]|]+)", json.dumps(spec, ensure_ascii=False))
+    tv_vars = [n for n, m in var_meta.items() if len(m) > 3 and m[3] in tv_layouts] + [
+        f"{f}:{n}" for f, d in file_var_overrides.items() for n, m in d.items() if len(m) > 3 and m[3] in tv_layouts
+    ]
 
     # Build call-site resolution indices
     file_funcs = {}
@@ -319,7 +323,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             target = parts[0]
             if target.startswith("tv:") and target[3:].strip() in tv_layouts:
                 name = target[3:].strip()
-                label = next((p for p in parts[1:] if "=" not in p), "") or tv_layouts[name].get("title") or name
+                label = next((p for p in parts[1:] if not re.match(r"[a-z_]+\s*=", p)), "") or tv_layouts[name].get("title") or name
                 return f'<a class="tv-pill" href="javascript:void(0)" data-tv="{html.escape(name)}">▦ {html.escape(label)}</a>'
             if ":" not in target:
                 return m.group(0)
@@ -586,7 +590,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             if ext_docs else ""
         )
         + (
-            f" | TV layouts: {len(tv_layouts)} ({len(tv_refs)} pills"
+            f" | TV layouts: {len(tv_layouts)} ({len(tv_refs)} pills, {len(tv_vars)} variables"
             + (f", unknown: {sorted(set(n.strip() for n in tv_refs) - set(tv_layouts))}" if set(n.strip() for n in tv_refs) - set(tv_layouts) else "")
             + ")"
             if tv_layouts or tv_refs else ""

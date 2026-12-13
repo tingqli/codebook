@@ -104,7 +104,7 @@ Write `/tmp/codebook_spec.json` (or a small generator script that emits it) matc
 - **Side-by-side deep-dive chapters (`func_deep_dives`)**: For the 3–6 most complex functions (e.g. persistent schedulers, K-loops, communication prep/plan), provide dedicated deep-dive walkthroughs in `func_deep_dives` with clickable `<a class="line-jump" data-jump="rel::ln">Lxx</a>` anchors; clicking the function definition or its `📖 精讲` pill opens a closable, resizable right-hand split pane alongside the code.
 - **Sleek inline notes**: Keep `inline_notes` concise (1–2 sentences) so they blend smoothly into the code flow.
 - **Variable hover + Layout SVGs**: Cover core dimensions, tensors, buffers, thread coordinates, and fragments; attach compact `330px`-wide SVGs in `layout_svgs` for key fragment/vector/LDS/buffer variables.
-- **Thread-value layouts as data**: every register/lane layout the text explains (MFMA fragments, per-lane loads, LDS tiles) gets a `tv_layouts` entry instead of a drawn SVG, and the text cites it as `[[tv:name|label]]` (notes, intros, deep dives). The page draws it on demand: hover the ▦ pill for the concise forms, click it for the picture (layer-by-layer lens or per-element grid, as in flydsl_block's figures). An entry gives one or both forms over a power-of-two tile:
+- **Thread-value layouts as data**: every register/lane layout the text explains (MFMA fragments and accumulators, per-lane loads) gets a `tv_layouts` entry instead of a drawn SVG, and the text cites it as `[[tv:name|label]]` (notes, intros, deep dives). The page draws it on demand: hover the ▦ pill for the concise forms, click it for the picture (layer-by-layer lens or per-element grid, as in flydsl_block's figures). A variable whose `var_meta` / `file_var_overrides` 4th field names a `tv_layouts` entry gets that layout drawn in its hover tip (Shift+click: the full picture); `layout_svgs` stays for what is not a thread-value layout (LDS maps, bit fields, buffers). An entry gives one or both forms over a power-of-two tile:
   - `cute`: a CuTe TV layout `(threads,values):(strides)` with `tile` (default: one dimension of threads × values); the flat tile index is column-major, as in CuTe; `warp_size` defaults to 64;
   - `linear`: a Gluon linear layout, the coordinate each `reg` / `lane` / `warp` bit adds (XOR) over `shape`;
   - both: they must give every element the same owner, else the pill shows the error.
@@ -167,7 +167,7 @@ Confirm:
 - `Defs` equals `inventory.total_defs`
 - with `layout_files`: `Layout: N classes on M lines`, and the `.code-line` of a line computing only wave-uniform values (a `readfirstlane` result, a loop bound) carries no `data-lyl` (a missing `uniform` rule merges unrelated classes)
 - with `ext_docs`: `External: … (K zh, 0 without entry)`, K = the symbols
-- with `tv_layouts`: `TV layouts: N (M pills)` with no `unknown:` list
+- with `tv_layouts`: `TV layouts: N (M pills, K variables)` with no `unknown:` list
 
 Tell the user the output HTML path and a one-line preview command with live multi-turn Copilot CLI Q&A and in-browser book editing (it serves every book in the directory; open `http://127.0.0.1:8080/` and pick one):
 ```bash

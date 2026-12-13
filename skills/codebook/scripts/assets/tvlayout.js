@@ -5,7 +5,8 @@
 // : (strides) onto the colex index of a tile. The picture is "lens" panels (warp tiles -> one warp
 // tile's lanes -> one thread tile's registers) when every dim's coordinate bits go
 // reg* lane* (warp | reg)*, else a "grid" of all elements; both list the bases, a lane colour key
-// and the F2 matrix A of w = A v. Runs in the book (window.TVL) and in node (require) for checks.
+// and the F2 matrix A of w = A v ("bare": the panels / grid only, for a hover tip). Runs in the
+// book (window.TVL) and in node (require) for checks.
 (function (root) {
   "use strict";
 
@@ -577,6 +578,16 @@
     if (style === "lens" && !h) throw new Error("the layout has no reg | lane | warp hierarchy in every dim; use the grid");
     const [bodyW, bodyH, key, renderBody] = h ? lensBody(L, h) : gridBody(L, highlightThread, cell);
     const pad = 14, W = L.warpSize;
+    if (opts.bare) {
+      const top = h ? 4 : 20, width = Math.trunc(bodyW + pad), height = Math.trunc(top + bodyH + pad);
+      return [
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
+        STYLE,
+        `<rect width="${width}" height="${height}" fill="white"/>`,
+        ...renderBody(top),
+        "</svg>",
+      ].join("\n");
+    }
     const mat = matrix ? matrixPanel(L) : null;
     const width = Math.trunc(Math.max(bodyW + pad, 760, 2 * pad + (mat ? mat[0] : 0)));
     const head = title !== null ? title

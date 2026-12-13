@@ -425,8 +425,19 @@
     text-decoration: none; cursor: pointer; vertical-align: baseline; transition: background 0.12s, color 0.12s;
   }
   .tv-pill:hover, .tv-pill.open { background: rgba(163, 113, 247, 0.36); color: #ffffff; }
+  /* light pages: a pill in the prose (chapter intros, principles), not in a dark code cell */
+  [data-theme="light"] .chapter .tv-pill:not(.src-cell *) { background: rgba(130, 80, 223, 0.08); border-color: rgba(130, 80, 223, 0.45); color: #8250df; }
+  [data-theme="light"] .chapter .tv-pill:not(.src-cell *):hover,
+  [data-theme="light"] .chapter .tv-pill.open:not(.src-cell *) { background: rgba(130, 80, 223, 0.18); color: #6639ba; }
   #var-tooltip.tv-tip { border-color: #a371f7; max-width: min(560px, 92vw); }
   .tv-tip .vt-name { color: #d2a8ff; }
+  /* a variable whose svgKey names a tv_layouts entry: the layout drawn in its tip */
+  #var-tooltip.tv-var { max-width: min(560px, 92vw); }
+  .vt-tv-head { color: #d2a8ff; font-size: 11.5px; font-weight: 600; }
+  .vt-tv-form { margin: 1px 0 5px; color: #c9d1d9; font-family: var(--font-mono); font-size: 11px; }
+  .vt-tv svg { border-radius: 4px; }
+  .vt-tv .tv-err { color: #ffa198; font-size: 12px; }
+  .vt-jump-hint.tv-hint { color: #d2a8ff; }
   #tv-pop {
     position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9960; display: none;
     flex-direction: column; width: min(1320px, 96vw); max-height: 92vh;

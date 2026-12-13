@@ -331,6 +331,8 @@
       }
     }
     tip.className = "";
+    const tvName = svgKey && TV_LAYOUTS[svgKey] && window.TVL ? svgKey : null;
+    if (tvName) tip.className = "tv-var";
     const shapeBadge = (vshape && vshape !== "global") ? `<span class="vt-badge vt-shape">${escHtml(vshape)}</span>` : "";
     const scopeBadge = scopeTag ? `<span class="vt-badge" style="color:#f5c451;border-color:#5c4414;background:#2c220e;">${escHtml(scopeTag)}</span>` : "";
     let h = `<div class="vt-head"><span class="vt-name">${escHtml(disp)}</span><span class="vt-badge">${escHtml(vtype)}</span>${shapeBadge}${scopeBadge}</div>`;
@@ -338,7 +340,9 @@
       h += `<div class="vt-assign"><span class="vt-assign-k">赋值</span>= ${escHtml(assignExpr)}</div>`;
     }
     h += `<div class="vt-desc">${escHtml(vdesc)}</div>`;
-    if (svgKey && LAYOUT_SVGS[svgKey]) h += `<div class="vt-svg">${LAYOUT_SVGS[svgKey]}</div>`;
+    if (tvName) h += tvTipFigure(tvName);
+    else if (svgKey && LAYOUT_SVGS[svgKey]) h += `<div class="vt-svg">${LAYOUT_SVGS[svgKey]}</div>`;
+    if (tvName && !touchInput) h += `<div class="vt-jump-hint tv-hint">▦ Shift + 点击：完整 layout 图</div>`;
     if (tok.dataset.def) {
       const [dr, dl] = tok.dataset.def.split("::");
       h += `<div class="vt-jump-hint">↵ ${tapWord()}跳转到定义 · ${escHtml(dr)}:L${dl}</div>`;
@@ -416,6 +420,22 @@
     h += `<div class="vt-jump-hint">🔍 ${tapWord()}画出 layout 图</div>`;
     tip.innerHTML = h; tip.style.display = "block"; placeTip(tok);
     return true;
+  }
+  // A variable's tip: the drawing of its tv_layouts entry (panels only; Shift+click: the full one)
+  const tvBare = {};
+  function tvTipFigure(name) {
+    const e = TV_LAYOUTS[name];
+    try {
+      if (!tvBare[name]) {
+        const r = TVL.fromSpec(e);
+        tvBare[name] = { cute: r.cute, svg: TVL.layoutSvg(r.layout, { style: e.style, bare: true }) };
+      }
+      const f = tvBare[name];
+      return `<div class="vt-svg vt-tv"><div class="vt-tv-head">▦ ${escHtml(e.title || name)}</div>`
+        + (f.cute ? `<div class="vt-tv-form">cute ${escHtml(f.cute)}</div>` : "") + f.svg + `</div>`;
+    } catch (err) {
+      return `<div class="vt-svg vt-tv"><div class="tv-err">画不出来：${escHtml(err.message)}</div></div>`;
+    }
   }
 
   // Function References / Call Sites Popover (on clicking a function definition)
@@ -773,7 +793,7 @@
         const target = parts[0];
         if (target.startsWith("tv:") && TV_LAYOUTS[target.slice(3).trim()]) {
           const name = target.slice(3).trim();
-          const label = parts.slice(1).find(p => !p.includes("=")) || TV_LAYOUTS[name].title || name;
+          const label = parts.slice(1).find(p => !/^[a-z_]+\s*=/.test(p)) || TV_LAYOUTS[name].title || name;
           return `<a class="tv-pill" href="javascript:void(0)" data-tv="${escHtml(name)}">▦ ${escHtml(label)}</a>`;
         }
         if (!target.includes(":")) return m;
@@ -2548,6 +2568,15 @@
       pop.style.display = "flex";
     }
     document.addEventListener("click", ev => {
+      const tv = ev.shiftKey && tvVar(ev.target);
+      if (tv) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        tip.style.display = "none";
+        close();
+        open(tv, null, null);
+        return;
+      }
       const t = ev.target.closest && ev.target.closest(".tv-pill[data-tv], #tv-pop [data-tv-style], #tv-pop [data-tv-close]");
       if (!t) return;
       ev.preventDefault();
@@ -2558,5 +2587,11 @@
       tip.style.display = "none";
       open(t.dataset.tv, null, t);
     }, true);
+    // Shift+click on a variable drawn in its tip: no text selection, the panel instead of the jump
+    function tvVar(el) {
+      const v = el.closest && el.closest(".vtok[data-v]"), m = v && VAR_META[v.dataset.v];
+      return m && TV_LAYOUTS[m[3]] ? m[3] : null;
+    }
+    document.addEventListener("mousedown", ev => { if (ev.shiftKey && tvVar(ev.target)) ev.preventDefault(); }, true);
     document.addEventListener("keydown", ev => { if (ev.key === "Escape" && cur) close(); });
   })();
