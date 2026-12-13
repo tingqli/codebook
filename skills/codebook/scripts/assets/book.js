@@ -2424,8 +2424,9 @@
   // ===== Layout bars (books whose spec sets layout_files; classes from cb_layout.py) =====
   // Each line has a bar at its left in the color of the layout class of what it computes
   // (data-lyl, two classes: data-lyl2), dashed where the line has a cross-lane call
-  // (data-lyxl). A click on a ● (where a class starts) brightens the bars of its class and
-  // dims the others in that file; another click on that class's ●, or Esc, ends it.
+  // (data-lyxl). A click on a ● (where a class starts) tints the lines of its class, makes
+  // their bars stand out and dims the others in that file; another click on that class's ●,
+  // or Esc, ends it.
   (function initLayoutBars() {
     const classes = Object.keys(LY_INFO);
     if (!classes.length) return;
@@ -2435,10 +2436,14 @@
       return `.ly-dot[data-ly="${k}"],.code-line[data-lyl="${k}"]{--c:${c}}.code-line[data-lyl2="${k}"]{--c2:${c}}`;
     }).join("");
     document.head.appendChild(style);
-    let cur = null;  // the brightened class: {k, cell, lines, dot}
+    const tint = c => `rgba(${[1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)).join(", ")}, 0.36)`;
+    let cur = null;  // the highlighted class: {k, cell, lines, dot}
     function clear() {
       if (!cur) return;
-      for (const x of cur.lines) x.classList.remove("ly-lhl");
+      for (const x of cur.lines) {
+        x.classList.remove("ly-lhl");
+        x.style.removeProperty("--lh");
+      }
       cur.cell.classList.remove("ly-focus");
       cur.dot.classList.remove("ly-dot-on");
       cur = null;
@@ -2451,9 +2456,13 @@
       const k = dot.dataset.ly, cell = dot.closest("details.src-cell");
       const same = cur && cur.k === k;
       clear();
-      if (same || !cell) return;
+      if (same || !cell || !LY_INFO[k]) return;
       const lines = Array.from(cell.querySelectorAll(`.code-line[data-lyl="${k}"], .code-line[data-lyl2="${k}"]`));
-      for (const x of lines) x.classList.add("ly-lhl");
+      const bg = tint(LY_INFO[k].color);
+      for (const x of lines) {
+        x.classList.add("ly-lhl");
+        x.style.setProperty("--lh", bg);
+      }
       cell.classList.add("ly-focus");
       dot.classList.add("ly-dot-on");
       cur = { k, cell, lines, dot };

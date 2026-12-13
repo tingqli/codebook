@@ -509,7 +509,7 @@
   }
   /* Layout bars (book.js initLayoutBars): a bar at the left of each line in the color of the
      layout class of what it computes (--c per class from LY_INFO; two classes: --c, --c2),
-     dashed where the line has a cross-lane call; a click on a ● brightens its class's bars */
+     dashed where the line has a cross-lane call; a click on a ● tints its class's lines (--lh) */
   .ly-mark { display: inline-block; width: 30px; flex-shrink: 0; text-align: center; user-select: none; font-size: 11px; }
   .ly-dot { color: var(--c); cursor: pointer; }
   .ly-dot.ly-dot-on { text-shadow: 0 0 6px var(--c), 0 0 2px var(--c); }
@@ -522,5 +522,6 @@
   .code-line[data-lyl][data-lyl2]::before { background: linear-gradient(var(--c) 0 50%, var(--c2) 50% 100%); }
   .code-line[data-lyxl]::before { background: repeating-linear-gradient(var(--c, #ff5c5c) 0 4px, transparent 4px 7px); }
   .ly-focus .code-line[data-lyl]::before, .ly-focus .code-line[data-lyxl]::before { opacity: 0.22; }
+  .ly-focus .code-line.ly-lhl { background: var(--lh); }
   .ly-focus .code-line.ly-lhl::before { opacity: 1; width: 5px; box-shadow: 0 0 6px var(--c); }
   [data-lyx] { text-decoration: underline wavy #ff7b72; text-underline-offset: 3px; }

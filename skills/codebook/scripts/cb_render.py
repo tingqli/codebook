@@ -444,7 +444,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             if rel_path in layout_files:
                 mk = ly_marks.get((rel_path, i), {})
                 dot = (
-                    f'<span class="ly-dot" data-ly="{mk["birth"]}" title="一类 layout 的起点：点击突出这一类的竖条（再点或 Esc 取消）">●</span>'
+                    f'<span class="ly-dot" data-ly="{mk["birth"]}" title="一类 layout 的起点：点击加亮这一类的行（再点或 Esc 取消）">●</span>'
                     if "birth" in mk else ""
                 )
                 xs = '<span class="ly-x">⇄</span>' if mk.get("cross") else ""
