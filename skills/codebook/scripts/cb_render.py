@@ -21,6 +21,7 @@ from cb_ast import (
     extract_sources_from_html,
     slug,
 )
+from cb_layout import collect_layout
 
 ASSETS_DIR = pathlib.Path(__file__).resolve().parent / "assets"
 
@@ -118,6 +119,12 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     file_var_defs, global_var_defs = collect_var_defs(src_root, all_rels)
     file_globals, all_globals = collect_global_meta(src_root, all_rels)
     local_defs = collect_single_def_locals(src_root, all_rels)
+    # Layout background: classes of per-lane variables in the spec's layout_files ("*": all)
+    layout_sel = spec.get("layout_files", [])
+    layout_files = {r for r in all_rels if layout_sel == "*" or r in layout_sel}
+    ly_tok, ly_marks, ly_xtok, ly_info, ly_lines = collect_layout(
+        src_root, sorted(layout_files), spec.get("layout_rules")
+    )
 
     # Enrich var_meta and file_var_overrides with AST-extracted module globals (type, value, def)
     eff_var_meta = {k: list(v) for k, v in var_meta.items()}
@@ -206,6 +213,10 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                     while nxt < n_line and line[nxt] == " ":
                         nxt += 1
                     is_call = nxt < n_line and line[nxt] == "("
+                    lyv = None if is_call else ly_tok.get((rel_path, lineno, raw_tok))
+                    ly_attr = (f' data-ly="{lyv}"' if lyv else "") + (
+                        ' data-lyx="1"' if (rel_path, lineno, raw_tok) in ly_xtok else ""
+                    )
                     ref_fk = ""
                     if is_call or (raw_tok not in file_ovr and raw_tok not in var_meta):
                         ref_fk = resolve_func_call(rel_path, lineno, raw_tok, is_call)
@@ -215,7 +226,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                         if rk not in func_refs_seen:
                             func_refs_seen.add(rk)
                             func_refs.setdefault(ref_fk, []).append([rel_path, lineno, line.strip()[:110]])
-                        out.append(f'<span class="ftok" data-f="{html.escape(ref_fk)}">{txt}</span>')
+                        out.append(f'<span class="ftok" data-f="{html.escape(ref_fk)}"{ly_attr}>{txt}</span>')
                     else:
                         vdef = resolve_var_def(rel_path, lineno, raw_tok)
                         is_vdef = bool(vdef and vdef == f"{rel_path}::{lineno}")
@@ -231,7 +242,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                             cls = "vtok has-svg" if has_svg else "vtok"
                             if is_vdef:
                                 cls += " vdef"
-                            out.append(f'<span class="{cls}" data-v="{html.escape(vkey)}"{def_attr}>{txt}</span>')
+                            out.append(f'<span class="{cls}" data-v="{html.escape(vkey)}"{def_attr}{ly_attr}>{txt}</span>')
                         elif raw_tok in var_meta:
                             has_svg = bool(var_meta[raw_tok][3])
                             stats["vtoks"] += 1
@@ -240,12 +251,12 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                             cls = "vtok has-svg" if has_svg else "vtok"
                             if is_vdef:
                                 cls += " vdef"
-                            out.append(f'<span class="{cls}" data-v="{txt}"{def_attr}>{txt}</span>')
+                            out.append(f'<span class="{cls}" data-v="{txt}"{def_attr}{ly_attr}>{txt}</span>')
                         elif vdef:
                             cls = "jtok vdef" if is_vdef else "jtok"
-                            out.append(f'<span class="{cls}"{def_attr}>{txt}</span>')
+                            out.append(f'<span class="{cls}"{def_attr}{ly_attr}>{txt}</span>')
                         else:
-                            out.append(txt)
+                            out.append(f'<span class="lyv"{ly_attr}>{txt}</span>' if ly_attr else txt)
             pos = m.end()
         if pos < len(line):
             out.append(html.escape(line[pos:]))
@@ -403,8 +414,18 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 f'<span class="ask-line-btn" data-ask-line="{html.escape(rel_path)}::{i}" title="在此行插入 Copilot 问答">💬</span>'
                 f'<span class="add-note-btn" data-add-note="{html.escape(rel_path)}::{i}" title="在此行手动新增精注">＋</span>'
             )
+            ly_mark = ly_div = ""
+            if rel_path in layout_files:
+                mk = ly_marks.get((rel_path, i), {})
+                dot = f'<span class="ly-dot" data-ly="{mk["birth"]}">●</span>' if "birth" in mk else ""
+                xs = '<span class="ly-x">⇄</span>' if mk.get("cross") else ""
+                ly_mark = f'<span class="ly-mark">{dot}{xs}</span>'
+                labs = ly_lines.get((rel_path, i), [])
+                ly_div = "".join(f' data-lyl{"2" if j else ""}="{lab}"' for j, lab in enumerate(labs[:2]))
+                if mk.get("cross"):
+                    ly_div += ' data-lyxl="1"'
             rows_html.append(
-                f'<div class="code-line" id="L-{fslug}-{i}">{ask_btn}<span class="ln">{i}</span>{fbadge}<span class="lc">{hl}</span>{note_pills_html}</div>'
+                f'<div class="code-line" id="L-{fslug}-{i}"{ly_div}>{ask_btn}<span class="ln">{i}</span>{ly_mark}{fbadge}<span class="lc">{hl}</span>{note_pills_html}</div>'
             )
 
         mod_badge = (
@@ -500,7 +521,8 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         .replace("__FUNC_REFS_JSON__", json.dumps(func_refs, ensure_ascii=False)) \
         .replace("__SHORT_NOTES_JSON__", json.dumps(short_notes, ensure_ascii=False)) \
         .replace("__NOTE_BY_LOC_JSON__", json.dumps(note_by_loc, ensure_ascii=False)) \
-        .replace("__MOD_DOCS_JSON__", json.dumps(mod_docs, ensure_ascii=False))
+        .replace("__MOD_DOCS_JSON__", json.dumps(mod_docs, ensure_ascii=False)) \
+        .replace("__LY_INFO_JSON__", json.dumps(ly_info, ensure_ascii=False))
 
     out_path = pathlib.Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -513,6 +535,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         f"Var hovers: {stats['vtoks']} ({stats['vsvgs']} SVG) | "
         f"Var jumps: {stats['vjumps']} | Inline notes: {stats['notes']} "
         f"(pills: {stats['pill_notes']}, blocks: {stats['notes'] - stats['pill_notes']}, missed: {len(stats['missed_notes'])})"
+        + (f" | Layout: {len(ly_info)} classes, {len(ly_lines)} tinted lines" if layout_files else "")
     )
     if args.strict and stats["missed_notes"]:
         raise SystemExit(f"STRICT FAIL: missed inline note anchors: {stats['missed_notes']}")

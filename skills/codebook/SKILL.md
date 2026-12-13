@@ -85,6 +85,14 @@ Write `/tmp/codebook_spec.json` (or a small generator script that emits it) matc
       "subtitle": "核心算法与流水线拆解",
       "html": "<h4>1. 原理</h4><p>点击 <a class=\"line-jump\" data-jump=\"a.py::60\">L60</a> 联动定位左侧代码...</p>"
     }
+  },
+  "layout_files": "*",
+  "layout_rules": {
+    "lane": ["lane0", "lane_div_16"],
+    "uniform": ["_u"],
+    "gather": {"_bcast_lane": 1},
+    "tuple": {"_opaque_tx": ["G", "G", "U"]},
+    "cross": ["_quant_fp8"]
   }
 }
 ```
@@ -95,6 +103,7 @@ Write `/tmp/codebook_spec.json` (or a small generator script that emits it) matc
 - **Side-by-side deep-dive chapters (`func_deep_dives`)**: For the 3–6 most complex functions (e.g. persistent schedulers, K-loops, communication prep/plan), provide dedicated deep-dive walkthroughs in `func_deep_dives` with clickable `<a class="line-jump" data-jump="rel::ln">Lxx</a>` anchors; clicking the function definition or its `📖 精讲` pill opens a closable, resizable right-hand split pane alongside the code.
 - **Sleek inline notes**: Keep `inline_notes` concise (1–2 sentences) so they blend smoothly into the code flow.
 - **Variable hover + Layout SVGs**: Cover core dimensions, tensors, buffers, thread coordinates, and fragments; attach compact `330px`-wide SVGs in `layout_svgs` for key fragment/vector/LDS/buffer variables.
+- **Layout background (SIMT kernel books)**: Set `layout_files` (`"*"` or a list of files) to add the 🎨 Layout 背景 switch to the 目录: every line is tinted by the lane layout of what it computes (variables tied by dataflow share a color; no annotations), and lines with a lane-dependent cross-lane call are striped red. `cb_layout.py` already knows `lane`/`tid`/`tx`, `wave`/`warp`, `readlane`/`readfirstlane`/`ballot`, `shuffle_*` and `fx.gemm`; list the book's own names in `layout_rules`, found by grepping the code for `thread_idx`, `shuffle`, `readlane`, `ballot` and the helpers wrapping them: `lane` (names holding thread coordinates), `uniform_names` (always wave-uniform), `uniform` (calls returning a wave-uniform value), `gather` (call → index argument position; the result takes the index's layout), `tuple` (call → per-element `G` lane / `U` uniform), `cross` (other cross-lane calls). Lists extend the defaults, dicts update them. Check the render summary's `Layout: N classes` and open a kernel: a variable that is wave-uniform must not be tinted (a missing `uniform` rule merges unrelated classes).
 
 ## Step 4: Render & Verify
 
