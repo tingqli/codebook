@@ -10,6 +10,8 @@
   // What the book imports from outside it, by import path (spec ext_docs): kind, src, sig, doc,
   // code, op, via, zh
   const EXT_DOCS = __EXT_DOCS_JSON__;
+  // Thread-value layouts by name (spec tv_layouts): cute + tile and / or linear bases, title, style
+  const TV_LAYOUTS = __TV_LAYOUTS_JSON__;
   const root = document.documentElement;
   // the theme follows the OS setting, live (light pages dim around big code cells: initCodeDim)
   const darkOs = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
@@ -398,6 +400,23 @@
     tip.innerHTML = h; tip.style.display = "block"; placeTip(tok);
     return true;
   }
+  // A [[tv:name]] pill: the concise forms of the layout; a click draws it (initTvPanel)
+  function showTvTip(tok) {
+    const name = tok.dataset.tv, e = TV_LAYOUTS[name];
+    if (!e || !window.TVL) return false;
+    tip.className = "tv-tip";
+    let h = `<div class="vt-head"><span class="vt-name">▦ ${escHtml(e.title || name)}</span><span class="vt-badge">TV layout</span></div>`;
+    try {
+      const r = TVL.fromSpec(e), L = r.layout;
+      h += `<div class="xt-sig">cute   ${escHtml(r.cute || "–")}</div><div class="xt-sig">linear ${escHtml(r.linear)}</div>`
+        + `<div class="vt-desc">${L.numThreads} 个线程（${L.numWarps} 个 wave × ${L.warpSize}）× 每线程 ${L.numRegs} 个元素（reg），tile (${L.shape.join(" × ")})</div>`;
+    } catch (err) {
+      h += `<div class="vt-desc">${escHtml(err.message)}</div>`;
+    }
+    h += `<div class="vt-jump-hint">🔍 ${tapWord()}画出 layout 图</div>`;
+    tip.innerHTML = h; tip.style.display = "block"; placeTip(tok);
+    return true;
+  }
 
   // Function References / Call Sites Popover (on clicking a function definition)
   const refsPop = document.getElementById("refs-popover");
@@ -752,6 +771,11 @@
       segs[s] = segs[s].replace(/\[\[([^\[\]]+)\]\]/g, (m, inner) => {
         const parts = inner.trim().split("|").map(x => x.trim());
         const target = parts[0];
+        if (target.startsWith("tv:") && TV_LAYOUTS[target.slice(3).trim()]) {
+          const name = target.slice(3).trim();
+          const label = parts.slice(1).find(p => !p.includes("=")) || TV_LAYOUTS[name].title || name;
+          return `<a class="tv-pill" href="javascript:void(0)" data-tv="${escHtml(name)}">▦ ${escHtml(label)}</a>`;
+        }
         if (!target.includes(":")) return m;
         let label = "";
         const opts = {};
@@ -1523,6 +1547,12 @@
       if (quiet) { tip.style.display = "none"; return false; }
       return showExtTip(xtok);
     }
+    const tvp = target.closest(".tv-pill[data-tv]");
+    if (tvp) {
+      activeTok = tvp;
+      if (quiet) { tip.style.display = "none"; return false; }
+      return showTvTip(tvp);
+    }
     const ftok = target.closest(".ftok");
     if (ftok) {
       activeTok = ftok;
@@ -1636,7 +1666,7 @@
       hideHoverNoteBox();
     }
     if (refsPop.style.display === "block" && !refsPop.contains(t)) closeRefsPop();
-    const el = e.isPrimary && t.closest(".ftok, .vtok, .xtok, .jtok[data-def], .ref-pill[data-ref-note], .note-pill[data-note]:not(.title-only)");
+    const el = e.isPrimary && t.closest(".ftok, .vtok, .xtok, .tv-pill[data-tv], .jtok[data-def], .ref-pill[data-ref-note], .note-pill[data-note]:not(.title-only)");
     if (el) tapDown = { el, t, x: e.clientX, y: e.clientY };
   }, true);
   document.addEventListener("pointercancel", () => { tapDown = null; }, true);
@@ -2468,4 +2498,65 @@
       cur = { k, cell, lines, dot };
     }, true);
     document.addEventListener("keydown", e => { if (e.key === "Escape") clear(); });
+  })();
+
+  // ===== TV layout pictures: a [[tv:name]] pill opens spec tv_layouts[name], drawn on demand by
+  // tvlayout.js like flydsl_block's figs (lens = warp tiles -> lanes -> registers, or one cell per
+  // element); ✕, Esc or the pill again closes it.
+  (function initTvPanel() {
+    if (!Object.keys(TV_LAYOUTS).length || !window.TVL) return;
+    const pop = document.createElement("div");
+    pop.id = "tv-pop";
+    (vvLayer || document.body).appendChild(pop);
+    const svgs = {};
+    let cur = null;  // {name, pill}
+    function close() {
+      pop.style.display = "none";
+      if (cur && cur.pill) cur.pill.classList.remove("open");
+      cur = null;
+    }
+    function open(name, style, pill) {
+      const e = TV_LAYOUTS[name];
+      if (!e) return;
+      let forms = "", body, lensOk = false;
+      try {
+        const r = TVL.fromSpec(e);
+        lensOk = !!TVL.hierarchy(r.layout);
+        style = style || e.style || (lensOk ? "lens" : "grid");
+        if (style === "lens" && !lensOk) style = "grid";
+        const key = `${name}|${style}`;
+        svgs[key] = svgs[key] || TVL.layoutSvg(r.layout, {
+          title: e.title || name, style,
+          highlightThread: e.highlight_thread === undefined ? 0 : e.highlight_thread,
+          matrix: e.matrix !== false,
+        });
+        const from = (f) => (r.derived === f ? ` <i>（由 ${f === "cute" ? "linear" : "cute"} 推得）</i>` : "");
+        forms = `<div><b>cute</b>${escHtml(r.cute || "–（XOR 式的 layout 没有 CuTe TV 形式）")}${from("cute")}</div>`
+          + `<div><b>linear</b>${escHtml(r.linear)}${from("linear")}</div>`;
+        body = `<div class="tv-svg">${svgs[key]}</div>`;
+      } catch (err) {
+        body = `<div class="tv-err">画不出来：${escHtml(err.message)}</div>`;
+      }
+      const btn = (st, label) => `<button class="qa-mini-btn tv-style${style === st ? " on" : ""}" data-tv-style="${st}">${label}</button>`;
+      pop.innerHTML = `<div class="tv-head"><span class="tv-title">▦ ${escHtml(e.title || name)}</span>`
+        + `<span class="qa-head-btns">${lensOk ? btn("lens", "分层放大") + btn("grid", "逐元素") : ""}<button class="qa-mini-btn" data-tv-close>✕</button></span></div>`
+        + (forms ? `<div class="tv-forms">${forms}</div>` : "") + body;
+      pill = pill || (cur && cur.pill);
+      if (cur && cur.pill && cur.pill !== pill) cur.pill.classList.remove("open");
+      if (pill) pill.classList.add("open");
+      cur = { name, pill };
+      pop.style.display = "flex";
+    }
+    document.addEventListener("click", ev => {
+      const t = ev.target.closest && ev.target.closest(".tv-pill[data-tv], #tv-pop [data-tv-style], #tv-pop [data-tv-close]");
+      if (!t) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (t.hasAttribute("data-tv-close")) { close(); return; }
+      if (t.dataset.tvStyle) { if (cur) open(cur.name, t.dataset.tvStyle); return; }
+      if (cur && cur.name === t.dataset.tv && pop.style.display !== "none") { close(); return; }
+      tip.style.display = "none";
+      open(t.dataset.tv, null, t);
+    }, true);
+    document.addEventListener("keydown", ev => { if (ev.key === "Escape" && cur) close(); });
   })();

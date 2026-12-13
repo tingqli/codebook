@@ -30,7 +30,8 @@ ASSETS_DIR = pathlib.Path(__file__).resolve().parent / "assets"
 def load_html_template() -> str:
     shell = (ASSETS_DIR / "book.html").read_text(encoding="utf-8")
     css = (ASSETS_DIR / "book.css").read_text(encoding="utf-8")
-    js = (ASSETS_DIR / "book.js").read_text(encoding="utf-8")
+    # tvlayout.js (layout pictures, window.TVL) runs before book.js
+    js = (ASSETS_DIR / "tvlayout.js").read_text(encoding="utf-8") + "\n" + (ASSETS_DIR / "book.js").read_text(encoding="utf-8")
     return shell.replace("__BOOK_CSS__", css).replace("__BOOK_JS__", js)
 
 
@@ -84,6 +85,10 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     var_meta = spec.get("var_meta", {})
     file_var_overrides = spec.get("file_var_overrides", {})
     layout_svgs = spec.get("layout_svgs", {})
+    # Thread-value layouts in concise form (CuTe TV and / or Gluon linear), drawn on demand by
+    # tvlayout.js when a [[tv:name]] pill in a note, intro or deep dive is clicked
+    tv_layouts = spec.get("tv_layouts", {})
+    tv_refs = re.findall(r"\[\[tv:([^\]|]+)", json.dumps(spec, ensure_ascii=False))
 
     # Build call-site resolution indices
     file_funcs = {}
@@ -312,6 +317,10 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             raw = m.group(1).strip()
             parts = [p.strip() for p in raw.split("|")]
             target = parts[0]
+            if target.startswith("tv:") and target[3:].strip() in tv_layouts:
+                name = target[3:].strip()
+                label = next((p for p in parts[1:] if "=" not in p), "") or tv_layouts[name].get("title") or name
+                return f'<a class="tv-pill" href="javascript:void(0)" data-tv="{html.escape(name)}">▦ {html.escape(label)}</a>'
             if ":" not in target:
                 return m.group(0)
             label = ""
@@ -546,6 +555,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         .replace("__VAR_META_JSON__", json.dumps(merged_vars, ensure_ascii=False)) \
         .replace("__LOCAL_DEFS_JSON__", json.dumps(local_defs, ensure_ascii=False)) \
         .replace("__LAYOUT_SVGS_JSON__", json.dumps(layout_svgs, ensure_ascii=False)) \
+        .replace("__TV_LAYOUTS_JSON__", json.dumps(tv_layouts, ensure_ascii=False)) \
         .replace("__FUNC_DOCS_JSON__", json.dumps(func_docs, ensure_ascii=False)) \
         .replace("__FUNC_REFS_JSON__", json.dumps(func_refs, ensure_ascii=False)) \
         .replace("__SHORT_NOTES_JSON__", json.dumps(short_notes, ensure_ascii=False)) \
@@ -574,6 +584,12 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             f"({sum(1 for e in ext_used.values() if e.get('zh'))} zh, "
             f"{sum(1 for e in ext_used.values() if not e)} without entry)"
             if ext_docs else ""
+        )
+        + (
+            f" | TV layouts: {len(tv_layouts)} ({len(tv_refs)} pills"
+            + (f", unknown: {sorted(set(n.strip() for n in tv_refs) - set(tv_layouts))}" if set(n.strip() for n in tv_refs) - set(tv_layouts) else "")
+            + ")"
+            if tv_layouts or tv_refs else ""
         )
     )
     if args.strict and stats["missed_notes"]:
