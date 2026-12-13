@@ -21,6 +21,7 @@ from cb_ast import (
     extract_sources_from_html,
     slug,
 )
+from cb_ext import BookRefs
 from cb_layout import collect_layout
 
 ASSETS_DIR = pathlib.Path(__file__).resolve().parent / "assets"
@@ -125,6 +126,25 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     ly_tok, ly_marks, ly_xtok, ly_info, ly_lines = collect_layout(
         src_root, sorted(layout_files), spec.get("layout_rules")
     )
+    # External tips: tokens naming what the book imports from outside it (spec ext_docs,
+    # written by `codebook.py externals`); an alias entry {"see": path} uses that entry
+    ext_docs = spec.get("ext_docs", {})
+    ext_refs = BookRefs(src_root, all_rels, spec.get("package", "")) if ext_docs else None
+    ext_tok = ext_refs.tok if ext_refs else {}
+    ext_dec = ext_refs.dec if ext_refs else {}
+    ext_used = {}
+
+    def ext_span(path, rel_path, lineno, cls, txt, extra=""):
+        key = ext_docs.get(path, {}).get("see", path)
+        ext_used[key] = ext_docs.get(key, {})
+        if ext_used[key].get("kind") == "module":
+            cls += " xmod"
+        stats["xtoks"] += 1
+        rk = ("x::" + key, rel_path, lineno)
+        if rk not in func_refs_seen:  # [file, line]: the page shows the line's text
+            func_refs_seen.add(rk)
+            func_refs.setdefault("x::" + key, []).append([rel_path, lineno])
+        return f'<span class="{cls}" data-x="{html.escape(key)}"{extra}>{txt}</span>'
 
     # Enrich var_meta and file_var_overrides with AST-extracted module globals (type, value, def)
     eff_var_meta = {k: list(v) for k, v in var_meta.items()}
@@ -169,7 +189,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             return global_var_defs[name]
         return ""
 
-    stats = {"fdefs": 0, "fcalls": 0, "vtoks": 0, "vsvgs": 0, "vjumps": 0, "notes": 0, "missed_notes": []}
+    stats = {"fdefs": 0, "fcalls": 0, "vtoks": 0, "vsvgs": 0, "vjumps": 0, "notes": 0, "missed_notes": [], "xtoks": 0}
     func_refs = {}
     func_refs_seen = set()
 
@@ -202,7 +222,11 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 out.append(f'<span class="str">{txt}</span>')
                 open_q = raw_tok.lstrip("furbFURB")[:3]
             elif kind == "decorator":
-                out.append(f'<span class="dec">{txt}</span>')
+                xp = ext_dec.get((rel_path, lineno))
+                if xp:
+                    out.append(ext_span(xp, rel_path, lineno, "dec xtok", txt))
+                else:
+                    out.append(f'<span class="dec">{txt}</span>')
             elif kind == "number":
                 out.append(f'<span class="num">{txt}</span>')
             elif kind == "ident":
@@ -217,6 +241,11 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                     ly_attr = (f' data-ly="{lyv}"' if lyv else "") + (
                         ' data-lyx="1"' if (rel_path, lineno, raw_tok) in ly_xtok else ""
                     )
+                    xp = ext_tok.get((rel_path, lineno, m.start()))
+                    if xp:
+                        out.append(ext_span(xp, rel_path, lineno, "xtok", txt, ly_attr))
+                        pos = m.end()
+                        continue
                     ref_fk = ""
                     if is_call or (raw_tok not in file_ovr and raw_tok not in var_meta):
                         ref_fk = resolve_func_call(rel_path, lineno, raw_tok, is_call)
@@ -522,7 +551,11 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         .replace("__SHORT_NOTES_JSON__", json.dumps(short_notes, ensure_ascii=False)) \
         .replace("__NOTE_BY_LOC_JSON__", json.dumps(note_by_loc, ensure_ascii=False)) \
         .replace("__MOD_DOCS_JSON__", json.dumps(mod_docs, ensure_ascii=False)) \
-        .replace("__LY_INFO_JSON__", json.dumps(ly_info, ensure_ascii=False))
+        .replace("__LY_INFO_JSON__", json.dumps(ly_info, ensure_ascii=False)) \
+        .replace("__EXT_DOCS_JSON__", json.dumps(
+            {k: {f: v for f, v in e.items() if f != "uses"} for k, e in sorted(ext_used.items()) if e},
+            ensure_ascii=False,
+        ))
 
     out_path = pathlib.Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -536,6 +569,12 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         f"Var jumps: {stats['vjumps']} | Inline notes: {stats['notes']} "
         f"(pills: {stats['pill_notes']}, blocks: {stats['notes'] - stats['pill_notes']}, missed: {len(stats['missed_notes'])})"
         + (f" | Layout: {len(ly_info)} classes, {len(ly_lines)} tinted lines" if layout_files else "")
+        + (
+            f" | External: {stats['xtoks']} tokens, {len(ext_used)} symbols "
+            f"({sum(1 for e in ext_used.values() if e.get('zh'))} zh, "
+            f"{sum(1 for e in ext_used.values() if not e)} without entry)"
+            if ext_docs else ""
+        )
     )
     if args.strict and stats["missed_notes"]:
         raise SystemExit(f"STRICT FAIL: missed inline note anchors: {stats['missed_notes']}")

@@ -93,6 +93,10 @@ Write `/tmp/codebook_spec.json` (or a small generator script that emits it) matc
     "gather": {"_bcast_lane": 1},
     "tuple": {"_opaque_tx": ["G", "G", "U"]},
     "cross": ["_quant_fp8"]
+  },
+  "package": "aiter.ops.flydsl.kernels.mega_moe_gfx942",
+  "ext_docs": {
+    "flydsl.expr.rocdl.ballot": {"kind": "def", "src": "flydsl 0.5.3 · flydsl/expr/rocdl/__init__.py:L894", "sig": "ballot(res, pred, **kw)", "doc": "Wrap ROCDL ``ballot``...", "code": "...", "zh": "中文一句话说明"}
   }
 }
 ```
@@ -104,6 +108,7 @@ Write `/tmp/codebook_spec.json` (or a small generator script that emits it) matc
 - **Sleek inline notes**: Keep `inline_notes` concise (1–2 sentences) so they blend smoothly into the code flow.
 - **Variable hover + Layout SVGs**: Cover core dimensions, tensors, buffers, thread coordinates, and fragments; attach compact `330px`-wide SVGs in `layout_svgs` for key fragment/vector/LDS/buffer variables.
 - **Layout background (SIMT kernel books)**: Set `layout_files` (`"*"` or a list of files) to add the 🎨 Layout 背景 switch to the 目录: every line is tinted by the lane layout of what it computes (variables tied by dataflow share a color; no annotations), and lines with a lane-dependent cross-lane call are striped red. `cb_layout.py` already knows `lane`/`tid`/`tx`, `wave`/`warp`, `readlane`/`readfirstlane`/`ballot`, `shuffle_*` and `fx.gemm`; list the book's own names in `layout_rules`, found by grepping the code for `thread_idx`, `shuffle`, `readlane`, `ballot` and the helpers wrapping them: `lane` (names holding thread coordinates), `uniform_names` (always wave-uniform), `uniform` (calls returning a wave-uniform value), `gather` (call → index argument position; the result takes the index's layout), `tuple` (call → per-element `G` lane / `U` uniform), `cross` (other cross-lane calls). Lists extend the defaults, dicts update them. Check the render summary's `Layout: N classes` and open a kernel: a variable that is wave-uniform must not be tinted (a missing `uniform` rule merges unrelated classes).
+- **External names (`ext_docs`)**: what the code imports from outside the book (FlyDSL, torch, the rest of its repo: `rocdl.ballot`, `fx.Int32`, a helper an embedded module re-exports as `_u`) gets tips too. Run `codebook.py externals --src <target> --spec <spec> --package <dotted package of target> --root [LABEL=]DIR ...` with every source root the imports reach: the repo checkout at the commit the book shows (a `git archive` of it), the site-packages of FlyDSL / torch / mori (or a copy of them from the docker image the code runs in), the stdlib. It reads the files (imports nothing) and writes, per import path, kind, signature, docstring, a short body and where it is defined, following re-exports, star imports, `.pyi` stubs, undocumented wrappers (doc of what they call) and torch's `add_docstr`; it prints what it could not find. Then write a one-line Chinese `zh` for every entry (it prints `N without zh`; re-runs keep `zh`); a name it could not find may get a hand-written `{"zh": ...}` entry. Re-run it when the sources change.
 
 ## Step 4: Render & Verify
 
@@ -116,6 +121,7 @@ Confirm:
 - `Files: N/N` (all files embedded)
 - `missed: 0` (all inline note anchors matched)
 - `Defs` equals `inventory.total_defs`
+- with `ext_docs`: `External: … (K zh, 0 without entry)`, K = the symbols
 
 Tell the user the output HTML path and a one-line preview command with live multi-turn Copilot CLI Q&A and in-browser book editing (it serves every book in the directory; open `http://127.0.0.1:8080/` and pick one):
 ```bash

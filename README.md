@@ -56,14 +56,20 @@ git add books/ && git commit -m "Update notes" && git push
 # 1. AST 盘点目标目录（或单入口文件加 --follow-imports）
 python3 skills/codebook/scripts/codebook.py inventory path/to/dir --out /tmp/inv.json
 
-# 2. 按 spec.json 渲染单文件离线 HTML
+# 2. （可选）书外导入的名字（FlyDSL / torch / 仓库其它模块）的说明写进 spec 的 ext_docs：
+#    --root 给出这些包的源码目录（仓库 checkout、site-packages），只读文件不 import；中文 zh 手写，重跑保留
+python3 skills/codebook/scripts/codebook.py externals \
+  --src path/to/dir --spec books/<name>/spec.json --package <目录对应的包名> \
+  --root path/to/repo --root path/to/site-packages
+
+# 3. 按 spec.json 渲染单文件离线 HTML
 python3 skills/codebook/scripts/codebook.py render \
   --src path/to/dir \
   --spec books/<name>/spec.json \
   --out books/<name>/<name>_book.html \
   --strict
 
-# 3. 刷新 GitHub Pages 首页 index.html（启用下面的 git hook 后，commit 时自动完成）
+# 4. 刷新 GitHub Pages 首页 index.html（启用下面的 git hook 后，commit 时自动完成）
 python3 skills/codebook/scripts/codebook.py index
 ```
 
@@ -81,6 +87,7 @@ python3 skills/codebook/scripts/codebook.py index
 | **鼠标悬停**变量（全局/单次定义局部/核心 Fragment） | 显示类型、形状、精确 `赋值 = ...`、中文含义与微型 Layout SVG 图解 |
 | **点击**调用处函数名 / 任意变量 | 自动展开目标文件并跳转到定义行（金色闪烁高亮） |
 | **点击**函数定义名或左侧 `ƒ` | 弹出**全部引用/调用位置列表**，点击任意项直达 |
+| **悬停 / 点击**书外导入的名字（`rocdl.ballot`、`fx.Int32`、`_u`…，青色虚线；spec 有 `ext_docs` 的书） | 悬停：它在哪个包、哪个版本的哪一行定义，中文说明、签名与 docstring 首段；点击：完整 docstring、源码与本书中全部使用位置 |
 | **`Alt + ←`** 或右下角返回按钮 | 沿跳转历史栈一键返回上一处 |
 | **悬浮 / 点击**行尾蓝色精注胶囊（`▸ 标题`） | 悬浮在代码正下方临时展开精注卡片（移走自动隐藏）；点击固定打开/关闭 |
 | **点击**代码行左侧 **`💬`** / 章节 **`💬 对本章提问`** / **划词选中** | 原地展开多轮 Copilot 问答框；点击 **`✏️ 写入电子书`** 秒级热更新并支持一键 **`↩ 撤销`** |

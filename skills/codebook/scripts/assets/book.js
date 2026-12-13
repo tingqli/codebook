@@ -7,6 +7,9 @@
   const NOTE_BY_LOC = __NOTE_BY_LOC_JSON__;
   const MOD_DOCS = __MOD_DOCS_JSON__;
   const LY_INFO = __LY_INFO_JSON__;
+  // What the book imports from outside it, by import path (spec ext_docs): kind, src, sig, doc,
+  // code, op, via, zh
+  const EXT_DOCS = __EXT_DOCS_JSON__;
   const root = document.documentElement;
   // the theme follows the OS setting, live (light pages dim around big code cells: initCodeDim)
   const darkOs = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
@@ -369,6 +372,32 @@
     tip.innerHTML = h; tip.style.display = "block"; placeTip(tok);
     return true;
   }
+  // External names (.xtok[data-x]: an import path): the tip has the summary, the click opens
+  // the whole docstring, the code and the uses (openRefsPop "x::" + path)
+  function extHead(key, info) {
+    return `<div class="vt-head"><span class="vt-name">${escHtml(key).replace(/\./g, ".<wbr>")}</span><span class="vt-badge">${escHtml(info.kind || "外部")}</span>`
+      + (info.op ? `<span class="vt-badge vt-shape">${escHtml(info.op)}</span>` : "") + `</div>`
+      + `<div class="xt-src">📦 ${escHtml(info.src || "外部符号：提取说明时未找到它的定义")}</div>`;
+  }
+  function showExtTip(tok) {
+    const key = tok.dataset.x, info = EXT_DOCS[key] || {};
+    tip.className = "ext-tip";
+    let h = extHead(key, info);
+    if (info.zh) h += `<div class="vt-desc">${escHtml(info.zh)}</div>`;
+    if (info.sig) h += `<div class="xt-sig">${escHtml(info.sig)}</div>`;
+    let para = String(info.doc || "").split(/\n\s*\n/)[0].trim();
+    const max = info.zh ? 160 : 360;
+    if (para.length > max) para = para.slice(0, max - 1) + "…";
+    if (para) h += `<div class="xt-doc">${escHtml(para)}</div>`;
+    if (info.code && !info.doc && !info.zh) {
+      const lines = info.code.split("\n");
+      h += `<div class="xt-code">${escHtml(lines.slice(0, 8).join("\n") + (lines.length > 8 ? "\n…" : ""))}</div>`;
+    }
+    const n = (FUNC_REFS["x::" + key] || []).length;
+    h += `<div class="vt-jump-hint">🔍 ${tapWord()}查看完整说明` + (info.code ? "、源码" : "") + `与本书中 ${n} 处使用</div>`;
+    tip.innerHTML = h; tip.style.display = "block"; placeTip(tok);
+    return true;
+  }
 
   // Function References / Call Sites Popover (on clicking a function definition)
   const refsPop = document.getElementById("refs-popover");
@@ -381,7 +410,19 @@
     const info = FUNC_DOCS[fkey];
     const refs = FUNC_REFS[fkey] || [];
     refsOriginEl = anchorEl;
-    const title = info ? info.qname : fkey;
+    const extKey = fkey.startsWith("x::") ? fkey.slice(3) : null;
+    const ext = extKey === null ? null : EXT_DOCS[extKey] || {};
+    const title = ext ? extKey : info ? info.qname : fkey;
+    let extHtml = "";
+    if (ext) {
+      extHtml = `<div class="xt-detail">` + extHead(extKey, ext)
+        + (ext.zh ? `<div class="vt-desc">${escHtml(ext.zh)}</div>` : "")
+        + (ext.sig ? `<div class="xt-sig">${escHtml(ext.sig)}</div>` : "")
+        + (ext.doc ? `<div class="xt-doc">${escHtml(ext.doc)}</div>` : "")
+        + (ext.via ? `<div class="xt-src">↑ 说明取自它所调用的 ${escHtml(ext.via)}</div>` : "")
+        + (ext.code ? `<div class="xt-code">${escHtml(ext.code)}</div>` : "") + `</div>`;
+    }
+    refsPop.classList.toggle("ext-pop", !!ext);
     const deepBtn = SHORT_NOTES["d::" + fkey]
       ? `<button class="qa-mini-btn" id="refs-open-deep" style="border-color:#58a6ff;color:#8cc8ff;">▸ 展开精注</button>`
       : "";
@@ -392,14 +433,14 @@
       listHtml = `<div class="refs-list">` + refs.map(([rfile, rln, rcode]) =>
         `<div class="refs-item" data-ref-jump="${escHtml(rfile)}::${rln}">`
         + `<span class="refs-loc">${escHtml(rfile)}:L${rln}</span>`
-        + `<span class="refs-code">${escHtml(rcode)}</span></div>`
+        + `<span class="refs-code">${escHtml(rcode !== undefined ? rcode : lineText(rfile, rln))}</span></div>`
       ).join("") + `</div>`;
     }
     refsPop.innerHTML = `
       <div class="refs-head">
-        <span class="refs-title">🔍 ${escHtml(title)} · 引用/调用 (${refs.length})</span>
+        <span class="refs-title">${ext ? "📦" : "🔍"} ${escHtml(title)} · ${ext ? "本书中的使用" : "引用/调用"} (${refs.length})</span>
         <div class="qa-head-btns">${deepBtn}<button class="qa-mini-btn" id="refs-close">✕</button></div>
-      </div>${listHtml}`;
+      </div>${extHtml}${listHtml}`;
     tip.style.display = "none";
     activeTok = null;
     refsPop.style.display = "block";
@@ -434,6 +475,10 @@
   }
   function fileSlug(rel) {
     return "file-" + rel.replace(/[^A-Za-z0-9_-]/g, "-");
+  }
+  function lineText(rel, ln) {
+    const lc = document.querySelector(`#L-${fileSlug(rel)}-${ln} .lc`);
+    return lc ? lc.textContent.trim().slice(0, 110) : "";
   }
   function flashLine(el) {
     el.classList.remove("jump-hit");
@@ -587,6 +632,8 @@
     }
     const fdefTok = e.target.closest && e.target.closest(".ftok.fdef[data-f], .fdoc-pin[data-f]");
     if (fdefTok) { e.preventDefault(); e.stopPropagation(); openRefsPop(fdefTok.dataset.f, fdefTok, e); return; }
+    const xtok = e.target.closest && e.target.closest(".xtok[data-x]");
+    if (xtok) { e.preventDefault(); e.stopPropagation(); openRefsPop("x::" + xtok.dataset.x, xtok, e); return; }
     const ftok = e.target.closest && e.target.closest(".ftok[data-f]");
     if (ftok) { e.preventDefault(); e.stopPropagation(); jumpToTarget(ftok.dataset.f, ftok); return; }
     const vdef = e.target.closest && e.target.closest("[data-def]");
@@ -671,7 +718,11 @@
     if (!tok || tok.dataset.mod) return;
     hiCell = tok.closest ? tok.closest("details.src-cell") : null;
     let nodes = [];
-    if (tok.dataset.f) {
+    if (tok.dataset.x) {
+      const sel = `details.src-cell[open] .xtok[data-x="${CSS.escape(tok.dataset.x)}"]`;
+      nodes = Array.from(document.querySelectorAll(sel));
+      for (const n of nodes) n.classList.add("sym-hi-ref");
+    } else if (tok.dataset.f) {
       const sel = `details.src-cell[open] .ftok[data-f="${CSS.escape(tok.dataset.f)}"]:not(.fdoc-pin)`;
       nodes = Array.from(document.querySelectorAll(sel));
       for (const n of nodes) n.classList.add(n.classList.contains("fdef") ? "sym-hi-def" : "sym-hi-ref");
@@ -1465,6 +1516,13 @@
       if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
       return false;
     }
+    const xtok = target.closest(".xtok");
+    if (xtok) {
+      activeTok = xtok;
+      highlightSymbol(xtok);
+      if (quiet) { tip.style.display = "none"; return false; }
+      return showExtTip(xtok);
+    }
     const ftok = target.closest(".ftok");
     if (ftok) {
       activeTok = ftok;
@@ -1578,7 +1636,7 @@
       hideHoverNoteBox();
     }
     if (refsPop.style.display === "block" && !refsPop.contains(t)) closeRefsPop();
-    const el = e.isPrimary && t.closest(".ftok, .vtok, .jtok[data-def], .ref-pill[data-ref-note], .note-pill[data-note]:not(.title-only)");
+    const el = e.isPrimary && t.closest(".ftok, .vtok, .xtok, .jtok[data-def], .ref-pill[data-ref-note], .note-pill[data-note]:not(.title-only)");
     if (el) tapDown = { el, t, x: e.clientX, y: e.clientY };
   }, true);
   document.addEventListener("pointercancel", () => { tapDown = null; }, true);

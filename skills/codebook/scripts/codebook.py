@@ -7,6 +7,7 @@ build the GitHub Pages index.
 Subcommands:
   inventory <target> [--out FILE] [--follow-imports]
   render    --src <target>|--from-html <book.html> --spec <spec.json> --out <book.html> [--strict]
+  externals --src <target>|--from-html <book.html> --spec <spec.json> --root [LABEL=]DIR ... [--package P]
   serve     [books_dir] [--port 8080]     (default books/; pick a book on the index page)
   index     [--books-dir books] [--out index.html] [--title codebook] [--repo owner/name] [--branch main] [--static] [--rev REV] [--check] [-q]
 """
@@ -20,6 +21,7 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
 from cb_ast import cmd_inventory
+from cb_ext import cmd_externals
 from cb_render import cmd_index, cmd_render
 from cb_serve import cmd_serve
 
@@ -42,6 +44,14 @@ def main():
     p_ren.add_argument("--follow-imports", action="store_true")
     p_ren.add_argument("--strict", action="store_true", help="Fail if any file or inline note anchor is missed")
     p_ren.set_defaults(func=cmd_render)
+
+    p_ext = sub.add_parser("externals", help="Write the tips of the names the book imports from outside it into spec.json (ext_docs)")
+    p_ext.add_argument("--src", help="Source directory of the book")
+    p_ext.add_argument("--from-html", help="Else: the sources embedded in a rendered book")
+    p_ext.add_argument("--spec", required=True, help="spec.json to update (hand-written zh summaries are kept)")
+    p_ext.add_argument("--root", action="append", default=[], help="[LABEL=]DIR holding imported packages as source (a repo checkout, site-packages); repeat; LABEL defaults to the dist-info version or git commit")
+    p_ext.add_argument("--package", default=None, help="Dotted package of the book's directory, for relative imports above it (stored in the spec)")
+    p_ext.set_defaults(func=cmd_externals)
 
     p_srv = sub.add_parser("serve", help="Serve a books directory with live Q&A and note editing (pick a book in the browser)")
     p_srv.add_argument("books_dir", nargs="?", default="books", help="Directory of books/<name>/ (<name>_book.html + spec.json); default: books")

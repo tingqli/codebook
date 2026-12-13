@@ -402,6 +402,21 @@
   .ftok { border-bottom: 1px dotted rgba(210, 168, 255, 0.55); cursor: pointer; border-radius: 2px; transition: background 0.12s; }
   .ftok.fdef { color: #d2a8ff; border-bottom: 1px dashed rgba(210, 168, 255, 0.7); }
   .ftok:hover { background: rgba(163, 113, 247, 0.24); border-bottom-color: #d2a8ff; }
+  /* names imported from outside the book (book.js showExtTip, EXT_DOCS); module names unmarked */
+  .xtok { border-bottom: 1px dotted rgba(57, 197, 207, 0.42); cursor: pointer; border-radius: 2px; transition: background 0.12s; }
+  .xtok.xmod { border-bottom-color: transparent; }
+  .xtok:hover { background: rgba(57, 197, 207, 0.2); border-bottom-color: #39c5cf; }
+  #var-tooltip.ext-tip { border-color: #39c5cf; }
+  .ext-tip .vt-name, .xt-detail .vt-name { color: #56d4dd; overflow-wrap: anywhere; }
+  .xt-src { margin: -2px 0 6px; font-family: var(--font-mono); font-size: 10.8px; color: #8b949e; word-break: break-all; }
+  .xt-sig { margin: 4px 0; font-family: var(--font-mono); font-size: 11.5px; color: #e6c35c; white-space: pre-wrap; word-break: break-word; }
+  .xt-doc { margin: 4px 0; color: #c9d1d9; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+  .xt-code {
+    margin: 6px 0 2px; padding: 6px 8px; border-radius: 6px; background: #0d1117; border: 1px solid #30363d;
+    font-family: var(--font-mono); font-size: 11.2px; color: #c9d1d9; white-space: pre-wrap; word-break: break-word;
+  }
+  #refs-popover.ext-pop { width: 640px; border-color: #39c5cf; }
+  .xt-detail { max-height: 46vh; overflow-y: auto; padding: 9px 13px; border-bottom: 1px solid #2b323c; font-size: 12.5px; line-height: 1.5; }
   .sym-hi-ref { background: rgba(56, 139, 253, 0.30) !important; box-shadow: 0 0 0 1px rgba(88, 166, 255, 0.78); border-radius: 3px; }
   .sym-hi-def { background: rgba(210, 153, 34, 0.38) !important; box-shadow: 0 0 0 1px rgba(240, 180, 41, 0.95); border-radius: 3px; }
   #sym-ruler {
