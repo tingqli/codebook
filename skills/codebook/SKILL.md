@@ -7,20 +7,24 @@ description: Generate a self-contained, offline interactive HTML reading book ("
 
 Generate a single-file, 100% offline interactive HTML book for a target Python directory or entry file.
 
-## Step 0: Locate `codebook.py` (Cross-Host / Cross-User Safe)
+## Step 0: Get the Codebook Scripts (Cross-Host / Cross-User Safe)
 
-`codebook.py` is a single-file, zero-dependency Python 3 standard-library CLI.
-1. If running locally where the plugin script exists at `scripts/codebook.py` next to this `SKILL.md`, use it directly.
-2. Otherwise (e.g. inside a Remote SSH host or Dev Container), fetch it once into `/tmp/codebook.py`:
+The CLI is `scripts/codebook.py` together with its sibling modules (`cb_*.py`) and `scripts/assets/`: it runs from that whole directory, on the Python 3 standard library alone.
+1. If `scripts/codebook.py` exists next to this `SKILL.md` on the host where the target code is, use that directory.
+2. Otherwise fetch the repository once (later runs update it):
    ```bash
-   test -f /tmp/codebook.py || curl -fsSL https://raw.githubusercontent.com/tingqli/codebook/main/skills/codebook/scripts/codebook.py -o /tmp/codebook.py
+   git -C /tmp/codebook pull -q 2>/dev/null || git clone -q --depth 1 https://github.com/tingqli/codebook /tmp/codebook
    ```
+   Without git: `curl -fsSL https://github.com/tingqli/codebook/archive/refs/heads/main.tar.gz | tar -xz -C /tmp && mv /tmp/codebook-main /tmp/codebook`.
+3. Set `CB=<that directory>/codebook.py` (fetched: `CB=/tmp/codebook/skills/codebook/scripts/codebook.py`); every command below runs `python3 $CB`.
+
+Done when `python3 $CB --help` lists `inventory`, `render`, `externals`, `serve` and `index`.
 
 ## Step 1: AST Inventory
 
 Run the inventory command on the user's target directory (or single entry file, adding `--follow-imports` if tracing local relative imports):
 ```bash
-python3 /tmp/codebook.py inventory <target> --out /tmp/codebook_inventory.json
+python3 $CB inventory <target> --out /tmp/codebook_inventory.json
 ```
 This outputs:
 - Every `.py` file, line count, and module docstring
@@ -85,18 +89,6 @@ Write `/tmp/codebook_spec.json` (or a small generator script that emits it) matc
       "subtitle": "核心算法与流水线拆解",
       "html": "<h4>1. 原理</h4><p>点击 <a class=\"line-jump\" data-jump=\"a.py::60\">L60</a> 联动定位左侧代码...</p>"
     }
-  },
-  "layout_files": "*",
-  "layout_rules": {
-    "lane": ["lane0", "lane_div_16"],
-    "uniform": ["_u"],
-    "gather": {"_bcast_lane": 1},
-    "tuple": {"_opaque_tx": ["G", "G", "U"]},
-    "cross": ["_quant_fp8"]
-  },
-  "package": "aiter.ops.flydsl.kernels.mega_moe_gfx942",
-  "ext_docs": {
-    "flydsl.expr.rocdl.ballot": {"kind": "def", "src": "flydsl 0.5.3 · flydsl/expr/rocdl/__init__.py:L894", "sig": "ballot(res, pred, **kw)", "doc": "Wrap ROCDL ``ballot``...", "code": "...", "zh": "中文一句话说明"}
   }
 }
 ```
@@ -107,24 +99,67 @@ Write `/tmp/codebook_spec.json` (or a small generator script that emits it) matc
 - **Side-by-side deep-dive chapters (`func_deep_dives`)**: For the 3–6 most complex functions (e.g. persistent schedulers, K-loops, communication prep/plan), provide dedicated deep-dive walkthroughs in `func_deep_dives` with clickable `<a class="line-jump" data-jump="rel::ln">Lxx</a>` anchors; clicking the function definition or its `📖 精讲` pill opens a closable, resizable right-hand split pane alongside the code.
 - **Sleek inline notes**: Keep `inline_notes` concise (1–2 sentences) so they blend smoothly into the code flow.
 - **Variable hover + Layout SVGs**: Cover core dimensions, tensors, buffers, thread coordinates, and fragments; attach compact `330px`-wide SVGs in `layout_svgs` for key fragment/vector/LDS/buffer variables.
-- **Layout bars (SIMT kernel books)**: Set `layout_files` (`"*"` or a list of files) and every line gets a bar at its left in the color of the lane layout of what it computes (variables tied by dataflow share a color; no annotations), dashed on lines with a lane-dependent cross-lane call; a ● after the line number marks where a class starts, and clicking it tints that class's lines and brings out their bars (again: off). `cb_layout.py` already knows `lane`/`tid`/`tx`, `wave`/`warp`, `readlane`/`readfirstlane`/`ballot`, `shuffle_*` and `fx.gemm`; list the book's own names in `layout_rules`, found by grepping the code for `thread_idx`, `shuffle`, `readlane`, `ballot` and the helpers wrapping them: `lane` (names holding thread coordinates), `uniform_names` (always wave-uniform), `uniform` (calls returning a wave-uniform value), `gather` (call → index argument position; the result takes the index's layout), `tuple` (call → per-element `G` lane / `U` uniform), `cross` (other cross-lane calls). Lists extend the defaults, dicts update them. Check the render summary's `Layout: N classes` and open a kernel: a line computing only wave-uniform values must have no bar (a missing `uniform` rule merges unrelated classes).
-- **External names (`ext_docs`)**: what the code imports from outside the book (FlyDSL, torch, the rest of its repo: `rocdl.ballot`, `fx.Int32`, a helper an embedded module re-exports as `_u`) gets tips too. Run `codebook.py externals --src <target> --spec <spec> --package <dotted package of target> --root [LABEL=]DIR ...` with every source root the imports reach: the repo checkout at the commit the book shows (a `git archive` of it), the site-packages of FlyDSL / torch / mori (or a copy of them from the docker image the code runs in), the stdlib. It reads the files (imports nothing) and writes, per import path, kind, signature, docstring, a short body and where it is defined, following re-exports, star imports, `.pyi` stubs, undocumented wrappers (doc of what they call) and torch's `add_docstr`; it prints what it could not find. Then write a one-line Chinese `zh` for every entry (it prints `N without zh`; re-runs keep `zh`); a name it could not find may get a hand-written `{"zh": ...}` entry. Re-run it when the sources change.
 
-## Step 4: Render & Verify
+## Step 4: Layout Bars (Per-Lane Kernel Code)
+
+Code that computes per lane (GPU kernels written with `thread_idx`, lane / wave ids, `shuffle`, `readlane`, `ballot`) gets layout bars: every line has a bar at its left in the color of the lane layout of what it computes. `cb_layout.py` finds the classes from dataflow (no annotations); lines with a lane-dependent cross-lane call get a dashed bar, and a ● after the line number marks where a class starts (clicking it tints the class's lines). Code without per-lane values goes on to Step 5.
+
+1. Add `"layout_files": "*"` (or the list of kernel files) to the spec.
+2. Grep the code for `thread_idx`, `lane`, `shuffle`, `readlane`, `readfirstlane`, `ballot` and the helpers wrapping them, and name the book's own ones in `layout_rules`. The defaults already know `lane`/`tid`/`tx`, `wave`/`warp`, `readlane`/`readfirstlane`/`ballot`, `shuffle_*` and `gemm`; lists extend them, dicts update them:
+   - `lane`: names holding thread coordinates
+   - `uniform_names`: names that are always wave-uniform
+   - `uniform`: calls returning a wave-uniform value
+   - `gather`: call → position of its index argument (the result takes the index's layout)
+   - `tuple`: call → per-element `G` (lane) / `U` (uniform)
+   - `cross`: other cross-lane calls
+   ```json
+   "layout_files": "*",
+   "layout_rules": {
+     "lane": ["lane0", "lane_div_16"],
+     "uniform_names": ["wave0"],
+     "uniform": ["_u", "_readlane"],
+     "gather": {"_bcast_lane": 1},
+     "tuple": {"_opaque_tx": ["G", "G", "U"]},
+     "cross": ["_quant_fp8"]
+   }
+   ```
+
+Done when every lane, uniform, gather and cross-lane helper the grep found is in `layout_rules` (Step 6 checks the bars).
+
+## Step 5: External Tips
+
+Names the code imports from outside the target (its framework, torch, the rest of its repo: `rocdl.ballot`, `fx.Int32`, a helper an embedded module re-exports as `_u`) get hover tips from their original source: kind, signature, docstring, short body, and the defining file, version and line.
+
+1. Collect a source root for everything the imports reach, at the versions the code runs with:
+   - the target's own repository at the commit the book shows: its checkout, or `git -C <repo> archive <commit> <dirs> | tar -x -C /tmp/cb-roots/<repo>`;
+   - each third-party package: the `site-packages` holding it (`python3 -c "import pkg, os; print(os.path.dirname(os.path.dirname(pkg.__file__)))"`); when the code runs in a docker image, copy the `.py` / `.pyi` files out of that image's `site-packages`:
+     `docker run --rm --entrypoint bash IMAGE -c 'cd SITE_PACKAGES && find pkg pkg-*.dist-info -name "*.py" -o -name "*.pyi" -o -name METADATA -o -name top_level.txt | tar -cf - -T -' | tar -x -C /tmp/cb-roots/site`;
+   - the standard library (`python3 -c "import sysconfig; print(sysconfig.get_paths()['stdlib'])"`).
+2. Run:
+   ```bash
+   python3 $CB externals --src <target> --spec /tmp/codebook_spec.json --package <dotted package of target> --root [LABEL=]DIR ...
+   ```
+   `--package` names the target directory as an import path (`aiter.ops.flydsl.kernels.mega_moe_gfx942`), so relative imports above it resolve; a root without `LABEL=` is labelled by its dist-info version or git commit (give the repo archive one: `aiter@4bd2c36=/tmp/cb-roots/aiter`). It reads files and imports nothing; it writes `package` and `ext_docs` into the spec and prints the names it could not find.
+3. Write a one-line Chinese `zh` into every `ext_docs` entry, and add a `{"zh": ...}` entry for each name it could not find. Re-runs refresh the extracted fields and keep `zh`.
+
+Done when a re-run prints `0 without zh` and its `not found` list holds only names without Python source (C extensions, builtins); a missing root shows up there.
+
+## Step 6: Render & Verify
 
 Render into a books-directory layout (`<books_dir>/<name>/<name>_book.html` next to its `spec.json`; use `/tmp/codebook_books` for previews, or the repo's `books/` when publishing) with `--strict`:
 ```bash
 mkdir -p /tmp/codebook_books/<name> && cp /tmp/codebook_spec.json /tmp/codebook_books/<name>/spec.json
-python3 /tmp/codebook.py render --src <target> --spec /tmp/codebook_books/<name>/spec.json --out /tmp/codebook_books/<name>/<name>_book.html --strict
+python3 $CB render --src <target> --spec /tmp/codebook_books/<name>/spec.json --out /tmp/codebook_books/<name>/<name>_book.html --strict
 ```
 Confirm:
 - `Files: N/N` (all files embedded)
 - `missed: 0` (all inline note anchors matched)
 - `Defs` equals `inventory.total_defs`
+- with `layout_files`: `Layout: N classes on M lines`, and the `.code-line` of a line computing only wave-uniform values (a `readfirstlane` result, a loop bound) carries no `data-lyl` (a missing `uniform` rule merges unrelated classes)
 - with `ext_docs`: `External: … (K zh, 0 without entry)`, K = the symbols
 
 Tell the user the output HTML path and a one-line preview command with live multi-turn Copilot CLI Q&A and in-browser book editing (it serves every book in the directory; open `http://127.0.0.1:8080/` and pick one):
 ```bash
-python3 /tmp/codebook.py serve /tmp/codebook_books --port 8080
+python3 $CB serve /tmp/codebook_books --port 8080
 ```
 (A book's `spec.json` enables editing: clicking `✏️ 写入电子书` lets Copilot update it and the HTML is re-rendered automatically.)
