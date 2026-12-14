@@ -4,6 +4,7 @@ and embedded HTML source recovery for codebook.
 """
 
 import ast
+import builtins
 import collections
 import html
 import json
@@ -18,6 +19,10 @@ PY_KEYWORDS = {
     "global", "if", "import", "in", "is", "lambda", "None", "nonlocal", "not",
     "or", "pass", "raise", "return", "True", "try", "while", "with", "yield",
 }
+# Code colors (GitHub dark): True / False / None and a builtin called by its bare name are
+# constants (blue), not keywords
+PY_CONSTANTS = {"True", "False", "None"}
+PY_BUILTINS = {n for n in dir(builtins) if not n.startswith("_")} - PY_KEYWORDS
 
 TOKEN_RE = re.compile(
     r'(?P<comment>#[^\n]*)'

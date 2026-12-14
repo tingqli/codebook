@@ -13,6 +13,8 @@ import tempfile
 
 from cb_ast import (
     DEF_LINE_RE,
+    PY_BUILTINS,
+    PY_CONSTANTS,
     PY_KEYWORDS,
     TOKEN_RE,
     collect_global_meta,
@@ -267,11 +269,8 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     def highlight_line(line, rel_path, lineno, func_key):
         """Returns (html, open_q): open_q is the triple quote left open at the end of the line."""
         file_ovr = file_var_overrides.get(rel_path, {})
-        def_span = None
-        if func_key:
-            dm = DEF_LINE_RE.match(line)
-            if dm:
-                def_span = dm.span(3)
+        dm = DEF_LINE_RE.match(line)
+        def_span = dm.span(3) if dm else None
         out = []
         pos = 0
         open_q = None
@@ -282,7 +281,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             kind = m.lastgroup
             raw_tok = m.group()
             txt = html.escape(raw_tok)
-            if def_span and m.span() == def_span:
+            if func_key and m.span() == def_span:
                 stats["fdefs"] += 1
                 out.append(f'<span class="ftok fdef" data-f="{html.escape(func_key)}">{txt}</span>')
             elif kind == "comment":
@@ -301,17 +300,23 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             elif kind == "number":
                 out.append(f'<span class="num">{txt}</span>')
             elif kind == "ident":
-                if raw_tok in PY_KEYWORDS:
+                if raw_tok in PY_CONSTANTS:
+                    out.append(f'<span class="bi">{txt}</span>')
+                elif raw_tok in PY_KEYWORDS:
                     out.append(f'<span class="kw">{txt}</span>')
                 else:
                     nxt = m.end()
                     while nxt < n_line and line[nxt] == " ":
                         nxt += 1
                     is_call = nxt < n_line and line[nxt] == "("
+                    # a called name (function, method, class) and the name a def / class line
+                    # defines get the function color
+                    is_def = m.span() == def_span
+                    fn = " fn" if is_call or is_def else ""
                     ly_attr = ' data-lyx="1"' if (rel_path, lineno, raw_tok) in ly_xtok else ""
                     xp = ext_tok.get((rel_path, lineno, m.start()))
                     if xp:
-                        out.append(ext_span(xp, rel_path, lineno, "xtok", txt, ly_attr))
+                        out.append(ext_span(xp, rel_path, lineno, "xtok" + fn, txt, ly_attr))
                         pos = m.end()
                         continue
                     ref_fk = ""
@@ -323,7 +328,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                         if rk not in func_refs_seen:
                             func_refs_seen.add(rk)
                             func_refs.setdefault(ref_fk, []).append([rel_path, lineno, line.strip()[:110]])
-                        out.append(f'<span class="ftok" data-f="{html.escape(ref_fk)}"{ly_attr}>{txt}</span>')
+                        out.append(f'<span class="ftok{fn}" data-f="{html.escape(ref_fk)}"{ly_attr}>{txt}</span>')
                     else:
                         vdef = resolve_var_def(rel_path, lineno, raw_tok)
                         is_vdef = bool(vdef and vdef == f"{rel_path}::{lineno}")
@@ -336,7 +341,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                             stats["vtoks"] += 1
                             if has_svg:
                                 stats["vsvgs"] += 1
-                            cls = "vtok has-svg" if has_svg else "vtok"
+                            cls = ("vtok has-svg" if has_svg else "vtok") + fn
                             if is_vdef:
                                 cls += " vdef"
                             out.append(f'<span class="{cls}" data-v="{html.escape(vkey)}"{def_attr}{ly_attr}>{txt}</span>')
@@ -345,15 +350,20 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                             stats["vtoks"] += 1
                             if has_svg:
                                 stats["vsvgs"] += 1
-                            cls = "vtok has-svg" if has_svg else "vtok"
+                            cls = ("vtok has-svg" if has_svg else "vtok") + fn
                             if is_vdef:
                                 cls += " vdef"
                             out.append(f'<span class="{cls}" data-v="{txt}"{def_attr}{ly_attr}>{txt}</span>')
                         elif vdef:
-                            cls = "jtok vdef" if is_vdef else "jtok"
+                            cls = ("jtok vdef" if is_vdef else "jtok") + fn
                             out.append(f'<span class="{cls}"{def_attr}{ly_attr}>{txt}</span>')
                         else:
-                            out.append(f'<span{ly_attr}>{txt}</span>' if ly_attr else txt)
+                            # a builtin called by its bare name: not an attribute, not a name the
+                            # book defines or imports (those took the branches above)
+                            if is_call and not is_def and raw_tok in PY_BUILTINS and line[m.start() - 1 : m.start()] != ".":
+                                fn = " bi"
+                            cls = f' class="{fn[1:]}"' if fn else ""
+                            out.append(f'<span{cls}{ly_attr}>{txt}</span>' if cls or ly_attr else txt)
             pos = m.end()
         if pos < len(line):
             out.append(html.escape(line[pos:]))
