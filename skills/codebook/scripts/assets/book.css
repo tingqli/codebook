@@ -359,6 +359,13 @@
     transition: background 0.12s, border-color 0.12s, color 0.12s;
   }
   .ref-pill:hover, .ref-pill.active { background: rgba(56, 139, 253, 0.38); border-color: #79c0ff; color: #ffffff; }
+  /* code text linked to a note (spec token_refs): a dotted underline; behaves as a ref pill */
+  .ref-pill.tok-ref {
+    display: inline; margin: 0; padding: 0; border: none; border-radius: 2px; background: none;
+    color: inherit; font: inherit; line-height: inherit; vertical-align: baseline;
+    text-decoration: underline dotted rgba(121, 192, 255, 0.85); text-decoration-thickness: 1.5px; text-underline-offset: 3px;
+  }
+  .ref-pill.tok-ref:hover, .ref-pill.tok-ref.active { background: rgba(56, 139, 253, 0.22); border: none; color: inherit; }
   .note-popover {
     position: fixed; z-index: 9920; width: 460px; max-width: calc(var(--vvw) * 0.9); max-height: calc(var(--vvh) * 0.62);
     display: flex; flex-direction: column; overflow: hidden;

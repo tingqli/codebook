@@ -88,6 +88,9 @@ Write `/tmp/codebook_spec.json` (or a small generator script that emits it) matc
     "mfma_c_linear": {"title": "同一个 layout 的 linear 形式",
       "linear": {"shape": [16, 16], "reg_bases": [[1,0],[2,0]], "lane_bases": [[0,1],[0,2],[0,4],[0,8],[4,0],[8,0]], "warp_bases": []}}
   },
+  "token_refs": [
+    {"files": ["a.py"], "pattern": "\\b(?:a|args)\\[(?P<ref>\"(?:x|ids|out)\")\\]", "ref": "a.py:72:0"}
+  ],
   "func_deep_dives": {
     "a.py::42": {
       "title": "复杂函数专栏标题",
@@ -103,6 +106,7 @@ Write `/tmp/codebook_spec.json` (or a small generator script that emits it) matc
 - **Definition + call-site hover & click-to-jump**: Handled automatically by `codebook.py render` once `func_docs` is populated (clicking any function/closure or variable jumps to its definition line, auto-expands the target file, highlights the line, and pushes onto the `Alt+←` jump-back stack).
 - **Side-by-side deep-dive chapters (`func_deep_dives`)**: For the 3–6 most complex functions (e.g. persistent schedulers, K-loops, communication prep/plan), provide dedicated deep-dive walkthroughs in `func_deep_dives` with clickable `<a class="line-jump" data-jump="rel::ln">Lxx</a>` anchors; clicking the function definition or its `📖 精讲` pill opens a closable, resizable right-hand split pane alongside the code.
 - **Sleek inline notes**: Keep `inline_notes` concise (1–2 sentences) so they blend smoothly into the code flow.
+- **Code that links to its note (`token_refs`)**: code a note explains and that recurs over many lines (a kernel's argument subscripts `a["sym"]`, a config dict's keys) gets a rule, not a note per line: `files` (paths or globs, default all), `pattern` (a Python regex; its group `ref` is the linked text, else the whole match: link one token, e.g. the subscript string), `ref` (the note, `rel:line[:idx]` as in `[[...]]`), optional `display` / `trigger` / `click` as for ref pills. The matched text gets a dotted underline: hover shows the note, a click jumps to its line.
 - **Variable hover + Layout SVGs**: Cover core dimensions, tensors, buffers, thread coordinates, and fragments; attach compact `330px`-wide SVGs in `layout_svgs` for key fragment/vector/LDS/buffer variables.
 - **Thread-value layouts as data**: every register/lane layout the text explains (MFMA fragments and accumulators, per-lane loads) gets a `tv_layouts` entry instead of a drawn SVG, and the text cites it as `[[tv:name|label]]` (notes, intros, deep dives). The page draws it on demand: hover the ▦ pill for the concise forms, click it for the picture (layer-by-layer lens or per-element grid, as in flydsl_block's figures). A variable whose `var_meta` / `file_var_overrides` 4th field names a `tv_layouts` entry gets that layout drawn in its hover tip (Shift+click: the full picture); `layout_svgs` stays for what is not a thread-value layout (LDS maps, bit fields, buffers). An entry gives one or both forms over a power-of-two tile:
   - `cute`: a CuTe TV layout `(threads,values):(strides)` with `tile` (default: one dimension of threads × values); the flat tile index is column-major, as in CuTe; `warp_size` defaults to 64;
@@ -182,6 +186,7 @@ Confirm:
 - with `ext_docs`: `External: … (K zh, 0 without entry)`, K = the symbols
 - with `tv_layouts`: `TV layouts: N (M pills, K variables)` with no `unknown:` list
 - with `access_layouts`: `Access: N lines, M pills (K drawn)`
+- with `token_refs`: `Token refs: N links (M rules)`, N the occurrences a grep of the pattern finds, and no `no note at`
 
 Tell the user the output HTML path and a one-line preview command with live multi-turn Copilot CLI Q&A and in-browser book editing (it serves every book in the directory; open `http://127.0.0.1:8080/` and pick one):
 ```bash

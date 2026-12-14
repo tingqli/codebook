@@ -2,6 +2,7 @@
 """cb_render.py — Self-contained interactive HTML renderer and GitHub Pages index generator."""
 
 import hashlib
+import fnmatch
 import html
 import json
 import os
@@ -96,6 +97,50 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     # The layouts of the memory instructions (codebook.py access, from FlyDSL IR dumps): one pill per
     # line and layout, drawn like tv_layouts (generated entries "@rel:line#k")
     access_layouts = spec.get("access_layouts", {})
+    # Code text that links to a note: a regex per rule (its group "ref", else the whole match) in the
+    # rule's files; hover shows the note at "ref" ("rel:line[:idx]"), a click jumps to its line
+    token_rules = []
+    for rule in spec.get("token_refs", []):
+        pat = re.compile(rule["pattern"])
+        files = rule.get("files", "*")
+        files = [files] if isinstance(files, str) else list(files)
+        attrs = "".join(
+            f' data-{k}="{html.escape(str(rule[k]))}"' for k in ("display", "trigger", "click") if rule.get(k)
+        )
+        tag = f'<span class="ref-pill tok-ref" data-ref-loc="{html.escape(rule["ref"])}"{attrs}>'
+        token_rules.append((files, pat, rule["ref"], tag))
+
+    def token_ref_line(hl, line, rules):
+        """Wrap the code text the rules match, piece by piece inside its text nodes (so tags stay
+        nested; a match over several tokens gives one link per token)."""
+        owner = {}
+        for files, pat, ref, tag in rules:
+            for m in pat.finditer(line):
+                a, b = m.span("ref") if "ref" in pat.groupindex and m.group("ref") is not None else m.span()
+                if a < b and not any(x in owner for x in range(a, b)):
+                    stats["token_refs"] += 1
+                    for x in range(a, b):
+                        owner[x] = tag
+        if not owner:
+            return hl
+        out, pos = [], 0
+        for part in re.split(r"(<[^>]+>)", hl):
+            if not part or part[0] == "<":
+                out.append(part)
+                continue
+            text = html.unescape(part)
+            i = 0
+            while i < len(text):
+                tag = owner.get(pos + i)
+                j = i + 1
+                while j < len(text) and owner.get(pos + j) == tag:
+                    j += 1
+                seg = html.escape(text[i:j])
+                out.append(seg if tag is None else f"{tag}{seg}</span>")
+                i = j
+            pos += len(text)
+        return "".join(out)
+
     acc_pills = {}
     if access_layouts:
         tv_layouts = dict(tv_layouts)
@@ -215,7 +260,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             return global_var_defs[name]
         return ""
 
-    stats = {"fdefs": 0, "fcalls": 0, "vtoks": 0, "vsvgs": 0, "vjumps": 0, "notes": 0, "missed_notes": [], "xtoks": 0}
+    stats = {"fdefs": 0, "fcalls": 0, "vtoks": 0, "vsvgs": 0, "vjumps": 0, "notes": 0, "missed_notes": [], "xtoks": 0, "token_refs": 0}
     func_refs = {}
     func_refs_seen = set()
 
@@ -378,6 +423,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     def render_file(rel_path):
         lines = (src_root / rel_path).read_text(encoding="utf-8").splitlines()
         annots = inline_notes.get(rel_path, [])
+        file_rules = [r for r in token_rules if any(fnmatch.fnmatch(rel_path, f) for f in r[0])]
         pill_map = {}
         used = set()
         for idx, line in enumerate(lines):
@@ -413,6 +459,8 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                     hl = f'<span class="str">{html.escape(line[:close])}</span>' + rest_hl
             else:
                 hl, open_q = highlight_line(line, rel_path, i, fkey if has_func else "")
+            if file_rules and line:
+                hl = token_ref_line(hl, line, file_rules)
             hl = hl or "&nbsp;"
             fbadge = (
                 f'<span class="fdoc-pin ftok" data-f="{html.escape(fkey)}">ƒ</span>'
@@ -619,6 +667,15 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             f" | Access: {len(access_layouts)} lines, {sum(len(v) for v in acc_pills.values())} pills "
             f"({sum(1 for v in acc_pills.values() for _, _, d in v if d)} drawn)"
             if access_layouts else ""
+        )
+        + (
+            f" | Token refs: {stats['token_refs']} links ({len(token_rules)} rules"
+            + "".join(
+                f", no note at {ref}" for _, _, ref, _ in token_rules
+                if ref not in note_by_loc and f"{ref}:0" not in note_by_loc
+            )
+            + ")"
+            if token_rules else ""
         )
     )
     if args.strict and stats["missed_notes"]:

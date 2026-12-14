@@ -2571,6 +2571,15 @@
     document.addEventListener("keydown", e => { if (e.key === "Escape") clear(); });
   })();
 
+  // Code text linked to a note (spec token_refs, rendered as .ref-pill.tok-ref): the note's id from
+  // the location it names, so it hovers and clicks like a ref pill
+  (function initTokenRefs() {
+    document.querySelectorAll(".tok-ref[data-ref-loc]").forEach(el => {
+      const loc = el.dataset.refLoc, nid = NOTE_BY_LOC[loc] || NOTE_BY_LOC[loc + ":0"];
+      if (nid) el.dataset.refNote = nid;
+    });
+  })();
+
   // ===== TV layout pictures: a [[tv:name]] pill opens spec tv_layouts[name], drawn on demand by
   // tvlayout.js like flydsl_block's figs (lens = warp tiles -> lanes -> registers, or one cell per
   // element); ✕, Esc or the pill again closes it.

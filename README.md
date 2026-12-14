@@ -2,7 +2,7 @@
 
 📖 **在线访问**：[codebook](https://tingqli.github.io/codebook/)
 
-将任意 Python 目录或入口文件变成**单文件离线交互式 codebook**——内嵌全部源码、架构/GEMM/Layout 矢量图解、全量函数/Closure 与变量悬浮注释、点击跳转与引用反查、行尾精注胶囊，以及本机 **Copilot CLI 实时多轮问答 + 热更新与一键撤销**。
+将任意 Python 目录或入口文件变成**单文件离线交互式 codebook**——内嵌全部源码、架构/GEMM/Layout 矢量图解、全量函数/Closure 与变量悬浮注释、点击跳转与引用反查、行尾精注胶囊，以及本机 **Copilot CLI 实时多轮问答 + 写入电子书热更新**。
 
 > 零第三方依赖（仅需 Python 3 标准库），支持跨仓库、跨主机、跨用户使用。
 
@@ -95,9 +95,10 @@ python3 skills/codebook/scripts/codebook.py index
 | **悬停 / 点击**书外导入的名字（`rocdl.ballot`、`fx.Int32`、`_u`…，青色虚线；spec 有 `ext_docs` 的书） | 悬停：它在哪个包、哪个版本的哪一行定义，中文说明、签名与 docstring 首段；点击：完整 docstring、源码与本书中全部使用位置 |
 | **`Alt + ←`** 或右下角返回按钮 | 沿跳转历史栈一键返回上一处 |
 | **悬浮 / 点击**行尾蓝色精注胶囊（`▸ 标题`） | 悬浮在代码正下方临时展开精注卡片（移走自动隐藏）；点击固定打开/关闭 |
+| **悬浮 / 点击**代码里带点状下划线的文字（spec 的 `token_refs`，如 kernarg 下标 `a["sym"]` 的 `"sym"`） | 悬浮弹出它引用的精注；点击跳到那条精注所在的行 |
 | **悬浮 / 点击**紫色 layout 胶囊（`▦ …`，spec 的 `tv_layouts`） | 悬浮：这个 thread-value layout 的简洁形式（CuTe TV `(线程,值):(步长)` / Gluon linear 各 bit 的基）；点击：按需画出 layout 图（`分层放大` / `逐元素`，同 [flydsl_block](https://github.com/tingqli/flydsl_block/tree/main/figs) 的图），✕ 或 Esc 关闭 |
 | **悬浮 / 点击**代码行尾的访存胶囊（`ld·LDS 16B`、`st·HBM 4B`…，spec 的 `access_layouts`，FlyDSL 内核） | 悬浮：这条访存指令的 TV layout（每个 lane 访问哪些字节，LDS 按一行 128 B = 32 个 bank 画）、指令条数与调用链；点击：完整的图。虚线胶囊 = 没有静态 layout（地址取决于读到的数据、所有 lane 同一地址…），悬浮说明原因 |
-| **点击**代码行左侧 **`💬`** / 章节 **`💬 对本章提问`** / **划词选中** | 原地展开多轮 Copilot 问答框；点击 **`✏️ 写入电子书`** 秒级热更新并支持一键 **`↩ 撤销`** |
+| **点击**代码行左侧 **`💬`** / 章节 **`💬 对本章提问`** / **划词选中** | 原地展开多轮 Copilot 问答框；点击 **`✏️ 写入电子书`** 由 Copilot 生成修改并热更新本书（写入的精注、段落可用 🗑 逐条删除） |
 | **手机 / 触屏**：轻点函数、变量或精注胶囊 | 第一次点显示悬浮信息框，再点同一处才执行点击动作（跳转 / 引用列表）；点别处关闭。信息框和弹出框随双指缩放一起放大缩小，始终留在屏幕内；比屏幕高时在框内上下滑动 |
 | 代码行最左侧的彩色竖条（spec 设了 `layout_files` 的书） | 颜色 = 这一行算出的值的 layout（每个 lane 持有哪个元素），同色 = 同一 layout；虚线竖条 = 跨 lane 操作（shuffle / bcast / readlane…）；**点击**行号右边的彩色圆点 ●（一类的起点）加亮这一类的整行底色并突出其竖条，再点或 Esc 取消 |
 
