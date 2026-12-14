@@ -2825,46 +2825,43 @@
     scrollToRow(lineEl, same);
     flashLine(lineEl);
   }
-  // Block notes: the rows open (hovered or pinned) box and tint the lines they describe
+  // Block notes: a hovered or pinned note tints the lines it describes, from the leftmost code
+  // column of the range (data-ind) to the right
   function refreshBlockHl(sec) {
     if (!sec) return;
-    sec.querySelectorAll(".bn-hl").forEach(el => el.classList.remove("bn-hl", "bn-hl-top", "bn-hl-bot"));
-    sec.querySelectorAll(".bn-row.open").forEach(row => {
-      const a = +row.dataset.from, b = +row.dataset.to, shown = [];
+    sec.querySelectorAll(".bn-hl").forEach(el => el.classList.remove("bn-hl"));
+    // every line of a file has the same gutter; line 1 is never folded away
+    const l1 = sec.querySelector(".code-line"), lc = l1 && l1.querySelector(".lc");
+    const gutter = lc ? lc.getBoundingClientRect().left - l1.getBoundingClientRect().left : 0;
+    sec.querySelectorAll(".bn-row.hl").forEach(row => {
+      const a = +row.dataset.from, b = +row.dataset.to;
       for (let i = a; i <= b; i++) {
         const el = document.getElementById(`L-${sec.id}-${i}`);
-        if (el && el.offsetParent !== null) shown.push(el);
-      }
-      shown.forEach(el => el.classList.add("bn-hl"));
-      if (shown.length) {
-        shown[0].classList.add("bn-hl-top");
-        shown[shown.length - 1].classList.add("bn-hl-bot");
+        if (!el) continue;
+        el.style.setProperty("--bn-x", `calc(${gutter}px + ${+row.dataset.ind || 0}ch)`);
+        el.classList.add("bn-hl");
       }
     });
   }
-  function setBlockNote(row, open, pinned) {
-    clearTimeout(row._bnTimer);
-    row.classList.toggle("open", open);
-    row.classList.toggle("pinned", open && !!pinned);
+  function setBlockNote(row, on, pinned) {
+    row.classList.toggle("hl", on);
+    row.classList.toggle("pinned", on && !!pinned);
     refreshBlockHl(row.closest(".file-view"));
   }
   document.addEventListener("mouseover", e => {
     if (touchInput || !e.target.closest) return;
     const row = e.target.closest(".bn-row");
-    if (!row) return;
-    clearTimeout(row._bnTimer);
-    if (!row.classList.contains("open")) row._bnTimer = setTimeout(() => setBlockNote(row, true, false), 180);
+    if (row && !row.classList.contains("hl")) setBlockNote(row, true, false);
   });
   document.addEventListener("mouseout", e => {
     if (touchInput || !e.target.closest) return;
     const row = e.target.closest(".bn-row");
     if (!row || (e.relatedTarget && row.contains(e.relatedTarget))) return;
-    clearTimeout(row._bnTimer);
-    if (!row.classList.contains("pinned")) row._bnTimer = setTimeout(() => setBlockNote(row, false), 260);
+    if (!row.classList.contains("pinned")) setBlockNote(row, false);
   });
   document.addEventListener("keydown", e => {
     if (e.key !== "Escape" || !curRel || !views[curRel]) return;
-    views[curRel].querySelectorAll(".bn-row.open").forEach(row => setBlockNote(row, false));
+    views[curRel].querySelectorAll(".bn-row.hl").forEach(row => setBlockNote(row, false));
   });
   function setDocsCollapsed(sec, collapsed) {
     sec.querySelectorAll(".doc-card").forEach(c => c.classList.toggle("collapsed", collapsed));
@@ -2920,8 +2917,9 @@
     }
     const bh = t.closest(".bn-head");
     if (bh) {
-      const row = bh.closest(".bn-row");
-      setBlockNote(row, !row.classList.contains("pinned"), true);
+      // pin / unpin the tint; unpinned it stays while the mouse is on the note
+      const row = bh.closest(".bn-row"), pin = !row.classList.contains("pinned");
+      setBlockNote(row, pin || !touchInput, pin);
       return;
     }
     if (t.closest("#bar-docs") && views[curRel]) {

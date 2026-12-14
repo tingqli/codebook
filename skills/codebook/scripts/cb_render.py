@@ -617,14 +617,16 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             + "</div></div>"
         )
 
-    def bn_row(rel_path, item, indent):
+    def bn_row(rel_path, item, lines):
         i, a, b, title, body = item
         stats["blocks"] += 1
+        # the note, and the tint of its lines, start at the leftmost code column of the range
+        ind = min((len(t) - len(t.lstrip(" ")) for t in lines[a - 1:b] if t.strip()), default=0)
         return (
-            f'<div class="bn-row" data-bn="{html.escape(rel_path)}#{i}" data-from="{a}" data-to="{b}">'
-            f'{gutter(rel_path)}<span class="ind">{" " * indent}</span><div class="bn-card">'
-            f'<div class="bn-head"><span class="bn-title">{html.escape(title)}</span>'
-            f'<span class="bn-sum">{html.escape(_plain(body, 96))}</span><span class="bn-span">L{a}–{b}</span></div>'
+            f'<div class="bn-row" data-bn="{html.escape(rel_path)}#{i}" data-from="{a}" data-to="{b}" data-ind="{ind}">'
+            f'{gutter(rel_path)}<span class="ind">{" " * min(ind, 16)}</span><div class="bn-card">'
+            f'<div class="bn-head" title="点击固定 / 取消所讲代码行的加亮"><span class="bn-title">{html.escape(title)}</span>'
+            f'<span class="bn-span">L{a}–{b}</span></div>'
             f'<div class="bn-body">{defer(f"B{rel_path}#{i}", body)}</div></div></div>'
         )
 
@@ -686,7 +688,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 ind_line = lines[n["loc"][1] - 1] if n["loc"] and n["loc"][1] and n["loc"][0] == rel_path else line
                 rows_html.append(doc_card(n, rel_path, indent_of(ind_line)))
             for item in file_bnotes.get(i, []):
-                rows_html.append(bn_row(rel_path, item, indent_of(line)))
+                rows_html.append(bn_row(rel_path, item, lines))
             loc_idx = 0
             fkey = f"{rel_path}::{i}"
             has_func = fkey in func_docs

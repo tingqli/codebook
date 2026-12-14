@@ -107,7 +107,7 @@ Write `/tmp/codebook_spec.json` (or a small generator script that emits it) matc
 The guided tree, the helpers and the block notes:
 - `roadmap` node: `at` is `"rel::line"`, the line of a def / class (its doc card goes above the first decorator, the node spans the def) or any other line (a phase inside a body: the card goes above that line, the node spans to the end of the def around it), or `"rel"` (the file's top); a node without `at` groups its children. `title` is `名字：一句话`: the tree shows the name in code font followed by the rest; the card shows the whole title after the breadcrumb of its ancestors and ends with links to its children (继续阅读). `doc` is HTML; a node without `doc` at a place another node documents is a cross-reference to that card (a path reached from two parents).
 - `helpers`: `at` the def line, `note` HTML; listed under 🧰 辅助 / 公共小函数, the note shown on the def's folded capsule.
-- `block_notes`: per file, `lines` `[first, last]`; a one-line summary row sits above `first`, hover expands it and boxes the range.
+- `block_notes`: per file, `lines` `[first, last]`; the whole note sits above `first`, and hovering it tints the range from its leftmost code column.
 - On the page every def or class the tree does not pass through (with a body of two lines or more) is folded behind a `⋯` capsule on its signature, and so is each run of three or more import lines.
 - A spec without `roadmap` (older books) shows `hero_desc`, `overview_svg` and `principles_html` as the first doc and each chapter's `intro_html` at the top of its first file; `func_deep_dives` (`{"rel::line": {title, subtitle, html}}`) still opens as a side pane.
 
