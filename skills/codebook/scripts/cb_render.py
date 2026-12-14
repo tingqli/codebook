@@ -27,6 +27,7 @@ from cb_ast import (
     slug,
 )
 from cb_ext import BookRefs
+from cb_cpp import CPP_CONSTANTS, CPP_KEYWORDS, CPP_TOKEN_RE, is_cpp
 from cb_layout import collect_layout
 
 ASSETS_DIR = pathlib.Path(__file__).resolve().parent / "assets"
@@ -225,7 +226,8 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             print(f"WARNING: func_docs key without a def line number is ignored: {fkey}")
             continue
         ln = int(ln_s)
-        bare = info["qname"].split(".")[-1]
+        # the bare name a call site uses: after the last "." (Python) or "::" (C++)
+        bare = re.split(r"::|\.", info["qname"])[-1]
         file_funcs.setdefault(rel, {}).setdefault(bare, []).append((ln, fkey))
         if info.get("kind") in ("def", "class") and bare not in global_funcs:
             global_funcs[bare] = fkey
@@ -253,7 +255,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     local_defs = collect_single_def_locals(src_root, all_rels)
     # Layout bars: classes of per-lane values in the spec's layout_files ("*": all)
     layout_sel = spec.get("layout_files", [])
-    layout_files = {r for r in all_rels if layout_sel == "*" or r in layout_sel}
+    layout_files = {r for r in all_rels if (layout_sel == "*" and not is_cpp(r)) or r in layout_sel}
     _, ly_marks, ly_xtok, ly_info, ly_lines = collect_layout(
         src_root, sorted(layout_files), spec.get("layout_rules")
     )
@@ -325,15 +327,22 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     func_refs_seen = set()
 
     def highlight_line(line, rel_path, lineno, func_key):
-        """Returns (html, open_q): open_q is the triple quote left open at the end of the line."""
+        """Returns (html, open_q): open_q closes what the line leaves open for the next lines, a
+        Python string's triple quote or the "*/" of a C / C++ block comment."""
         file_ovr = file_var_overrides.get(rel_path, {})
-        dm = DEF_LINE_RE.match(line)
-        def_span = dm.span(3) if dm else None
+        cpp = is_cpp(rel_path)
+        if cpp:
+            token_re, keywords, constants = CPP_TOKEN_RE, CPP_KEYWORDS, CPP_CONSTANTS
+            def_span = cpp_def_cols.get((rel_path, lineno))
+        else:
+            token_re, keywords, constants = TOKEN_RE, PY_KEYWORDS, PY_CONSTANTS
+            dm = DEF_LINE_RE.match(line)
+            def_span = dm.span(3) if dm else None
         out = []
         pos = 0
         open_q = None
         n_line = len(line)
-        for m in TOKEN_RE.finditer(line):
+        for m in token_re.finditer(line):
             if m.start() > pos:
                 out.append(html.escape(line[pos : m.start()]))
             kind = m.lastgroup
@@ -344,6 +353,9 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 out.append(f'<span class="ftok fdef" data-f="{html.escape(func_key)}">{txt}</span>')
             elif kind == "comment":
                 out.append(f'<span class="cm">{txt}</span>')
+            elif kind == "comment_open":
+                out.append(f'<span class="cm">{txt}</span>')
+                open_q = "*/"
             elif kind == "string":
                 out.append(f'<span class="str">{txt}</span>')
             elif kind == "string_open":
@@ -353,14 +365,16 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 xp = ext_dec.get((rel_path, lineno))
                 if xp:
                     out.append(ext_span(xp, rel_path, lineno, "dec xtok", txt))
+                elif cpp:  # a preprocessor directive
+                    out.append(f'<span class="kw">{txt}</span>')
                 else:
                     out.append(f'<span class="dec">{txt}</span>')
             elif kind == "number":
                 out.append(f'<span class="num">{txt}</span>')
             elif kind == "ident":
-                if raw_tok in PY_CONSTANTS:
+                if raw_tok in constants:
                     out.append(f'<span class="bi">{txt}</span>')
-                elif raw_tok in PY_KEYWORDS:
+                elif raw_tok in keywords:
                     out.append(f'<span class="kw">{txt}</span>')
                 else:
                     nxt = m.end()
@@ -418,7 +432,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                         else:
                             # a builtin called by its bare name: not an attribute, not a name the
                             # book defines or imports (those took the branches above)
-                            if is_call and not is_def and raw_tok in PY_BUILTINS and line[m.start() - 1 : m.start()] != ".":
+                            if is_call and not is_def and not cpp and raw_tok in PY_BUILTINS and line[m.start() - 1 : m.start()] != ".":
                                 fn = " bi"
                             cls = f' class="{fn[1:]}"' if fn else ""
                             out.append(f'<span{cls}{ly_attr}>{txt}</span>' if cls or ly_attr else txt)
@@ -495,6 +509,8 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     file_nlines = {rel: len(t.splitlines()) for rel, t in file_text.items()}
     def_spans, import_runs = collect_def_spans(src_root, all_rels)
     span_at = {(rel, s["line"]): s for rel, ss in def_spans.items() for s in ss}
+    # C / C++: where each def's name sits on its line (highlight_line marks it as the def)
+    cpp_def_cols = {(rel, s["line"]): (s["col"], s["colend"]) for rel, ss in def_spans.items() for s in ss if "col" in s}
     legacy = "roadmap" not in spec
     roadmap = _legacy_roadmap(spec) if legacy else (spec.get("roadmap") or [])
     helpers = spec.get("helpers", [])
@@ -745,12 +761,17 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             if has_func:
                 func_cnt += 1
             if open_q:
-                close = _triple_close(line, open_q)
+                # a Python string or a C / C++ block comment still open from earlier lines
+                if open_q == "*/":
+                    j = line.find("*/")
+                    close, cls = (j + 2 if j >= 0 else -1), "cm"
+                else:
+                    close, cls = _triple_close(line, open_q), "str"
                 if close < 0:
-                    hl = f'<span class="str">{html.escape(line)}</span>' if line else ""
+                    hl = f'<span class="{cls}">{html.escape(line)}</span>' if line else ""
                 else:
                     rest_hl, open_q = highlight_line(line[close:], rel_path, i, "")
-                    hl = f'<span class="str">{html.escape(line[:close])}</span>' + rest_hl
+                    hl = f'<span class="{cls}">{html.escape(line[:close])}</span>' + rest_hl
             else:
                 hl, open_q = highlight_line(line, rel_path, i, fkey if has_func else "")
             if file_rules and line:

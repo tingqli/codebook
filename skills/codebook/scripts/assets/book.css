@@ -681,6 +681,7 @@
   .doc-body strong, .doc-body b { color: #e6edf3; }
   .doc-body code { background: #1d2635; border: 1px solid #2b3648; color: #a5d6ff; padding: 0 4px; border-radius: 4px; font-size: 0.88em; }
   .doc-body a.line-jump { font-size: 11px; }
+  .doc-body a[href], .bn-body a[href] { color: #58a6ff; text-decoration: underline; text-decoration-color: rgba(88, 166, 255, 0.45); text-underline-offset: 2px; }
   .doc-body table, .bn-body table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 12.4px; background: #0d131c; border: 1px solid #2b3648; }
   .doc-body th, .doc-body td, .bn-body th, .bn-body td { padding: 5px 9px; border: 1px solid #222c3c; text-align: left; vertical-align: top; color: #d0d7de; }
   .doc-body th, .bn-body th { background: #182232; color: #79c0ff; font-weight: 600; }
@@ -729,6 +730,8 @@
   }
   /* Where a symbol of a formula lives (spec symbols, \v{id}); hovered or tapped: its tip */
   .ms-hbm { color: #79c0ff; }
+  .ms-sysmem { color: #56d4dd; }
+  .ms-mmio { color: #ffa657; }
   .ms-lds { color: #e3b341; }
   .ms-vgpr { color: #7ee787; }
   .ms-sgpr { color: #ff9bce; }

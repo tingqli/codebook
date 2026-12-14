@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """cb_ast.py — Python file discovery, AST inventory, variable/global/local indexing,
-and embedded HTML source recovery for codebook.
+and embedded HTML source recovery for codebook. C, C++ and HIP files (cb_cpp) are found,
+inventoried and indexed alongside.
 """
 
 import ast
@@ -12,6 +13,8 @@ import json
 import pathlib
 import re
 import tokenize
+
+from cb_cpp import CPP_CONSTANTS, CPP_EXTS, CPP_KEYWORDS, is_cpp, scan as cpp_scan, _lex as cpp_lex
 
 EXCLUDED_DIRS = {"__pycache__", ".git", ".venv", "venv", "build", "dist", "node_modules"}
 
@@ -41,13 +44,15 @@ DEF_LINE_RE = re.compile(r"^(\s*)(?:async\s+)?(def|class)\s+([A-Za-z_][A-Za-z0-9
 
 
 def collect_python_files(target: pathlib.Path, follow_imports: bool = False):
-    """Return (root_dir, sorted list of relative POSIX file paths)."""
+    """Return (root_dir, sorted list of relative POSIX file paths): the Python and the C / C++ /
+    HIP sources of a directory, or a file (with follow_imports, the Python files it imports)."""
     target = target.resolve()
     if target.is_dir():
         rels = sorted(
             p.relative_to(target).as_posix()
-            for p in target.rglob("*.py")
-            if not (set(p.relative_to(target).parts) & EXCLUDED_DIRS)
+            for p in target.rglob("*")
+            if p.is_file() and (p.suffix == ".py" or p.suffix.lower() in CPP_EXTS)
+            and not (set(p.relative_to(target).parts) & EXCLUDED_DIRS)
         )
         return target, rels
     if not target.is_file():
@@ -97,6 +102,20 @@ def cmd_inventory(args):
     for rel in rels:
         src = (root / rel).read_text(encoding="utf-8")
         lines = src.splitlines()
+        if is_cpp(rel):
+            st = cpp_scan(src)
+            files_info.append({"file": rel, "lines": len(lines), "module_doc": ""})
+            for t in cpp_lex(src)[0]:
+                if t.kind == "id" and len(t.text) > 1 and t.text not in CPP_KEYWORDS and t.text not in CPP_CONSTANTS:
+                    var_counts[t.text] += 1
+            for d in st["defs"]:
+                preview = " | ".join(l.strip() for l in lines[d["line"] - 1 : min(d["end"], d["line"] + 6)])[:240]
+                defs_info.append({
+                    "key": f"{rel}::{d['line']}", "file": rel, "lineno": d["line"], "end_lineno": d["end"],
+                    "kind": d["kind"], "name": d["name"], "qname": d["qname"],
+                    "args": [[n, t] for n, t in d["args"]], "doc": d["doc"], "preview": preview,
+                })
+            continue
         tree = ast.parse(src)
         mod_doc = ""
         if (
@@ -205,6 +224,23 @@ def collect_def_spans(src_root: pathlib.Path, rels: list[str]):
     spans, imports = {}, {}
     for rel in rels:
         src = (src_root / rel).read_text(encoding="utf-8")
+        if is_cpp(rel):
+            # C / C++: col / colend name the def's name on its line; head is the line of its "{"
+            st, out, seen = cpp_scan(src), [], set()
+            for d in st["defs"]:
+                key = f"{rel}::{d['line']}"
+                if key in seen:
+                    continue
+                seen.add(key)
+                parent = st["defs"][d["parent"]]["line"] if d["parent"] is not None else None
+                out.append({
+                    "key": key, "qname": d["qname"], "kind": d["kind"], "start": d["start"], "line": d["line"],
+                    "head": d["head"], "end": d["end"], "parent": f"{rel}::{parent}" if parent else None,
+                    "col": d["col"], "colend": d["colend"],
+                })
+            spans[rel] = out
+            imports[rel] = list(st["includes"])
+            continue
         try:
             tree = ast.parse(src)
             toks = list(tokenize.generate_tokens(io.StringIO(src).readline))
@@ -274,6 +310,15 @@ def collect_var_defs(src_root: pathlib.Path, rels: list[str]):
 
     for rel in rels:
         src = (src_root / rel).read_text(encoding="utf-8")
+        if is_cpp(rel):
+            # C / C++: function parameters, and the constants a file defines (global by name)
+            st = cpp_scan(src)
+            fmap = {k: set(v) for k, v in st["params"].items()}
+            for name, c in st["consts"].items():
+                fmap.setdefault(name, set()).add(c["line"])
+                global_var_defs.setdefault(name, f"{rel}::{c['line']}")
+            file_var_defs[rel] = {k: sorted(v) for k, v in fmap.items()}
+            continue
         try:
             tree = ast.parse(src)
         except SyntaxError:
@@ -424,6 +469,12 @@ def collect_global_meta(src_root: pathlib.Path, rels: list[str]):
     for rel in rels:
         src = (src_root / rel).read_text(encoding="utf-8")
         lines = src.splitlines()
+        if is_cpp(rel):
+            for name, c in cpp_scan(src)["consts"].items():
+                entry = {"type": c["type"], "value": c["value"], "comment": c["comment"], "def": f"{rel}::{c['line']}"}
+                file_globals.setdefault(rel, {})[name] = entry
+                all_globals.setdefault(name, entry)
+            continue
         try:
             tree = ast.parse(src)
         except SyntaxError:
@@ -565,6 +616,8 @@ def collect_single_def_locals(src_root: pathlib.Path, rels: list[str]) -> dict:
             result[f"{rel}::{ln}::{name}"] = [vtype, val_src, cmt, scope_label]
 
     for rel in rels:
+        if is_cpp(rel):
+            continue
         src = (src_root / rel).read_text(encoding="utf-8")
         lines = src.splitlines()
         try:

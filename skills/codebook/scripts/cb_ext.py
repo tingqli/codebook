@@ -143,6 +143,8 @@ class BookRefs:
         self.package = package or ""
         self.mods = {}  # module -> (rel, tree, is_pkg, lines)
         for rel in rels:
+            if not rel.endswith(".py"):
+                continue  # C / C++ files: no Python imports
             try:
                 text = (pathlib.Path(src_root) / rel).read_text(encoding="utf-8")
                 tree = ast.parse(text)

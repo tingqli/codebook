@@ -2,7 +2,7 @@
 
 📖 **在线访问**：[codebook](https://tingqli.github.io/codebook/)
 
-将任意 Python 目录或入口文件变成**单文件离线交互式 codebook**——内嵌全部源码，由一棵从对外接口出发、按调用关系逐层展开的**导读树**引导阅读：设计说明（含架构/GEMM/Layout 矢量图解）嵌在它所讲的代码上方，不在主线上的函数折叠成 `⋯` 胶囊、辅助函数集中成一个目录，复杂代码段带段落注释；加上全量函数/Closure 与变量悬浮注释、点击跳转与引用反查、行尾精注胶囊，以及本机 **Copilot CLI 实时多轮问答 + 写入电子书热更新**。
+将任意 Python 或 C / C++ / HIP 目录或入口文件变成**单文件离线交互式 codebook**——内嵌全部源码，由一棵从对外接口出发、按调用关系逐层展开的**导读树**引导阅读：设计说明（含架构/GEMM/Layout 矢量图解）嵌在它所讲的代码上方，不在主线上的函数折叠成 `⋯` 胶囊、辅助函数集中成一个目录，复杂代码段带段落注释；加上全量函数/Closure 与变量悬浮注释、点击跳转与引用反查、行尾精注胶囊，以及本机 **Copilot CLI 实时多轮问答 + 写入电子书热更新**。
 
 > 零第三方依赖（仅需 Python 3 标准库），支持跨仓库、跨主机、跨用户使用。
 
@@ -132,4 +132,4 @@ codebook/
 
 ### English Summary
 
-**Codebook** is a zero-dependency Python 3 CLI & VS Code Agent Plugin that turns any Python codebase into a self-contained, offline interactive HTML reading book: a guided tree from the public entry down the call graph, design docs and diagrams embedded in the code they explain, folded helpers, block notes, hover docs, Go-to-Definition, Find References, and live Copilot CLI Q&A + instant hot-editing (`codebook.py serve`). Browse published books online at [tingqli.github.io/codebook](https://tingqli.github.io/codebook/).
+**Codebook** is a zero-dependency Python 3 CLI & VS Code Agent Plugin that turns any Python or C / C++ / HIP codebase into a self-contained, offline interactive HTML reading book: a guided tree from the public entry down the call graph, design docs and diagrams embedded in the code they explain, folded helpers, block notes, hover docs, Go-to-Definition, Find References, and live Copilot CLI Q&A + instant hot-editing (`codebook.py serve`). Browse published books online at [tingqli.github.io/codebook](https://tingqli.github.io/codebook/).

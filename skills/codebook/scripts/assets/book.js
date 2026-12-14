@@ -22,7 +22,7 @@
   // The symbols formulas and algorithms write as \v{id} (spec symbols): id -> {tex, space (hbm /
   // lds / vgpr / sgpr / const / host / proc), type, shape, desc, code}
   const SYMS = __SYMBOLS_JSON__;
-  const SPACES = { hbm: "HBM", lds: "LDS", vgpr: "VGPR 寄存器", sgpr: "SGPR 标量", const: "常量", host: "主机", proc: "过程" };
+  const SPACES = { hbm: "HBM", sysmem: "主机内存", mmio: "MMIO 门铃", lds: "LDS", vgpr: "VGPR 寄存器", sgpr: "SGPR 标量", const: "常量", host: "主机", proc: "过程" };
   const root = document.documentElement;
   // the theme follows the OS setting, live (light pages dim around big code cells: initCodeDim)
   const darkOs = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
@@ -512,7 +512,7 @@
       // where its symbols live, as a legend in the caption
       const used = new Set();
       for (const m of pre.textContent.matchAll(/\\v\{([^{}]+)\}/g)) if (SYMS[m[1]]) used.add(SYMS[m[1]].space || "const");
-      const legend = ["hbm", "lds", "vgpr", "sgpr"].filter(k => used.has(k)).map(k => `<span class="al-key ms-${k}">${SPACES[k]}</span>`).join("")
+      const legend = ["hbm", "sysmem", "mmio", "lds", "vgpr", "sgpr"].filter(k => used.has(k)).map(k => `<span class="al-key ms-${k}">${SPACES[k]}</span>`).join("")
         + (pre.textContent.includes("\\lane{") ? `<span class="al-lanekey">${tex("x\\lane{\\ell}", false)}：lane ℓ 上的值</span>` : "");
       box.innerHTML = `<div class="algo-cap"><span><b>Algorithm</b>${title ? " " + algText(title) : ""}</span>`
         + (legend ? `<span class="al-legend">${legend}</span>` : "") + `</div><div class="algo-body">${body}</div>`;
