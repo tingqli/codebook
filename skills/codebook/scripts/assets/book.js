@@ -12,6 +12,13 @@
   const EXT_DOCS = __EXT_DOCS_JSON__;
   // Thread-value layouts by name (spec tv_layouts): cute + tile and / or linear bases, title, style
   const TV_LAYOUTS = __TV_LAYOUTS_JSON__;
+  // The files (in chapter order): rel, slug, lines, funcs, notes, ly (layout bars), mod, ch
+  const FILES = __FILES_JSON__;
+  // The guided tree (spec roadmap): top ids, nodes by id {rel, line, start, end, title, parent,
+  // kids, ref, card, go: [rel, line] of the place a click goes to}
+  const TREE = __TREE_JSON__;
+  // The helpers' list (spec helpers): at, name, note
+  const HELPERS = __HELPERS_JSON__;
   const root = document.documentElement;
   // the theme follows the OS setting, live (light pages dim around big code cells: initCodeDim)
   const darkOs = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
@@ -53,7 +60,9 @@
     btn.addEventListener("click", () => setOpen(false));
     tocBtn.addEventListener("click", () => setOpen(true));
     backdrop.addEventListener("click", () => setOpen(false));
-    side.addEventListener("click", e => { if (narrow.matches && e.target.closest("nav.toc a")) setOpen(false); });
+    side.addEventListener("click", e => {
+      if (narrow.matches && e.target.closest("nav.toc a[data-goto-node], nav.toc a[data-goto-helper], nav.toc a[data-file]")) setOpen(false);
+    });
     const onWidth = () => { narrowOpen = false; apply(); };
     if (narrow.addEventListener) narrow.addEventListener("change", onWidth);
     else if (narrow.addListener) narrow.addListener(onWidth);
@@ -101,11 +110,68 @@
     const v = window.visualViewport;
     return v ? [v.width, v.height] : [window.innerWidth, window.innerHeight];
   }
+  // ===== Files: one on the page at a time, built from its <script type="text/x-cb-file"> on first use =====
+  const FILE_META = {};
+  for (const f of FILES) FILE_META[f.rel] = f;
+  const FILE_BY_SLUG = {};
+  for (const f of FILES) FILE_BY_SLUG[f.slug] = f.rel;
+  let SOURCES = null;
+  const srcLineCache = {};
+  // the source lines of a file (the page carries every file verbatim, see cb-sources)
+  function sourceLines(rel) {
+    if (!SOURCES) {
+      try { SOURCES = JSON.parse(document.getElementById("cb-sources").textContent); } catch (_) { SOURCES = {}; }
+    }
+    if (SOURCES[rel] === undefined) return null;
+    return srcLineCache[rel] || (srcLineCache[rel] = SOURCES[rel].split("\n"));
+  }
+  const viewsEl = document.getElementById("file-views");
+  const views = {};
+  let curRel = "";
+  function fileView(rel) {
+    if (views[rel]) return views[rel];
+    const blob = Array.from(document.querySelectorAll('script[type="text/x-cb-file"]')).find(s => s.dataset.rel === rel);
+    if (!blob) return null;
+    const tpl = document.createElement("template");
+    tpl.innerHTML = blob.textContent;
+    const sec = tpl.content.firstElementChild;
+    viewsEl.appendChild(sec);
+    views[rel] = sec;
+    initFileView(sec, rel);
+    return sec;
+  }
+  // Show file rel (keepScroll: the caller scrolls) -> its section
+  function showFile(rel, keepScroll) {
+    const sec = fileView(rel);
+    if (!sec) return null;
+    if (curRel !== rel) {
+      if (curRel && views[curRel]) views[curRel].classList.remove("active");
+      sec.classList.add("active");
+      curRel = rel;
+      closeRefsPop();
+      tip.style.display = "none";
+      activeTok = null;
+      clearSymHi();
+      onFileShown(rel);
+      if (!keepScroll) window.scrollTo({ top: 0, behavior: "instant" });
+    }
+    return sec;
+  }
+  // a folded body (def / class / imports) open or closed, its capsule following
+  function setFold(f, open) {
+    if (!f || f.classList.contains("open") === open) return;
+    f.classList.toggle("open", open);
+    const sec = f.closest(".file-view");
+    const pill = sec && sec.querySelector(`.fold-pill[data-fold="${CSS.escape(f.id)}"]`);
+    if (pill) pill.classList.toggle("open", open);
+  }
+  // open the folds around a line (or any element in a file view)
+  function revealLine(el) {
+    for (let f = el && el.closest(".fold"); f; f = f.parentElement && f.parentElement.closest(".fold")) setFold(f, true);
+  }
   function openFile(id) {
-    const el = document.getElementById(id);
-    if (!el) return;
-    el.open = true; el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
-    setTimeout(() => el.classList.remove("flash"), 1400);
+    const rel = FILE_BY_SLUG[id];
+    if (rel) showFile(rel);
   }
   function escHtml(s) {
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/`([^`]+)`/g, "<code>$1</code>");
@@ -137,13 +203,11 @@
   // ===== Auto Symbol & File:Line Linkifier for Notes, Popovers & Copilot Q&A =====
   const ALL_FILES = new Set();
   const FILE_BY_BASE = {};
-  document.querySelectorAll("details.src-cell .src-path").forEach(el => {
-    const rel = el.textContent.replace(/^📄\s*/, "").trim();
-    if (!rel) return;
+  for (const { rel } of FILES) {
     ALL_FILES.add(rel);
     const base = rel.split("/").pop();
     if (!FILE_BY_BASE[base]) FILE_BY_BASE[base] = rel;
-  });
+  }
   const FUNC_BY_FILE = {};
   const FUNC_BY_NAME = {};
   for (const [fkey, info] of Object.entries(FUNC_DOCS)) {
@@ -239,9 +303,8 @@
   function linkifySymbols(rootEl, currentFile) {
     if (!rootEl) return;
     if (!currentFile) {
-      const cell = rootEl.closest && rootEl.closest("details.src-cell");
-      const sp = cell && cell.querySelector(".src-path");
-      if (sp) currentFile = sp.textContent.replace(/^📄\s*/, "").trim();
+      const view = rootEl.closest && rootEl.closest(".file-view");
+      if (view) currentFile = view.dataset.rel || "";
     }
     // 1. Enhance <code> elements with interactive .ftok / .vtok / .jtok / .line-jump
     rootEl.querySelectorAll("code").forEach(codeEl => {
@@ -297,13 +360,20 @@
     const m = String(locLabel).match(/([A-Za-z0-9_./-]+\.py)/);
     return m ? resolveRelFile(m[1]) : "";
   }
-  // Enhance all statically rendered inline notes and title-only pills on page load
-  document.querySelectorAll(".nb-annot").forEach(el => linkifySymbols(el, ""));
-  document.querySelectorAll(".note-pill.title-only").forEach(el => {
-    const nid = el.dataset.note;
-    const note = SHORT_NOTES[nid];
-    if (note) setPillTitle(el, false, note[0]);
-  });
+  // A file's view, once built: its notes, docs and block notes link their symbols, title-only
+  // pills get their links, code linked to notes (token_refs) its note ids
+  function initFileView(sec, rel) {
+    sec.querySelectorAll(".nb-annot, .doc-body, .bn-body").forEach(el => linkifySymbols(el, rel));
+    sec.querySelectorAll(".note-pill.title-only").forEach(el => {
+      const note = SHORT_NOTES[el.dataset.note];
+      if (note) setPillTitle(el, false, note[0]);
+    });
+    sec.querySelectorAll(".tok-ref[data-ref-loc]").forEach(el => {
+      const loc = el.dataset.refLoc, nid = NOTE_BY_LOC[loc] || NOTE_BY_LOC[loc + ":0"];
+      if (nid) el.dataset.refNote = nid;
+    });
+    initAddedBlocks(sec);
+  }
   const tip = document.getElementById("var-tooltip");
   let activeTok = null;
   // The last pointer was a finger: the hover handlers skip its mouse events (see "Touch" below).
@@ -546,10 +616,10 @@
     const dbtn = document.getElementById("refs-open-deep");
     if (dbtn) dbtn.onclick = () => {
       closeRefsPop();
+      showFile(fkey.split("::")[0], true);
       const pill = document.querySelector(`.note-pill[data-note="${CSS.escape("d::" + fkey)}"]`);
       if (pill) {
-        const cell = pill.closest("details.src-cell");
-        if (cell) cell.open = true;
+        revealLine(pill);
         if (!pill.classList.contains("pinned")) togglePinNoteBox(pill);
         pill.closest(".code-line").scrollIntoView({ behavior: "smooth", block: "center" });
       }
@@ -567,8 +637,8 @@
     return "file-" + rel.replace(/[^A-Za-z0-9_-]/g, "-");
   }
   function lineText(rel, ln) {
-    const lc = document.querySelector(`#L-${fileSlug(rel)}-${ln} .lc`);
-    return lc ? lc.textContent.trim().slice(0, 110) : "";
+    const lines = sourceLines(rel);
+    return lines && lines[ln - 1] !== undefined ? lines[ln - 1].trim().slice(0, 110) : "";
   }
   function flashLine(el) {
     el.classList.remove("jump-hit");
@@ -576,42 +646,51 @@
     el.classList.add("jump-hit");
     setTimeout(() => el.classList.remove("jump-hit"), 1800);
   }
+  // the place to come back to (Alt+←): the line of the element the jump starts from, else the scroll
+  function pushHistory(originEl) {
+    if (!curRel) return;
+    const curLine = originEl && originEl.closest ? originEl.closest(".code-line") : null;
+    jumpHistory.push({ rel: curRel, y: window.scrollY, lineId: curLine ? curLine.id : null });
+    updateBackBtn();
+  }
   function jumpToTarget(targetKey, originEl) {
     if (!targetKey || !targetKey.includes("::")) return;
     const [rel, ln] = targetKey.split("::");
-    const fid = fileSlug(rel);
-    const cell = document.getElementById(fid);
-    const lineEl = document.getElementById(`L-${fid}-${ln}`);
-    if (!cell || !lineEl) return;
+    if (!fileView(rel)) return;
+    const lineEl = document.getElementById(`L-${fileSlug(rel)}-${ln}`);
+    if (!lineEl) return;
     if (originEl && originEl.closest && originEl.closest(".code-line") === lineEl) {
       flashLine(lineEl);
       return;
     }
-    const curLine = originEl && originEl.closest ? originEl.closest(".code-line") : null;
-    jumpHistory.push({ y: window.scrollY, lineId: curLine ? curLine.id : null });
-    updateBackBtn();
-    cell.open = true;
+    const same = rel === curRel;
+    pushHistory(originEl);
+    showFile(rel, true);
+    revealLine(lineEl);
+    // a jump to a folded def shows its body
+    openFoldOf(targetKey, views[rel]);
     tip.style.display = "none";
     activeTok = null;
     clearSymHi();
-    lineEl.scrollIntoView({ behavior: "smooth", block: "center" });
+    lineEl.scrollIntoView({ behavior: same ? "smooth" : "instant", block: "center" });
     flashLine(lineEl);
   }
   function jumpBack() {
     if (!jumpHistory.length) return;
     const prev = jumpHistory.pop();
     updateBackBtn();
+    const same = prev.rel === curRel;
+    if (prev.rel) showFile(prev.rel, true);
     if (prev.lineId) {
       const el = document.getElementById(prev.lineId);
       if (el) {
-        const cell = el.closest("details.src-cell");
-        if (cell) cell.open = true;
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        revealLine(el);
+        el.scrollIntoView({ behavior: same ? "smooth" : "instant", block: "center" });
         flashLine(el);
         return;
       }
     }
-    window.scrollTo({ top: prev.y, behavior: "smooth" });
+    window.scrollTo({ top: prev.y, behavior: same ? "smooth" : "instant" });
   }
   backBtn.onclick = jumpBack;
   document.addEventListener("keydown", e => {
@@ -704,8 +783,6 @@
       if (lineEl) openNoteEditor({ mode: "edit", nid, lineEl });
       return;
     }
-    const askSec = e.target.closest && e.target.closest(".ask-sec-btn[data-ask-sec]");
-    if (askSec) { e.preventDefault(); e.stopPropagation(); openSectionQA(askSec.dataset.askSec, askSec.closest(".sec-head-row")); return; }
     const lj = e.target.closest && e.target.closest(".line-jump[data-jump]");
     if (lj) { e.preventDefault(); e.stopPropagation(); jumpToTarget(lj.dataset.jump, null); return; }
     const refPill = e.target.closest && e.target.closest(".ref-pill[data-ref-note]");
@@ -752,8 +829,8 @@
     const scrollY = window.scrollY;
     const railH = Math.max(1, winH - 68);
 
-    // Scope scale to the current file cell so ticks are well-spaced, and dock ruler right next to the code box
-    const cell = (hiCell && hiCell.open) ? hiCell : null;
+    // Scope to the current file so ticks are well-spaced, and dock ruler right next to the code box
+    const cell = (hiCell && hiCell.classList.contains("active")) ? hiCell : null;
     let baseTop = 0, baseH = Math.max(1, document.documentElement.scrollHeight);
     let leftPx = window.innerWidth - 22;
     if (cell) {
@@ -806,18 +883,18 @@
   function highlightSymbol(tok) {
     clearSymHi();
     if (!tok || tok.dataset.mod) return;
-    hiCell = tok.closest ? tok.closest("details.src-cell") : null;
+    hiCell = tok.closest ? tok.closest(".file-view") : null;
     let nodes = [];
     if (tok.dataset.x) {
-      const sel = `details.src-cell[open] .xtok[data-x="${CSS.escape(tok.dataset.x)}"]`;
+      const sel = `.file-view.active .xtok[data-x="${CSS.escape(tok.dataset.x)}"]`;
       nodes = Array.from(document.querySelectorAll(sel));
       for (const n of nodes) n.classList.add("sym-hi-ref");
     } else if (tok.dataset.f) {
-      const sel = `details.src-cell[open] .ftok[data-f="${CSS.escape(tok.dataset.f)}"]:not(.fdoc-pin)`;
+      const sel = `.file-view.active .ftok[data-f="${CSS.escape(tok.dataset.f)}"]:not(.fdoc-pin)`;
       nodes = Array.from(document.querySelectorAll(sel));
       for (const n of nodes) n.classList.add(n.classList.contains("fdef") ? "sym-hi-def" : "sym-hi-ref");
     } else if (tok.dataset.def) {
-      const sel = `details.src-cell[open] [data-def="${CSS.escape(tok.dataset.def)}"]`;
+      const sel = `.file-view.active [data-def="${CSS.escape(tok.dataset.def)}"]`;
       nodes = Array.from(document.querySelectorAll(sel));
       for (const n of nodes) n.classList.add(n.classList.contains("vdef") ? "sym-hi-def" : "sym-hi-ref");
     } else if (tok.dataset.v) {
@@ -1611,6 +1688,12 @@
       if (noteHideTimer) { clearTimeout(noteHideTimer); noteHideTimer = null; }
       return false;
     }
+    const nav = target.closest(".rm-link[data-goto-node], .rm-link[data-goto-helper], .fold-pill[data-fold], .bar-crumb[data-goto-node], .doc-go[data-goto-node], .doc-crumb[data-goto-node]");
+    if (nav) {
+      activeTok = nav;
+      if (quiet) { tip.style.display = "none"; return false; }
+      return showNavTip(nav);
+    }
     const xtok = target.closest(".xtok");
     if (xtok) {
       activeTok = xtok;
@@ -1803,7 +1886,6 @@
     }
   }
   checkBackend();
-  initAddedBlocks(document);
 
   function sanitizeSvg(rawSvg) {
     return String(rawSvg || "")
@@ -1940,14 +2022,11 @@
   }
 
   function gatherCodeContext(rel, ln) {
-    const fid = fileSlug(rel), lineNum = parseInt(ln, 10);
+    const lines = sourceLines(rel) || [], lineNum = parseInt(ln, 10);
     const out = [];
-    for (let i = Math.max(1, lineNum - 12); i <= lineNum + 12; i++) {
-      const el = document.getElementById(`L-${fid}-${i}`);
-      if (!el) continue;
-      const lc = el.querySelector(".lc");
+    for (let i = Math.max(1, lineNum - 12); i <= Math.min(lines.length, lineNum + 12); i++) {
       const marker = i === lineNum ? ">>> " : "    ";
-      out.push(`${marker}${i}: ${lc ? lc.textContent : ""}`);
+      out.push(`${marker}${i}: ${lines[i - 1]}`);
     }
     return out.join("\n");
   }
@@ -2230,7 +2309,7 @@
         }
         count++;
       } else if (op.op === "add_inline_note" && op.file && op.needle) {
-        const cell = document.getElementById(fileSlug(op.file));
+        const cell = fileView(op.file);
         if (cell) {
           const lines = cell.querySelectorAll(".code-line");
           const bodyHtml = op.body || "";
@@ -2263,6 +2342,24 @@
             }
           }
         }
+      } else if (op.op === "append_doc" && op.key && op.html) {
+        // a design doc of the guided tree: every card of a node at that place
+        let shown = false;
+        for (const [nid, n] of Object.entries(TREE.nodes)) {
+          const at = n.line ? `${n.rel}::${n.line}` : n.rel;
+          if (!n.card || at !== op.key || shown) continue;
+          fileView(n.rel);
+          const body = document.querySelector(`.doc-row[data-node="${CSS.escape(nid)}"] .doc-body`);
+          if (!body) continue;
+          const wrap = document.createElement("div");
+          wrap.innerHTML = compileNoteRefsJS(op.html);
+          body.appendChild(wrap);
+          initAddedBlocks(wrap);
+          linkifySymbols(wrap, n.rel);
+          flashLine(wrap);
+          shown = true;
+          count++;
+        }
       } else if (op.op === "append_principles" && op.html) {
         const sec = document.getElementById("principles");
         if (sec) {
@@ -2294,12 +2391,13 @@
     const [rel, ln] = key.split("::");
     insertQABox(lineEl, `${rel}:L${ln}`, gatherCodeContext(rel, ln), "");
   }
-  function openSectionQA(secTitle, headRowEl) {
-    const sec = headRowEl.closest("section.chapter");
-    const clone = sec ? sec.cloneNode(true) : null;
-    if (clone) clone.querySelectorAll("details.src-cell, svg, .qa-box").forEach(n => n.remove());
-    const ctx = clone ? clone.textContent.replace(/\s+/g, " ").trim().slice(0, 2400) : secTitle;
-    insertQABox(headRowEl, secTitle, ctx, "");
+  // Q&A on a design doc of the guided tree: the box goes under its card
+  function openDocQA(nid, rowEl) {
+    const n = TREE.nodes[nid];
+    const body = rowEl.querySelector(".doc-body");
+    const ctx = (body ? body.textContent : "").replace(/\s+/g, " ").trim().slice(0, 2400);
+    const where = n && n.rel ? ` · ${n.rel}${n.line ? ":L" + n.line : ""}` : "";
+    insertQABox(rowEl, `${n ? n.title : nid}${where}`, ctx, "");
   }
 
   // Floating "💬 问 Copilot" pill on text selection
@@ -2312,20 +2410,20 @@
     const node = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
     if (!node || node.closest(".qa-box, aside.sidebar")) { selBtn.style.display = "none"; return; }
     const codeLine = node.closest(".code-line");
-    const sec = node.closest("section.chapter");
+    const docCard = node.closest(".doc-card, .bn-card");
     if (codeLine) {
       const btn = codeLine.querySelector(".ask-line-btn[data-ask-line]");
       if (!btn) return;
       const [rel, ln] = btn.dataset.askLine.split("::");
       selAnchor = codeLine; selLoc = `${rel}:L${ln}`; selCtx = gatherCodeContext(rel, ln); selQuote = txt;
-    } else if (sec) {
-      const flowGrid = node.closest(".flow-grid");
-      const listEl = node.closest("ul, ol");
-      const p = node.closest("p, li, table, .callout, .sec-head-row") || sec.querySelector(".sec-head-row");
-      selAnchor = flowGrid || listEl || p;
-      const h2 = sec.querySelector("h2");
-      selLoc = h2 ? h2.textContent.trim() : "章节内容";
-      selCtx = `选中内容：${txt}\n段落上下文：${(p ? p.textContent : "").slice(0, 1600)}`;
+    } else if (docCard) {
+      const row = docCard.closest(".doc-row, .bn-row");
+      const view = docCard.closest(".file-view");
+      const head = docCard.querySelector(".doc-title, .bn-title");
+      const p = node.closest("p, li, table, .callout") || docCard;
+      selAnchor = row;
+      selLoc = `${head ? head.textContent.trim() : "设计说明"}${view ? " · " + view.dataset.rel : ""}`;
+      selCtx = `选中内容：${txt}\n段落上下文：${(p.textContent || "").slice(0, 1600)}`;
       selQuote = txt;
     } else {
       selBtn.style.display = "none"; return;
@@ -2341,102 +2439,122 @@
     if (selAnchor) insertQABox(selAnchor, selLoc, selCtx, selQuote);
   });
 
-  // ===== Remember & Restore Reading Position (per-book localStorage) =====
-  (function initReadingState() {
-    const bookKey = "codebook:state:" + ((location.pathname || "").replace(/\/+$/, "") || document.title);
-    let saveTimer = null;
-    let restoring = false;
-
-    function findTopAnchor() {
-      // Find the element closest to the top of the viewport (prefer open code lines, then cells/chapters)
-      const cands = document.querySelectorAll("details.src-cell[open] .code-line[id], details.src-cell[id], section.chapter[id]");
-      let bestEl = null, bestDist = Infinity;
-      for (const el of cands) {
-        const r = el.getBoundingClientRect();
-        if (r.height === 0) continue;
-        if (r.bottom < 0) continue;
-        const dist = Math.abs(r.top - 12);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestEl = el;
-          if (r.top >= 0 && r.top <= 24) break;
-        }
-        if (r.top > window.innerHeight) break;
-      }
-      if (!bestEl) return { anchorId: "", anchorTop: 0 };
-      return { anchorId: bestEl.id, anchorTop: Math.round(bestEl.getBoundingClientRect().top) };
+  // ===== Where the reader is: the tree node at the top of the file (sidebar + bar), saved per book =====
+  const barEl = document.getElementById("cb-bar");
+  const bookKey = "codebook:state:" + ((location.pathname || "").replace(/\/+$/, "") || document.title);
+  let restoring = true;  // until startBook placed the first file
+  // located nodes per file (no references), sorted by start then depth: the innermost one around a
+  // line is the last that starts at or before it and ends after it
+  const SPY = {};
+  (function () {
+    const depth = id => { let d = 0; for (let p = TREE.nodes[id].parent; p; p = TREE.nodes[p].parent) d++; return d; };
+    for (const [id, n] of Object.entries(TREE.nodes)) {
+      if (!n.rel || n.ref) continue;
+      (SPY[n.rel] = SPY[n.rel] || []).push({ id, start: n.start, end: n.end, depth: depth(id) });
     }
-
-    function saveStateNow() {
-      if (restoring) return;
-      try {
-        const openFiles = [];
-        document.querySelectorAll("details.src-cell[open]").forEach(d => { if (d.id) openFiles.push(d.id); });
-        const { anchorId, anchorTop } = findTopAnchor();
-        const state = {
-          openFiles,
-          scrollY: Math.round(window.scrollY || 0),
-          anchorId,
-          anchorTop,
-          ts: Date.now(),
-        };
-        localStorage.setItem(bookKey, JSON.stringify(state));
-      } catch (_) {}
-    }
-
-    function scheduleSave() {
-      if (restoring) return;
-      if (saveTimer) clearTimeout(saveTimer);
-      saveTimer = setTimeout(saveStateNow, 220);
-    }
-
-    function restoreState() {
-      let state = null;
-      try {
-        const raw = localStorage.getItem(bookKey);
-        if (raw) state = JSON.parse(raw);
-      } catch (_) {}
-      if (!state || typeof state !== "object") return;
-      restoring = true;
-      try {
-        if (Array.isArray(state.openFiles)) {
-          const openSet = new Set(state.openFiles);
-          document.querySelectorAll("details.src-cell").forEach(d => {
-            if (d.id && openSet.has(d.id)) d.open = true;
-          });
-        }
-        if (!location.hash) {
-          if ("scrollRestoration" in history) history.scrollRestoration = "manual";
-          const applyScroll = () => {
-            let targetY = typeof state.scrollY === "number" ? state.scrollY : 0;
-            if (state.anchorId) {
-              const el = document.getElementById(state.anchorId);
-              if (el) {
-                const r = el.getBoundingClientRect();
-                if (r.height > 0) {
-                  targetY = Math.max(0, Math.round(r.top + window.scrollY - (state.anchorTop || 0)));
-                }
-              }
-            }
-            window.scrollTo({ top: targetY, behavior: "instant" });
-            setTimeout(() => { restoring = false; }, 120);
-          };
-          requestAnimationFrame(() => requestAnimationFrame(applyScroll));
-        } else {
-          restoring = false;
-        }
-      } catch (_) {
-        restoring = false;
-      }
-    }
-
-    restoreState();
-    window.addEventListener("scroll", scheduleSave, { passive: true });
-    document.querySelectorAll("details.src-cell").forEach(d => d.addEventListener("toggle", scheduleSave));
-    window.addEventListener("pagehide", saveStateNow);
-    window.addEventListener("beforeunload", saveStateNow);
-    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveStateNow(); });
+    for (const list of Object.values(SPY)) list.sort((a, b) => a.start - b.start || a.depth - b.depth);
   })();
+  function nodeAt(rel, ln) {
+    let best = null;
+    for (const s of SPY[rel] || []) {
+      if (s.start > ln) break;
+      if (s.end >= ln) best = s.id;
+    }
+    return best;
+  }
+  // the row (code line, doc card, note row) at the top of the shown file, under the bar
+  function rowAtTop() {
+    const sec = views[curRel];
+    if (!sec) return null;
+    const r = sec.getBoundingClientRect();
+    const top = barEl.getBoundingClientRect().bottom;
+    for (const dy of [6, 26, 60]) {
+      for (const dx of [140, 60, 320]) {
+        const el = document.elementFromPoint(Math.min(r.left + dx, r.right - 4), top + dy);
+        const row = el && el.closest && el.closest(".code-line, .doc-row, .bn-row, .mod-row");
+        if (row && sec.contains(row)) return row;
+      }
+    }
+    return null;
+  }
+  function lineOfRow(row) {
+    if (row.classList.contains("code-line")) return parseInt(row.id.slice(row.id.lastIndexOf("-") + 1), 10);
+    if (row.classList.contains("bn-row")) return parseInt(row.dataset.from, 10);
+    if (row.classList.contains("doc-row")) return (TREE.nodes[row.dataset.node] || {}).start || 1;
+    return 1;
+  }
+  let curNode = null;
+  function setCurrentNode(nid) {
+    if (nid === curNode) return;
+    curNode = nid;
+    document.querySelectorAll(".rm-node.current").forEach(li => li.classList.remove("current"));
+    const crumbs = [];
+    for (let p = nid; p; p = TREE.nodes[p] && TREE.nodes[p].parent) crumbs.unshift(p);
+    document.getElementById("bar-crumbs").innerHTML = crumbs.map(id =>
+      `<a class="bar-crumb" data-goto-node="${escHtml(id)}">${escHtml(shortTitle(TREE.nodes[id].title))}</a>`
+    ).join('<span class="bar-sep">›</span>');
+    const li = nid && document.querySelector(`#toc-ch .rm-node[data-node="${CSS.escape(nid)}"]`);
+    if (!li) return;
+    li.classList.add("current");
+    for (let p = li.parentElement.closest(".rm-node"); p; p = p.parentElement.closest(".rm-node")) p.classList.add("open");
+    const nav = document.getElementById("toc-ch"), row = li.querySelector(".rm-row");
+    if (nav && row && !nav.classList.contains("hidden")) {
+      const nr = nav.getBoundingClientRect(), rr = row.getBoundingClientRect();
+      if (rr.top < nr.top + 8 || rr.bottom > nr.bottom - 8) nav.scrollTop += rr.top - nr.top - nr.height / 3;
+    }
+  }
+  function shortTitle(t) {
+    return String(t || "").split(/[：:]/)[0].trim() || t;
+  }
+  let spyRaf = 0, saveTimer = null;
+  function spy() {
+    spyRaf = 0;
+    const row = rowAtTop();
+    if (!row) return;
+    const nid = row.classList.contains("doc-row") ? row.dataset.node : nodeAt(curRel, lineOfRow(row));
+    setCurrentNode(nid || nodeAt(curRel, 1));
+  }
+  function saveStateNow() {
+    if (restoring || !curRel) return;
+    try {
+      const row = rowAtTop();
+      const anchor = row && row.id ? row : null;
+      localStorage.setItem(bookKey, JSON.stringify({
+        rel: curRel,
+        anchorId: anchor ? anchor.id : "",
+        anchorTop: anchor ? Math.round(anchor.getBoundingClientRect().top) : 0,
+        scrollY: Math.round(window.scrollY || 0),
+        ts: Date.now(),
+      }));
+    } catch (_) {}
+  }
+  window.addEventListener("scroll", () => {
+    if (!spyRaf) spyRaf = requestAnimationFrame(spy);
+    if (restoring) return;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveStateNow, 220);
+  }, { passive: true });
+  window.addEventListener("pagehide", saveStateNow);
+  window.addEventListener("beforeunload", saveStateNow);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveStateNow(); });
+  // the bar and the files list follow the shown file
+  function onFileShown(rel) {
+    const m = FILE_META[rel] || {};
+    document.getElementById("bar-file").innerHTML = `<span class="bar-path">📄 ${escHtml(rel)}</span>`
+      + `<span class="bar-meta">${m.lines || 0} 行` + (m.funcs ? ` · ƒ ${m.funcs}` : "") + (m.notes ? ` · ▸ ${m.notes}` : "")
+      + (m.blocks ? ` · ┏ ${m.blocks}` : "") + (m.folds ? ` · ⋯ ${m.folds}` : "") + `</span>`;
+    const mod = document.getElementById("bar-mod");
+    mod.style.display = MOD_DOCS[rel] ? "" : "none";
+    mod.dataset.mod = rel;
+    const docsBtn = document.getElementById("bar-docs");
+    const cards = views[rel] ? views[rel].querySelectorAll(".doc-card") : [];
+    docsBtn.style.display = cards.length ? "" : "none";
+    docsBtn.textContent = cards.length && Array.from(cards).every(c => c.classList.contains("collapsed")) ? "▸ 设计说明" : "▾ 设计说明";
+    document.querySelectorAll("#toc-fl .fl-item").forEach(a => a.classList.toggle("active", a.dataset.file === rel));
+    curNode = undefined;
+    if (!spyRaf) spyRaf = requestAnimationFrame(spy);
+    if (cbDimKick) cbDimKick();
+  }
 
   // ===== Light theme: dim the page and sidebar while open (dark) code cells fill the screen =====
   // t eases toward smoothstep of the viewport-height share covered by open cells. The page is
@@ -2444,9 +2562,10 @@
   // changes per frame: re-theming the page itself restyles every code line (~70 ms with all
   // cells open). The sidebar is small, so it morphs its own palette: its background dims with
   // t, and once t passes 0.6 it fades (u) to the dark theme colors so the TOC stays legible.
+  let cbDimKick = null;
   (function initCodeDim() {
     const side = document.querySelector("aside.sidebar");
-    const cells = document.getElementsByClassName("src-cell");
+    const cells = document.getElementsByClassName("file-view");
     const veil = document.createElement("div");
     veil.id = "cb-veil";
     document.body.appendChild(veil);
@@ -2473,7 +2592,7 @@
       const vh = window.innerHeight || 1;
       let px = 0;
       for (const d of cells) {
-        if (!d.open) continue;
+        if (!d.classList.contains("active")) continue;
         const r = d.getBoundingClientRect();
         if (r.bottom > 0 && r.top < vh) px += Math.min(r.bottom, vh) - Math.max(r.top, 0);
       }
@@ -2518,6 +2637,7 @@
     window.addEventListener("scroll", kick, { passive: true });
     window.addEventListener("resize", kick);
     document.addEventListener("toggle", kick, true);
+    cbDimKick = kick;
     new MutationObserver(kick).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
     kick();
   })();
@@ -2554,7 +2674,7 @@
       if (!dot) return;
       e.preventDefault();
       e.stopPropagation();
-      const k = dot.dataset.ly, cell = dot.closest("details.src-cell");
+      const k = dot.dataset.ly, cell = dot.closest(".file-view");
       const same = cur && cur.k === k;
       clear();
       if (same || !cell || !LY_INFO[k]) return;
@@ -2569,15 +2689,6 @@
       cur = { k, cell, lines, dot };
     }, true);
     document.addEventListener("keydown", e => { if (e.key === "Escape") clear(); });
-  })();
-
-  // Code text linked to a note (spec token_refs, rendered as .ref-pill.tok-ref): the note's id from
-  // the location it names, so it hovers and clicks like a ref pill
-  (function initTokenRefs() {
-    document.querySelectorAll(".tok-ref[data-ref-loc]").forEach(el => {
-      const loc = el.dataset.refLoc, nid = NOTE_BY_LOC[loc] || NOTE_BY_LOC[loc + ":0"];
-      if (nid) el.dataset.refNote = nid;
-    });
   })();
 
   // ===== TV layout pictures: a [[tv:name]] pill opens spec tv_layouts[name], drawn on demand by
@@ -2657,3 +2768,264 @@
     document.addEventListener("mousedown", ev => { if (ev.shiftKey && tvVar(ev.target)) ev.preventDefault(); }, true);
     document.addEventListener("keydown", ev => { if (ev.key === "Escape" && cur) close(); });
   })();
+
+  // ===== The guided tree (sidebar 导读), the helpers' list, folds, design docs and block notes =====
+  // The card standing for a node: its own, else (a reference without a doc) the card at its place.
+  function canonCard(nid) {
+    const n = TREE.nodes[nid];
+    if (!n) return null;
+    if (n.card) return nid;
+    if (!n.rel) return null;
+    for (const [id, m] of Object.entries(TREE.nodes)) if (m.card && m.rel === n.rel && m.line === n.line) return id;
+    return null;
+  }
+  // a row at the top of the screen, under the bar
+  function scrollToRow(el, smooth) {
+    const top = el.getBoundingClientRect().top + window.scrollY - barEl.getBoundingClientRect().height - 12;
+    window.scrollTo({ top: Math.max(0, top), behavior: smooth ? "smooth" : "instant" });
+  }
+  // the folded body of def `key` (its signature stays visible) open
+  function openFoldOf(key, sec) {
+    const pill = sec && sec.querySelector(`.fold-pill[data-fkey="${CSS.escape(key)}"]`);
+    if (pill) setFold(document.getElementById(pill.dataset.fold), true);
+  }
+  function goNode(nid, fromEl) {
+    const n = TREE.nodes[nid];
+    if (!n || !n.go || !n.go.length) return;
+    const [rel, line] = n.go;
+    const same = rel === curRel;
+    pushHistory(fromEl);
+    const sec = showFile(rel, true);
+    if (!sec) return;
+    const cid = canonCard(nid);
+    let el = cid ? sec.querySelector(`.doc-row[data-node="${CSS.escape(cid)}"]`) : null;
+    if (el) el.querySelector(".doc-card").classList.remove("collapsed");
+    if (!el && line) el = document.getElementById(`L-${fileSlug(rel)}-${line}`);
+    if (el) {
+      revealLine(el);
+      scrollToRow(el, same);
+      flashLine(el);
+    } else {
+      window.scrollTo({ top: 0, behavior: same ? "smooth" : "instant" });
+    }
+    const li = document.querySelector(`#toc-ch .rm-node[data-node="${CSS.escape(nid)}"]`);
+    if (li && li.classList.contains("has-kids")) li.classList.add("open");
+  }
+  function goHelper(i, fromEl) {
+    const h = HELPERS[i];
+    if (!h) return;
+    const [rel, ln] = h.at.split("::");
+    const same = rel === curRel;
+    pushHistory(fromEl);
+    const sec = showFile(rel, true);
+    const lineEl = document.getElementById(`L-${fileSlug(rel)}-${ln}`);
+    if (!sec || !lineEl) return;
+    revealLine(lineEl);
+    openFoldOf(h.at, sec);
+    scrollToRow(lineEl, same);
+    flashLine(lineEl);
+  }
+  // Block notes: the rows open (hovered or pinned) box and tint the lines they describe
+  function refreshBlockHl(sec) {
+    if (!sec) return;
+    sec.querySelectorAll(".bn-hl").forEach(el => el.classList.remove("bn-hl", "bn-hl-top", "bn-hl-bot"));
+    sec.querySelectorAll(".bn-row.open").forEach(row => {
+      const a = +row.dataset.from, b = +row.dataset.to, shown = [];
+      for (let i = a; i <= b; i++) {
+        const el = document.getElementById(`L-${sec.id}-${i}`);
+        if (el && el.offsetParent !== null) shown.push(el);
+      }
+      shown.forEach(el => el.classList.add("bn-hl"));
+      if (shown.length) {
+        shown[0].classList.add("bn-hl-top");
+        shown[shown.length - 1].classList.add("bn-hl-bot");
+      }
+    });
+  }
+  function setBlockNote(row, open, pinned) {
+    clearTimeout(row._bnTimer);
+    row.classList.toggle("open", open);
+    row.classList.toggle("pinned", open && !!pinned);
+    refreshBlockHl(row.closest(".file-view"));
+  }
+  document.addEventListener("mouseover", e => {
+    if (touchInput || !e.target.closest) return;
+    const row = e.target.closest(".bn-row");
+    if (!row) return;
+    clearTimeout(row._bnTimer);
+    if (!row.classList.contains("open")) row._bnTimer = setTimeout(() => setBlockNote(row, true, false), 180);
+  });
+  document.addEventListener("mouseout", e => {
+    if (touchInput || !e.target.closest) return;
+    const row = e.target.closest(".bn-row");
+    if (!row || (e.relatedTarget && row.contains(e.relatedTarget))) return;
+    clearTimeout(row._bnTimer);
+    if (!row.classList.contains("pinned")) row._bnTimer = setTimeout(() => setBlockNote(row, false), 260);
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || !curRel || !views[curRel]) return;
+    views[curRel].querySelectorAll(".bn-row.open").forEach(row => setBlockNote(row, false));
+  });
+  function setDocsCollapsed(sec, collapsed) {
+    sec.querySelectorAll(".doc-card").forEach(c => c.classList.toggle("collapsed", collapsed));
+    document.getElementById("bar-docs").textContent = collapsed ? "▸ 设计说明" : "▾ 设计说明";
+  }
+  document.addEventListener("click", e => {
+    const t = e.target;
+    if (!t.closest) return;
+    const caret = t.closest("#toc-ch .rm-caret");
+    const hroot = t.closest("#toc-ch .rm-htitle");
+    if (caret || hroot) {
+      (caret || hroot).closest(".rm-node").classList.toggle("open");
+      return;
+    }
+    const gn = t.closest("[data-goto-node]");
+    if (gn) {
+      e.preventDefault();
+      goNode(gn.dataset.gotoNode, gn.closest(".code-line") ? gn : null);
+      return;
+    }
+    const gh = t.closest("[data-goto-helper]");
+    if (gh) {
+      e.preventDefault();
+      goHelper(+gh.dataset.gotoHelper, null);
+      return;
+    }
+    const fl = t.closest("#toc-fl .fl-item[data-file]");
+    if (fl) {
+      if (fl.dataset.file !== curRel) {
+        pushHistory(null);
+        showFile(fl.dataset.file);
+      } else {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+      return;
+    }
+    const fp = t.closest(".fold-pill[data-fold]");
+    if (fp) {
+      const f = document.getElementById(fp.dataset.fold);
+      if (f) setFold(f, !f.classList.contains("open"));
+      tip.style.display = "none";
+      return;
+    }
+    const ask = t.closest(".doc-ask[data-ask-doc]");
+    if (ask) {
+      openDocQA(ask.dataset.askDoc, ask.closest(".doc-row"));
+      return;
+    }
+    const dh = t.closest(".doc-head");
+    if (dh && !t.closest("a, button")) {
+      dh.closest(".doc-card").classList.toggle("collapsed");
+      return;
+    }
+    const bh = t.closest(".bn-head");
+    if (bh) {
+      const row = bh.closest(".bn-row");
+      setBlockNote(row, !row.classList.contains("pinned"), true);
+      return;
+    }
+    if (t.closest("#bar-docs") && views[curRel]) {
+      const sec = views[curRel];
+      setDocsCollapsed(sec, !!sec.querySelector(".doc-card:not(.collapsed)"));
+    }
+  });
+  // Tips of the guided tree, the helpers and the folded bodies
+  function showNavTip(el) {
+    let h = "";
+    const nid = el.dataset.gotoNode;
+    if (nid && TREE.nodes[nid]) {
+      const n = TREE.nodes[nid];
+      const at = n.rel ? `${n.rel}${n.line ? ":L" + n.line : ""}` : "";
+      const fd = n.rel && n.line ? FUNC_DOCS[`${n.rel}::${n.line}`] : null;
+      h = `<div class="vt-head"><span class="vt-name">${escHtml(n.title)}</span>`
+        + (at ? `<span class="vt-badge vt-shape">${escHtml(at)}</span>` : "")
+        + (n.ref ? `<span class="vt-badge">↗ 同一处</span>` : "") + `</div>`;
+      if (n.sum) h += `<div class="vt-desc">${escHtml(n.sum)}</div>`;
+      else if (fd) h += `<div class="vt-desc">${escHtml(fd.summary)}</div>`;
+      if (n.kids.length) h += `<div class="vt-jump-hint">下一层：${n.kids.map(k => escHtml(shortTitle(TREE.nodes[k].title))).join(" · ")}</div>`;
+      h += `<div class="vt-jump-hint">↵ ${tapWord()}跳到代码${n.card || canonCard(nid) ? "与设计说明" : ""}</div>`;
+    } else if (el.dataset.gotoHelper !== undefined) {
+      const hp = HELPERS[+el.dataset.gotoHelper];
+      if (!hp) return false;
+      h = `<div class="vt-head"><span class="vt-name">${escHtml(hp.name)}</span><span class="vt-badge vt-shape">${escHtml(hp.at.replace("::", ":L"))}</span></div>`
+        + `<div class="vt-desc nav-note">${hp.note}</div>`
+        + `<div class="vt-jump-hint">↵ ${tapWord()}跳到它的代码（展开）</div>`;
+    } else if (el.classList.contains("fold-pill")) {
+      const lines = (el.querySelector(".fold-n") || el).textContent.replace(/[^\d]/g, "");
+      if (el.dataset.kind === "import") {
+        h = `<div class="vt-desc">${lines} 行 import 语句（导入的名字悬浮可看来源）</div>`;
+      } else {
+        const hp = el.dataset.helper !== undefined ? HELPERS[+el.dataset.helper] : null;
+        const fd = FUNC_DOCS[el.dataset.fkey];
+        h = `<div class="vt-head"><span class="vt-name">${escHtml(hp ? hp.name : fd ? fd.qname : el.dataset.fkey)}</span><span class="vt-badge">⋯ ${lines} 行</span>`
+          + (hp ? `<span class="vt-badge vt-shape">🧰 辅助函数</span>` : "") + `</div>`
+          + (hp ? `<div class="vt-desc nav-note">${hp.note}</div>` : fd ? `<div class="vt-desc">${escHtml(fd.summary)}</div>` : "");
+      }
+      h += `<div class="vt-jump-hint">${el.classList.contains("open") ? "点击收起" : "点击展开函数体"}</div>`;
+    } else {
+      return false;
+    }
+    tip.className = "nav-tip";
+    tip.innerHTML = h;
+    tip.style.display = "block";
+    const side = el.closest("aside.sidebar");
+    if (side) {
+      const r = vvRect(el), sr = vvRect(side), [, vh] = vvSize();
+      tip.classList.toggle("tip-touch", touchInput);
+      tip.style.left = Math.round(sr.right + 8) + "px";
+      tip.style.top = Math.round(Math.max(12, Math.min(r.top - 6, vh - tip.offsetHeight - 12))) + "px";
+    } else {
+      placeTip(el);
+    }
+    return true;
+  }
+
+  // Where the book opens: a #node / #L-file-line / #file link, else where the reader left it,
+  // else the first place of the guided tree
+  function startBook() {
+    if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+    let placed = false;
+    const hash = decodeURIComponent((location.hash || "").slice(1));
+    if (hash && TREE.nodes[hash]) {
+      goNode(hash);
+      placed = true;
+    } else if (hash) {
+      const m = hash.match(/^L-(.+)-(\d+)$/);
+      const rel = m ? FILE_BY_SLUG[m[1]] : FILE_BY_SLUG[hash];
+      if (rel) {
+        showFile(rel, true);
+        const el = m && document.getElementById(hash);
+        if (el) {
+          revealLine(el);
+          el.scrollIntoView({ behavior: "instant", block: "center" });
+          flashLine(el);
+        }
+        placed = true;
+      }
+    }
+    if (!placed) {
+      let st = null;
+      try { st = JSON.parse(localStorage.getItem(bookKey) || "null"); } catch (_) {}
+      if (st && st.rel && FILE_META[st.rel]) {
+        showFile(st.rel, true);
+        const el = st.anchorId && document.getElementById(st.anchorId);
+        if (el) {
+          revealLine(el);
+          window.scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + window.scrollY - (st.anchorTop || 0)), behavior: "instant" });
+        } else {
+          window.scrollTo({ top: st.scrollY || 0, behavior: "instant" });
+        }
+        placed = true;
+      }
+    }
+    if (!placed) {
+      const first = TREE.top.find(id => TREE.nodes[id].go && TREE.nodes[id].go.length);
+      if (first) goNode(first);
+      else if (FILES.length) showFile(FILES[0].rel);
+    }
+    requestAnimationFrame(() => {
+      restoring = false;
+      spy();
+    });
+  }
+  startBook();

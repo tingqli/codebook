@@ -17,6 +17,7 @@ from cb_ast import (
     PY_CONSTANTS,
     PY_KEYWORDS,
     TOKEN_RE,
+    collect_def_spans,
     collect_global_meta,
     collect_python_files,
     collect_single_def_locals,
@@ -36,6 +37,40 @@ def load_html_template() -> str:
     # tvlayout.js (layout pictures, window.TVL) runs before book.js
     js = (ASSETS_DIR / "tvlayout.js").read_text(encoding="utf-8") + "\n" + (ASSETS_DIR / "book.js").read_text(encoding="utf-8")
     return shell.replace("__BOOK_CSS__", css).replace("__BOOK_JS__", js)
+
+
+def _plain(html_s: str, limit: int = 0) -> str:
+    """The text of an HTML snippet on one line (``limit``: cut there with an ellipsis)."""
+    text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<svg\b.*?</svg>|<[^>]+>", " ", html_s or "", flags=re.S))).strip()
+    return text if not limit or len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _legacy_roadmap(spec: dict) -> list:
+    """The guided tree of a spec without ``roadmap``: the book's principles (with its
+    overview figure and description) and a node per chapter, its intro as the doc at the top of
+    the chapter's first file, its files below it."""
+    chapters = [ch for ch in spec.get("chapters", []) if ch.get("files")]
+    nodes = []
+    if not chapters:
+        return nodes
+    prose = "".join(
+        part for part in (
+            f'<p>{spec["hero_desc"]}</p>' if spec.get("hero_desc") else "",
+            spec.get("overview_svg") or "",
+            spec.get("principles_html") or "",
+        )
+    )
+    if prose:
+        title = spec.get("principles_title") or "全局原理与核心流程"
+        nodes.append({"at": chapters[0]["files"][0], "title": f"★ {title}", "doc": prose})
+    for ch in chapters:
+        nodes.append({
+            "at": ch["files"][0],
+            "title": f'{ch.get("num", "")} {ch.get("title", "")}'.strip(),
+            "doc": ch.get("intro_html") or "",
+            "children": [{"at": f, "title": f} for f in ch["files"]],
+        })
+    return nodes
 
 
 def _triple_close(line: str, q: str) -> int:
@@ -74,12 +109,9 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     title = spec.get("title", f"深入剖析 {src_root.name}：全源码内嵌精读版")
     subtitle = spec.get("subtitle", "")
     badge = spec.get("badge", "100% 离线全源码精读版")
-    hero_badge = spec.get("hero_badge", src_root.name)
-    hero_desc = spec.get("hero_desc", "")
-    pills = spec.get("pills", [])
-    overview_svg = spec.get("overview_svg", "")
-    principles_title = spec.get("principles_title", "全局原理与核心流程")
-    principles_html = spec.get("principles_html", "")
+    # The page shows one file at a time and no prose of its own: the book's overview and
+    # design docs sit in the code, at the places of the guided tree (spec roadmap; a spec
+    # without one: its principles and chapter intros, see _legacy_roadmap)
     chapters = spec.get("chapters", [])
     inline_notes = spec.get("inline_notes", {})
     func_docs = spec.get("func_docs", {})
@@ -262,7 +294,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             return global_var_defs[name]
         return ""
 
-    stats = {"fdefs": 0, "fcalls": 0, "vtoks": 0, "vsvgs": 0, "vjumps": 0, "notes": 0, "missed_notes": [], "xtoks": 0, "token_refs": 0}
+    stats = {"fdefs": 0, "fcalls": 0, "vtoks": 0, "vsvgs": 0, "vjumps": 0, "notes": 0, "missed_notes": [], "xtoks": 0, "token_refs": 0, "docs": 0, "blocks": 0}
     func_refs = {}
     func_refs_seen = set()
 
@@ -430,8 +462,187 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 segs[idx_s] = _note_ref_re.sub(repl, segs[idx_s])
         return "".join(segs)
 
+    # ---- The guided tree (spec roadmap), its design docs in the code, folds, block notes ----
+    covered = [f for ch in chapters for f in ch["files"]]
+    covered = list(dict.fromkeys(covered))
+    file_text = {rel: (src_root / rel).read_text(encoding="utf-8") for rel in all_rels}
+    file_nlines = {rel: len(t.splitlines()) for rel, t in file_text.items()}
+    def_spans, import_runs = collect_def_spans(src_root, all_rels)
+    span_at = {(rel, s["line"]): s for rel, ss in def_spans.items() for s in ss}
+    legacy = "roadmap" not in spec
+    roadmap = _legacy_roadmap(spec) if legacy else (spec.get("roadmap") or [])
+    helpers = spec.get("helpers", [])
+
+    def locate(at):
+        """(rel, line, start, end) of a location: "rel" (the file, line 0) or "rel::line" (a
+        def: from its first decorator to its end; another line: to the end of the def around
+        it); None if there is no such place."""
+        rel, sep, ln_s = (at or "").partition("::")
+        n = file_nlines.get(rel)
+        if n is None:
+            return None
+        if not sep:
+            return rel, 0, 1, n
+        if not ln_s.isdigit() or not 1 <= int(ln_s) <= n:
+            return None
+        ln = int(ln_s)
+        s = span_at.get((rel, ln))
+        if s:
+            return rel, ln, s["start"], s["end"]
+        around = [s["end"] for s in def_spans.get(rel, []) if s["start"] <= ln <= s["end"]]
+        return rel, ln, ln, min(around, default=n)
+
+    def short_title(t):
+        return re.split(r"[：:]", t, maxsplit=1)[0].strip() or t
+
+    nodes, bad_nodes = [], []
+
+    def add_nodes(items, parent, depth):
+        ids = []
+        for item in items:
+            nid = f"n{len(nodes)}"
+            at = item.get("at") or ""
+            loc = locate(at) if at else None
+            if at and loc is None:
+                bad_nodes.append(at)
+            title = item.get("title") or (func_docs.get(at, {}).get("qname") if "::" in at else at) or at
+            node = {"id": nid, "at": at, "loc": loc, "title": title, "doc": item.get("doc") or "",
+                    "parent": parent, "depth": depth, "kids": []}
+            nodes.append(node)
+            node["kids"] = add_nodes(item.get("children") or [], nid, depth + 1)
+            ids.append(nid)
+        return ids
+
+    top_ids = add_nodes(roadmap, None, 0)
+    node_by_id = {n["id"]: n for n in nodes}
+
+    def first_loc(n):
+        """A node's place: its own, else (a group) its first placed descendant's."""
+        if n["loc"]:
+            return n["loc"]
+        for k in n["kids"]:
+            loc = first_loc(node_by_id[k])
+            if loc:
+                return loc
+        return None
+
+    # a node without a doc whose place has a doc elsewhere in the tree is a reference to it
+    doc_places = {n["loc"][:2] for n in nodes if n["loc"] and n["doc"]}
+    canon = {}
+    for n in nodes:
+        n["ref"] = bool(n["loc"] and not n["doc"] and n["loc"][:2] in doc_places)
+        if n["loc"] and not n["ref"]:
+            canon.setdefault(n["loc"][:2], n["id"])
+    # design docs (cards) before their line: a def's first decorator line, a file's line 1
+    cards = {}
+    for n in nodes:
+        loc = first_loc(n) if n["doc"] else None
+        if loc:
+            cards.setdefault((loc[0], loc[2]), []).append(n["id"])
+    node_lines = {}
+    for n in nodes:
+        if n["loc"] and n["loc"][1]:
+            node_lines.setdefault(n["loc"][0], []).append(n["loc"][1])
+    helper_at, bad_helpers = {}, []
+    for i, h in enumerate(helpers):
+        at = h.get("at") or ""
+        rel, _, ln_s = at.partition("::")
+        if ln_s.isdigit() and (rel, int(ln_s)) in span_at:
+            helper_at[at] = i
+        else:
+            bad_helpers.append(at)
+    # Folds (books with a roadmap): every def or class the tree does not pass through, its
+    # body behind a capsule on its signature's last line; runs of imports likewise
+    folds = {}
+    if not legacy:
+        for rel, ss in def_spans.items():
+            inside = node_lines.get(rel, [])
+            for s in ss:
+                if s["end"] - s["head"] < 2 or (rel, s["line"]) in canon:
+                    continue
+                if any(s["start"] <= x <= s["end"] for x in inside):
+                    continue
+                folds.setdefault(rel, []).append({"head": s["head"], "a": s["head"] + 1, "b": s["end"], "key": s["key"]})
+        for rel, runs in import_runs.items():
+            for a, b in runs:
+                if b - a >= 2:
+                    folds.setdefault(rel, []).append({"head": a, "a": a + 1, "b": b, "key": None})
+    # Block notes: a note on a range of lines, its summary row above the range
+    bnotes, bad_blocks = {}, []
+    for rel, items in spec.get("block_notes", {}).items():
+        for i, it in enumerate(items):
+            ab = it.get("lines") or []
+            n = file_nlines.get(rel)
+            if n is None or len(ab) != 2 or not 1 <= ab[0] <= ab[1] <= n:
+                bad_blocks.append(f"{rel}#{i} {ab}")
+                continue
+            bnotes.setdefault(rel, {}).setdefault(ab[0], []).append((i, ab[0], ab[1], it.get("title") or "", it.get("html") or ""))
+    # HTML compiled after every file is rendered (note refs may point forward)
+    deferred = {}
+
+    def defer(key, html_s):
+        deferred[key] = html_s
+        return f"\x00{key}\x00"
+
+    def gutter(rel_path):
+        """Empty cells as wide as a code line's gutter (rows that are not code)."""
+        return (
+            '<span class="ask-pad"></span><span class="add-note-pad"></span><span class="ln"></span>'
+            + ('<span class="ly-mark"></span>' if rel_path in layout_files else "")
+            + '<span class="fdoc-pad"></span>'
+        )
+
+    def indent_of(line):
+        return min(len(line) - len(line.lstrip(" ")), 16)
+
+    def doc_card(n, rel_path, indent):
+        crumbs, p = [], n["parent"]
+        while p is not None:
+            crumbs.append(f'<a class="doc-crumb" data-goto-node="{p}">{html.escape(short_title(node_by_id[p]["title"]))}</a>')
+            p = node_by_id[p]["parent"]
+        crumbs.reverse()
+        nxt = "".join(
+            f'<a class="doc-go" data-goto-node="{k}">{html.escape(short_title(node_by_id[k]["title"]))}</a>'
+            for k in n["kids"]
+        )
+        stats["docs"] += 1
+        return (
+            f'<div class="doc-row" id="doc-{n["id"]}" data-node="{n["id"]}">{gutter(rel_path)}<span class="ind">{" " * indent}</span>'
+            f'<div class="doc-card"><div class="doc-head" title="点击收起 / 展开这段设计说明">'
+            f'<span class="doc-caret"></span><span class="doc-crumbs">{" › ".join(crumbs)}{" › " if crumbs else ""}</span>'
+            f'<span class="doc-title">{html.escape(n["title"])}</span>'
+            f'<button class="doc-ask" data-ask-doc="{n["id"]}" title="对这段设计说明提问">💬</button></div>'
+            f'<div class="doc-body">{defer("D" + n["id"], n["doc"])}</div>'
+            + (f'<div class="doc-next"><span class="doc-next-k">继续阅读</span>{nxt}</div>' if nxt else "")
+            + "</div></div>"
+        )
+
+    def bn_row(rel_path, item, indent):
+        i, a, b, title, body = item
+        stats["blocks"] += 1
+        return (
+            f'<div class="bn-row" data-bn="{html.escape(rel_path)}#{i}" data-from="{a}" data-to="{b}">'
+            f'{gutter(rel_path)}<span class="ind">{" " * indent}</span><div class="bn-card">'
+            f'<div class="bn-head"><span class="bn-title">{html.escape(title)}</span>'
+            f'<span class="bn-sum">{html.escape(_plain(body, 96))}</span><span class="bn-span">L{a}–{b}</span></div>'
+            f'<div class="bn-body">{defer(f"B{rel_path}#{i}", body)}</div></div></div>'
+        )
+
+    def fold_pill(rel_path, f):
+        n = f["b"] - f["a"] + 1
+        fid = f"fold-{slug(rel_path)}-{f['head']}"
+        if f["key"] is None:
+            return fid, f'<span class="fold-pill" data-fold="{fid}" data-kind="import">⋯ {n} 行 import</span>'
+        hi = helper_at.get(f["key"])
+        summary = _plain(helpers[hi].get("note", ""), 30) if hi is not None else _plain(func_docs.get(f["key"], {}).get("summary", ""), 30)
+        hattr = f' data-helper="{hi}"' if hi is not None else ""
+        return fid, (
+            f'<span class="fold-pill" data-fold="{fid}" data-fkey="{html.escape(f["key"])}"{hattr}>'
+            f'<span class="fold-n">⋯ {n} 行</span>' + (f'<span class="fold-sum">{html.escape(summary)}</span>' if summary else "") + "</span>"
+        )
+
     def render_file(rel_path):
-        lines = (src_root / rel_path).read_text(encoding="utf-8").splitlines()
+        lines = file_text[rel_path].splitlines()
         annots = inline_notes.get(rel_path, [])
         file_rules = [r for r in token_rules if any(fnmatch.fnmatch(rel_path, f) for f in r[0])]
         pill_map = {}
@@ -452,8 +663,30 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         fslug = slug(rel_path)
         func_cnt = 0
         rows_html = []
+        if rel_path in mod_docs:
+            rows_html.append(
+                f'<div class="mod-row">{gutter(rel_path)}<div class="mod-card"><span class="mod-k">模块</span>'
+                f'{html.escape(mod_docs[rel_path])}</div></div>'
+            )
+        file_folds = folds.get(rel_path, [])
+        opens, closes, heads = {}, {}, {}
+        for f in sorted(file_folds, key=lambda f: (f["a"], -f["b"])):
+            opens.setdefault(f["a"], []).append(f)
+        for f in sorted(file_folds, key=lambda f: -f["a"]):
+            closes.setdefault(f["b"], []).append(f)
+        for f in file_folds:
+            heads[f["head"]] = f
+        file_bnotes = bnotes.get(rel_path, {})
         open_q = None  # triple quote of a string still open from earlier lines
         for i, line in enumerate(lines, start=1):
+            for f in opens.get(i, []):
+                rows_html.append(f'<div class="fold" id="fold-{fslug}-{f["head"]}">')
+            for nid in cards.get((rel_path, i), []):
+                n = node_by_id[nid]
+                ind_line = lines[n["loc"][1] - 1] if n["loc"] and n["loc"][1] and n["loc"][0] == rel_path else line
+                rows_html.append(doc_card(n, rel_path, indent_of(ind_line)))
+            for item in file_bnotes.get(i, []):
+                rows_html.append(bn_row(rel_path, item, indent_of(line)))
             loc_idx = 0
             fkey = f"{rel_path}::{i}"
             has_func = fkey in func_docs
@@ -527,6 +760,8 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 f'<span class="tv-pill acc-pill{"" if drawn else " acc-nolay"}" data-tv="{html.escape(nm)}">{html.escape(lab)}</span>'
                 for nm, lab, drawn in acc_pills.get(f"{rel_path}:{i}", [])
             )
+            if i in heads:
+                note_pills_html += fold_pill(rel_path, heads[i])[1]
             ask_btn = (
                 f'<span class="ask-line-btn" data-ask-line="{html.escape(rel_path)}::{i}" title="在此行插入 Copilot 问答">💬</span>'
                 f'<span class="add-note-btn" data-add-note="{html.escape(rel_path)}::{i}" title="在此行手动新增精注">＋</span>'
@@ -547,112 +782,158 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             rows_html.append(
                 f'<div class="code-line" id="L-{fslug}-{i}"{ly_div}>{ask_btn}<span class="ln">{i}</span>{ly_mark}{fbadge}<span class="lc">{hl}</span>{note_pills_html}</div>'
             )
+            for _f in closes.get(i, []):
+                rows_html.append("</div>")
 
-        mod_badge = (
-            f'<span class="badge-mod ftok" data-mod="{html.escape(rel_path)}">🌐 模块说明</span>'
-            if rel_path in mod_docs
-            else ""
+        meta = {
+            "rel": rel_path, "slug": fslug, "lines": len(lines), "funcs": func_cnt, "notes": len(used),
+            "ly": rel_path in layout_files, "mod": rel_path in mod_docs,
+            "folds": len(file_folds), "blocks": sum(len(v) for v in file_bnotes.values()),
+        }
+        view = (
+            f'<section class="file-view src-cell{" has-ly" if rel_path in layout_files else ""}" id="{fslug}" '
+            f'data-rel="{html.escape(rel_path)}"><div class="src-body">{"".join(rows_html)}</div></section>'
         )
-        return f"""
-        <details class="src-cell" id="{slug(rel_path)}">
-          <summary class="src-summary">
-            <span class="src-path">📄 {html.escape(rel_path)}</span>
-            <span class="src-meta">
-              {mod_badge}
-              <span class="badge-lines">{len(lines)} 行</span>
-              <span class="badge-doczh">ƒ {func_cnt} 函数悬浮注</span>
-              <span class="badge-annots">▸ {len(used)} 精注</span>
-            </span>
-          </summary>
-          <div class="src-body">{''.join(rows_html)}</div>
-        </details>"""
+        return view, meta
 
-    covered = [f for ch in chapters for f in ch["files"]]
     missing_files = sorted(set(all_rels) - set(covered))
     if missing_files and args.strict:
         raise SystemExit(f"STRICT FAIL: uncovered source files: {missing_files}")
+    if args.strict and (bad_nodes or bad_helpers or bad_blocks):
+        raise SystemExit(
+            "STRICT FAIL: roadmap places " + repr(bad_nodes) + ", helpers " + repr(bad_helpers)
+            + ", block notes " + repr(bad_blocks) + " name no def / line of the book"
+        )
 
-    toc_ch, toc_fl, ch_blocks = [], [], []
-    if principles_html:
-        toc_ch.append(f'<a href="#principles"><span class="toc-num">★</span>{html.escape(principles_title)}</a>')
-    principles_block = (
-        f'<section class="chapter principles" id="principles">'
-        f'<div class="chapter-label">Architecture &amp; Principles</div>'
-        f'<div class="sec-head-row"><h2>{html.escape(principles_title)}</h2>'
-        f'<button class="ask-sec-btn" data-ask-sec="★ {html.escape(principles_title)}">💬 对本节提问</button></div>'
-        f'{principles_html}</section>'
-        if principles_html
-        else ""
-    )
-    total_lines = sum(len((src_root / f).read_text(encoding="utf-8").splitlines()) for f in covered)
+    views, file_meta = {}, []
+    ch_of = {}
     for ch in chapters:
-        cid, num, ctitle = ch["id"], ch["num"], ch["title"]
-        toc_ch.append(f'<a href="#{cid}"><span class="toc-num">{html.escape(num)}</span>{html.escape(ctitle)}</a>')
-        chips = "".join(
-            f'<a class="file-chip" href="#{slug(f)}" onclick="openFile(\'{slug(f)}\')">{html.escape(f)}</a>'
-            for f in ch["files"]
+        for f in ch["files"]:
+            ch_of.setdefault(f, ch)
+    for f in covered:
+        views[f], m = render_file(f)
+        m["ch"] = ch_of[f].get("num", "")
+        file_meta.append(m)
+    total_lines = sum(file_nlines[f] for f in covered)
+
+    # Second pass: docs, block notes and helper notes with their [[file:line(:idx)|...]] refs
+    # compiled now that every note has its id (short_notes keeps raw [[...]] for the editor)
+    def fill(text):
+        return re.sub(r"\x00([^\x00]+)\x00", lambda m: _compile_note_refs(deferred[m.group(1)]), text)
+
+    blobs = "".join(
+        f'<script type="text/x-cb-file" data-rel="{html.escape(f)}">' + fill(views[f]).replace("</script", "<\\/script") + "</script>\n"
+        for f in covered
+    )
+
+    # Sidebar: the guided tree (roadmap, then the helpers) and the files by chapter
+    def tree_html(ids):
+        out = ['<ul class="rm-list">']
+        for nid in ids:
+            n = node_by_id[nid]
+            loc = first_loc(n)
+            where = (f"{loc[0]}:{loc[1]}" if loc[1] else loc[0]) if loc else ""
+            name, _, desc = n["title"].partition("：")
+            label = (
+                f'<span class="rm-name">{html.escape(name)}</span><span class="rm-desc">{html.escape(desc)}</span>'
+                if desc else f'<span class="rm-name rm-plain">{html.escape(name)}</span>'
+            )
+            cls = "rm-node" + (" has-kids" if n["kids"] else "") + (" open" if n["depth"] < 2 else "") + (" rm-ref" if n["ref"] else "")
+            out.append(
+                f'<li class="{cls}" data-node="{nid}"><div class="rm-row"><span class="rm-caret"></span>'
+                f'<a class="rm-link" data-goto-node="{nid}" title="{html.escape(where)}">{label}</a></div>'
+                + (tree_html(n["kids"]) if n["kids"] else "") + "</li>"
+            )
+        out.append("</ul>")
+        return "".join(out)
+
+    helper_items = []
+    helper_meta = []
+    for i, h in enumerate(helpers):
+        if h.get("at") not in helper_at:
+            continue
+        rel, _, ln_s = h["at"].partition("::")
+        s = span_at[(rel, int(ln_s))]
+        helper_meta.append({"at": h["at"], "name": s["qname"], "note": _compile_note_refs(h.get("note") or "")})
+        helper_items.append(
+            f'<li class="rm-helper" data-helper="{i}"><div class="rm-row"><a class="rm-link" data-goto-helper="{i}">'
+            f'<span class="rm-name">{html.escape(s["qname"].split(".")[-1])}</span>'
+            f'<span class="rm-desc">{html.escape(_plain(h.get("note", ""), 40))}</span></a>'
+            f'<span class="rm-file">{html.escape(rel)}</span></div></li>'
+        )
+    toc_tree = tree_html(top_ids) if top_ids else ""
+    if helper_items:
+        toc_tree += (
+            '<ul class="rm-list rm-helpers"><li class="rm-node has-kids rm-hroot"><div class="rm-row"><span class="rm-caret"></span>'
+            f'<a class="rm-link rm-htitle"><span class="rm-name rm-plain">🧰 辅助 / 公共小函数</span></a><span class="rm-count">{len(helper_items)}</span></div>'
+            f'<ul class="rm-list">{"".join(helper_items)}</ul></li></ul>'
+        )
+    toc_files = []
+    for ch in chapters:
+        toc_files.append(
+            f'<div class="fl-ch"><span class="toc-num">{html.escape(ch.get("num", ""))}</span>{html.escape(ch.get("title", ""))}</div>'
         )
         for f in ch["files"]:
-            toc_fl.append(
-                f'<a href="#{slug(f)}" onclick="openFile(\'{slug(f)}\')">'
-                f'<span class="toc-num">{html.escape(num)}</span>{html.escape(f)}</a>'
+            toc_files.append(
+                f'<a class="fl-item" data-file="{html.escape(f)}"><span class="fl-name">{html.escape(f)}</span>'
+                f'<span class="fl-n">{file_nlines[f]}</span></a>'
             )
-        embedded = "".join(render_file(f) for f in ch["files"])
-        ch_blocks.append(f"""
-        <section class="chapter" id="{cid}">
-          <div class="chapter-label">Chapter {html.escape(num)}</div>
-          <div class="sec-head-row"><h2>{html.escape(ctitle)}</h2><button class="ask-sec-btn" data-ask-sec="Chapter {html.escape(num)} · {html.escape(ctitle)}">💬 对本章提问</button></div>
-          <div class="file-chips">{chips}</div>
-          {ch.get("intro_html", "")}
-          <h3 class="src-section-title">📂 本章完整内嵌源码（点击展开 · 支持函数与变量悬浮）</h3>
-          {embedded}
-        </section>""")
+    tree_meta = {
+        n["id"]: {
+            "rel": n["loc"][0] if n["loc"] else "", "line": n["loc"][1] if n["loc"] else 0,
+            "start": n["loc"][2] if n["loc"] else 0, "end": n["loc"][3] if n["loc"] else 0,
+            "title": n["title"], "parent": n["parent"], "kids": n["kids"], "ref": n["ref"],
+            "card": bool(n["doc"]), "go": list(first_loc(n) or ())[:2], "sum": _plain(n["doc"], 150),
+        }
+        for n in nodes
+    }
 
     if not subtitle:
         subtitle = f"{len(covered)} 文件 · {total_lines:,} 行 · {len(func_docs)} 函数悬浮注"
-    pills_html = "".join(f'<span class="pill">{html.escape(p)}</span>' for p in pills)
 
     merged_vars = {k: list(v) for k, v in var_meta.items()}
     for rel, ovr in file_var_overrides.items():
         for k, v in ovr.items():
             merged_vars[f"{rel}::{k}"] = list(v)
 
-    # Second pass: compile [[file:line(:idx)|...]] note links in chapter/principles HTML
-    # (short_notes keeps raw [[...]] so the web inline editor edits source syntax; JS compiles on render)
-    principles_block = _compile_note_refs(principles_block)
-    ch_blocks = [_compile_note_refs(cb) for cb in ch_blocks]
-
-    page = load_html_template().replace("__TITLE__", html.escape(title)) \
-        .replace("__BADGE__", html.escape(badge)) \
-        .replace("__HERO_BADGE__", html.escape(hero_badge)) \
-        .replace("__SUBTITLE__", html.escape(subtitle)) \
-        .replace("__HERO_DESC__", hero_desc) \
-        .replace("__PILLS__", pills_html) \
-        .replace("__OVERVIEW_SVG__", overview_svg) \
-        .replace("__PRINCIPLES__", principles_block) \
-        .replace("__TOC_CH__", "".join(toc_ch)) \
-        .replace("__TOC_FL__", "".join(toc_fl)) \
-        .replace("__FILE_COUNT__", str(len(covered))) \
-        .replace("__CHAPTERS__", "".join(ch_blocks)) \
-        .replace("__VAR_META_JSON__", json.dumps(merged_vars, ensure_ascii=False)) \
-        .replace("__LOCAL_DEFS_JSON__", json.dumps(local_defs, ensure_ascii=False)) \
-        .replace("__LAYOUT_SVGS_JSON__", json.dumps(layout_svgs, ensure_ascii=False)) \
-        .replace("__TV_LAYOUTS_JSON__", json.dumps(tv_layouts, ensure_ascii=False)) \
-        .replace("__FUNC_DOCS_JSON__", json.dumps(func_docs, ensure_ascii=False)) \
-        .replace("__FUNC_REFS_JSON__", json.dumps(func_refs, ensure_ascii=False)) \
-        .replace("__SHORT_NOTES_JSON__", json.dumps(short_notes, ensure_ascii=False)) \
-        .replace("__NOTE_BY_LOC_JSON__", json.dumps(note_by_loc, ensure_ascii=False)) \
-        .replace("__MOD_DOCS_JSON__", json.dumps(mod_docs, ensure_ascii=False)) \
-        .replace("__LY_INFO_JSON__", json.dumps({k: {"color": v["color"]} for k, v in ly_info.items()})) \
-        .replace("__EXT_DOCS_JSON__", json.dumps(
+    sources = json.dumps({f: file_text[f] for f in covered}, ensure_ascii=False).replace("</", "<\\/")
+    values = {
+        "__TITLE__": html.escape(title),
+        "__BADGE__": html.escape(badge),
+        "__SUBTITLE__": html.escape(subtitle),
+        "__TOC_TREE__": toc_tree,
+        "__TOC_FILES__": "".join(toc_files),
+        "__FILE_COUNT__": str(len(covered)),
+        "__VAR_META_JSON__": json.dumps(merged_vars, ensure_ascii=False),
+        "__LOCAL_DEFS_JSON__": json.dumps(local_defs, ensure_ascii=False),
+        "__LAYOUT_SVGS_JSON__": json.dumps(layout_svgs, ensure_ascii=False),
+        "__TV_LAYOUTS_JSON__": json.dumps(tv_layouts, ensure_ascii=False),
+        "__FUNC_DOCS_JSON__": json.dumps(func_docs, ensure_ascii=False),
+        "__FUNC_REFS_JSON__": json.dumps(func_refs, ensure_ascii=False),
+        "__SHORT_NOTES_JSON__": json.dumps(short_notes, ensure_ascii=False),
+        "__NOTE_BY_LOC_JSON__": json.dumps(note_by_loc, ensure_ascii=False),
+        "__MOD_DOCS_JSON__": json.dumps(mod_docs, ensure_ascii=False),
+        "__LY_INFO_JSON__": json.dumps({k: {"color": v["color"]} for k, v in ly_info.items()}),
+        "__EXT_DOCS_JSON__": json.dumps(
             {k: {f: v for f, v in e.items() if f != "uses"} for k, e in sorted(ext_used.items()) if e},
             ensure_ascii=False,
-        ))
+        ),
+        "__FILES_JSON__": json.dumps(file_meta, ensure_ascii=False),
+        "__TREE_JSON__": json.dumps({"top": top_ids, "nodes": tree_meta}, ensure_ascii=False),
+        "__HELPERS_JSON__": json.dumps(helper_meta, ensure_ascii=False),
+        "__FILE_BLOBS__": blobs,
+        "__SOURCES_JSON__": sources,
+    }
+    # one pass over the template: a value (code, docs) that spells a placeholder stays as is;
+    # JSON inside the page's script must not close it
+    values = {k: v.replace("</script", "<\\/script") if k.endswith("_JSON__") else v for k, v in values.items()}
+    page = re.sub(r"__[A-Z][A-Z_]*__", lambda m: values.get(m.group(0), m.group(0)), load_html_template())
 
     out_path = pathlib.Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(page, encoding="utf-8")
 
+    n_folds = sum(len(v) for v in folds.values())
     print(
         f"Rendered {out_path} ({out_path.stat().st_size / 1024:.1f} KiB) | "
         f"Files: {len(covered)}/{len(all_rels)} | Defs: {stats['fdefs']} | "
@@ -660,6 +941,13 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         f"Var hovers: {stats['vtoks']} ({stats['vsvgs']} SVG) | "
         f"Var jumps: {stats['vjumps']} | Inline notes: {stats['notes']} "
         f"(pills: {stats['pill_notes']}, blocks: {stats['notes'] - stats['pill_notes']}, missed: {len(stats['missed_notes'])})"
+        + (
+            f" | Roadmap: {len(nodes)} nodes ({stats['docs']} docs, {sum(n['ref'] for n in nodes)} refs"
+            + (f", bad: {bad_nodes}" if bad_nodes else "") + ")"
+            + f" | Helpers: {len(helper_meta)}" + (f" (bad: {bad_helpers})" if bad_helpers else "")
+            + f" | Folds: {n_folds} | Block notes: {stats['blocks']}" + (f" (bad: {bad_blocks})" if bad_blocks else "")
+            if not legacy else f" | Roadmap: legacy ({len(nodes)} nodes from chapters)"
+        )
         + (f" | Layout: {len(ly_info)} classes on {len(ly_lines)} lines" if layout_files else "")
         + (
             f" | External: {stats['xtoks']} tokens, {len(ext_used)} symbols "

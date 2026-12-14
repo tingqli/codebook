@@ -89,10 +89,21 @@ def _wrap_added_block(html_s: str) -> str:
     return f'<!--cb-add:{bid}--><div class="cb-added" data-add-id="{bid}">{html_s}</div><!--/cb-add:{bid}-->'
 
 
+def _tree_nodes(nodes):
+    """Every node of a guided tree (spec["roadmap"]), depth first."""
+    for n in nodes or []:
+        if isinstance(n, dict):
+            yield n
+            yield from _tree_nodes(n.get("children"))
+
+
 def delete_added_block(spec: dict, bid: str) -> bool:
-    """Remove one tagged block (with the newline its append added) from principles / chapter intros."""
+    """Remove one tagged block (with the newline its append added) from the design docs of the
+    guided tree, the principles or the chapter intros."""
     pat = re.compile(rf"\n?<!--cb-add:{re.escape(bid)}-->.*?<!--/cb-add:{re.escape(bid)}-->", re.S)
-    for holder, field in [(spec, "principles_html")] + [(ch, "intro_html") for ch in spec.get("chapters") or []]:
+    holders = [(n, "doc") for n in _tree_nodes(spec.get("roadmap"))]
+    holders += [(spec, "principles_html")] + [(ch, "intro_html") for ch in spec.get("chapters") or []]
+    for holder, field in holders:
         new, n = pat.subn("", holder.get(field) or "", count=1)
         if n:
             holder[field] = new
@@ -156,6 +167,18 @@ def apply_spec_ops(spec: dict, ops: list, src_root=None) -> int:
                     dd["html"] = dd["html"] + "\n" + op["html"]
                 else:
                     dd["html"] = op["html"]
+                applied += 1
+        elif kind == "append_doc":
+            key, html_s = op.get("key"), op.get("html")
+            docs = [n for n in _tree_nodes(spec.get("roadmap")) if n.get("doc")]
+            hit = next((n for n in docs if n.get("at") == key), None)
+            if hit is None and key:
+                canon = _canon_def_key(key, src_root)
+                hit = next((n for n in docs if canon and n.get("at") == canon), None)
+            if hit is not None and html_s:
+                op["key"] = hit["at"]  # the page hot-applies the returned op by this key
+                op["html"] = _wrap_added_block(html_s)
+                hit["doc"] = hit["doc"] + "\n" + op["html"]
                 applied += 1
         elif kind == "append_principles":
             if op.get("html"):
@@ -346,12 +369,21 @@ def cmd_serve(args):
             '2. {"op":"set_var_meta","name":"变量名","file":null,"entry":["类型","形状/范围","中文含义",null]}',
             '3. {"op":"set_func_doc","key":"相对.py路径::定义行号","summary":"中文功能说明","ret":"返回值(可选)"}',
             '4. {"op":"set_deep_dive","key":"相对.py路径::定义行号","title":"标题","subtitle":"副标题","html":"HTML内容","mode":"append或replace"}',
-            '5. {"op":"append_principles","html":"追加到全局原理章节的HTML"}',
-            '6. {"op":"append_chapter_intro","chapter_id":"ch1..chN","html":"追加到对应章节引言的HTML"}',
-            f"\n【可用文件】{', '.join(spec_meta['files'])}",
-            f"【可用章节】{', '.join(spec_meta['chapters'])}",
-            f"【当前阅读位置】{location}",
         ]
+        if spec_meta.get("docs"):
+            parts += [
+                '5. {"op":"append_doc","key":"导读树节点的位置（见下方可用设计说明）","html":"追加到该节点设计说明（嵌在代码上方）末尾的HTML"}',
+                f"\n【可用文件】{', '.join(spec_meta['files'])}",
+                f"【可用设计说明（位置(标题)）】{', '.join(spec_meta['docs'])}",
+            ]
+        else:
+            parts += [
+                '5. {"op":"append_principles","html":"追加到全局原理章节的HTML"}',
+                '6. {"op":"append_chapter_intro","chapter_id":"ch1..chN","html":"追加到对应章节引言的HTML"}',
+                f"\n【可用文件】{', '.join(spec_meta['files'])}",
+                f"【可用章节】{', '.join(spec_meta['chapters'])}",
+            ]
+        parts.append(f"【当前阅读位置】{location}")
         if context:
             parts.append(f"\n【局部上下文】\n{context[:3000]}")
         if messages:
@@ -588,6 +620,11 @@ def cmd_serve(args):
                 spec_meta = {
                     "files": book.rels,
                     "chapters": [f"{c['id']}({c['title']})" for c in (spec_obj.get("chapters") or [])],
+                    "docs": [
+                        f"{n['at']}({re.split(r'[：:]', n.get('title') or '', maxsplit=1)[0].strip()})"
+                        for n in _tree_nodes(spec_obj.get("roadmap"))
+                        if n.get("doc") and n.get("at")
+                    ],
                 }
                 prompt = build_edit_prompt(
                     body.get("location", ""),

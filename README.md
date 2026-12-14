@@ -2,7 +2,7 @@
 
 📖 **在线访问**：[codebook](https://tingqli.github.io/codebook/)
 
-将任意 Python 目录或入口文件变成**单文件离线交互式 codebook**——内嵌全部源码、架构/GEMM/Layout 矢量图解、全量函数/Closure 与变量悬浮注释、点击跳转与引用反查、行尾精注胶囊，以及本机 **Copilot CLI 实时多轮问答 + 写入电子书热更新**。
+将任意 Python 目录或入口文件变成**单文件离线交互式 codebook**——内嵌全部源码，由一棵从对外接口出发、按调用关系逐层展开的**导读树**引导阅读：设计说明（含架构/GEMM/Layout 矢量图解）嵌在它所讲的代码上方，不在主线上的函数折叠成 `⋯` 胶囊、辅助函数集中成一个目录，复杂代码段带段落注释；加上全量函数/Closure 与变量悬浮注释、点击跳转与引用反查、行尾精注胶囊，以及本机 **Copilot CLI 实时多轮问答 + 写入电子书热更新**。
 
 > 零第三方依赖（仅需 Python 3 标准库），支持跨仓库、跨主机、跨用户使用。
 
@@ -88,6 +88,12 @@ python3 skills/codebook/scripts/codebook.py index
 
 | 操作 | 效果 |
 | :--- | :--- |
+| 左侧 **🧭 导读** 树 | 从对外接口出发、按调用关系逐层展开到每个子函数；悬停看这一层的摘要，点击跳到那段代码，它的设计说明就嵌在代码上方。当前读到的节点在树中高亮，顶栏显示它的面包屑 |
+| 代码上方的**设计说明卡片** | 点标题栏收起/展开；顶栏 `▾ 设计说明` 一次收起/展开本文件的全部卡片；卡片底部「继续阅读」直达下一层，面包屑回到上一层；右上 `💬` 对这段说明提问 |
+| **悬停 / 点击** `⋯ N 行` 折叠胶囊（不在导读树上的函数、import 块） | 悬停看这个函数做什么；点击展开/收起函数体。跳到折叠里的定义时自动展开 |
+| **悬停 / 点击**段落注释（代码段上方一行橙色摘要，行尾 `La–b`） | 悬停展开全文并框出它所讲的行段，移走收回；点击固定展开 |
+| **🧰 辅助 / 公共小函数**（导读页签底部） | 同级列出值得一讲的辅助函数：悬停看说明，点击跳到它的代码并展开 |
+| **📄 N 个文件** 页签 | 按章节列出全部文件；主窗口一次只显示一个文件（按需生成）。再次打开本书时回到上次读到的位置 |
 | **鼠标悬停**函数/Closure（定义或调用处） | 显示中文功能、参数类型与含义、返回值，并同步高亮全部定义（金）与引用（蓝） |
 | **鼠标悬停**变量（全局/单次定义局部/核心 Fragment） | 显示类型、形状、精确 `赋值 = ...`、中文含义与微型 Layout SVG 图解；变量对应 spec `tv_layouts` 里的 layout 时，图由浏览器按简洁形式画出，**Shift + 点击**看完整图 |
 | **点击**调用处函数名 / 任意变量 | 自动展开目标文件并跳转到定义行（金色闪烁高亮） |
@@ -98,7 +104,7 @@ python3 skills/codebook/scripts/codebook.py index
 | **悬浮 / 点击**代码里带点状下划线的文字（spec 的 `token_refs`，如 kernarg 下标 `a["sym"]` 的 `"sym"`） | 悬浮弹出它引用的精注；点击跳到那条精注所在的行 |
 | **悬浮 / 点击**紫色 layout 胶囊（`▦ …`，spec 的 `tv_layouts`） | 悬浮：这个 thread-value layout 的简洁形式（CuTe TV `(线程,值):(步长)` / Gluon linear 各 bit 的基）；点击：按需画出 layout 图（`分层放大` / `逐元素`，同 [flydsl_block](https://github.com/tingqli/flydsl_block/tree/main/figs) 的图），✕ 或 Esc 关闭 |
 | **悬浮 / 点击**代码行尾的访存胶囊（`ld·LDS 16B`、`st·HBM 4B`…，spec 的 `access_layouts`，FlyDSL 内核） | 悬浮：这条访存指令的 TV layout（每个 lane 访问哪些字节，LDS 按一行 128 B = 32 个 bank 画）、指令条数与调用链；点击：完整的图。虚线胶囊 = 没有静态 layout（地址取决于读到的数据、所有 lane 同一地址…），悬浮说明原因 |
-| **点击**代码行左侧 **`💬`** / 章节 **`💬 对本章提问`** / **划词选中** | 原地展开多轮 Copilot 问答框；点击 **`✏️ 写入电子书`** 由 Copilot 生成修改并热更新本书（写入的精注、段落可用 🗑 逐条删除） |
+| **点击**代码行左侧 **`💬`** / 设计说明卡片的 **`💬`** / **划词选中** | 原地展开多轮 Copilot 问答框；点击 **`✏️ 写入电子书`** 由 Copilot 生成修改并热更新本书（写入的精注、段落可用 🗑 逐条删除） |
 | **手机 / 触屏**：轻点函数、变量或精注胶囊 | 第一次点显示悬浮信息框，再点同一处才执行点击动作（跳转 / 引用列表）；点别处关闭。信息框和弹出框随双指缩放一起放大缩小，始终留在屏幕内；比屏幕高时在框内上下滑动 |
 | 代码行最左侧的彩色竖条（spec 设了 `layout_files` 的书） | 颜色 = 这一行算出的值的 layout（每个 lane 持有哪个元素），同色 = 同一 layout；虚线竖条 = 跨 lane 操作（shuffle / bcast / readlane…）；**点击**行号右边的彩色圆点 ●（一类的起点）加亮这一类的整行底色并突出其竖条，再点或 Esc 取消 |
 
@@ -116,7 +122,7 @@ codebook/
 │   └── scripts/codebook.py           # 零依赖 CLI：inventory / render / serve / index
 └── books/
     └── mega_moe_gfx942/
-        ├── spec.json                 # 结构化配置（章节、精注、函数/变量说明、SVG）
+        ├── spec.json                 # 结构化配置（导读树与设计说明、段落注释、辅助函数、精注、函数/变量说明）
         └── mega_moe_gfx942_book.html # 单文件离线 HTML
 ```
 
@@ -124,4 +130,4 @@ codebook/
 
 ### English Summary
 
-**Codebook** is a zero-dependency Python 3 CLI & VS Code Agent Plugin that turns any Python codebase into a self-contained, offline interactive HTML reading book with embedded source, hover docs, Go-to-Definition, Find References, side-by-side deep dives, SVG diagrams, and live Copilot CLI Q&A + instant hot-editing (`codebook.py serve`). Browse published books online at [tingqli.github.io/codebook](https://tingqli.github.io/codebook/).
+**Codebook** is a zero-dependency Python 3 CLI & VS Code Agent Plugin that turns any Python codebase into a self-contained, offline interactive HTML reading book: a guided tree from the public entry down the call graph, design docs and diagrams embedded in the code they explain, folded helpers, block notes, hover docs, Go-to-Definition, Find References, and live Copilot CLI Q&A + instant hot-editing (`codebook.py serve`). Browse published books online at [tingqli.github.io/codebook](https://tingqli.github.io/codebook/).

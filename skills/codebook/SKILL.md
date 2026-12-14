@@ -1,6 +1,6 @@
 ---
 name: codebook
-description: Generate a self-contained, offline interactive HTML reading book ("codebook") for any Python directory or entry file. Embeds 100% of source files inline with sleek code-integrated notes, unified Chinese hover docs for every class/function/nested closure (both definition and call sites), variable hover cards (type, shape, meaning, plus inline SVG layout diagrams for key fragments/tensors/buffers), click-to-jump & find-references, side-by-side deep dives, live Copilot CLI Q&A + spec editing, and architecture/GEMM/Lens SVG diagrams. Use when the user asks to create a reading guide, interactive book, or visual walkthrough for a codebase or kernel directory.
+description: Generate a self-contained, offline interactive HTML reading book ("codebook") for any Python directory or entry file. Embeds 100% of source files, one file on the page at a time, guided by a tree that unfolds from the public entry down the call graph; each tree node's design doc (with architecture/GEMM/Lens SVG diagrams) sits in the code above the place it explains, code off the main line folds behind capsules, complex stretches carry block notes, and helpers are gathered in one list. Unified Chinese hover docs for every class/function/nested closure (definition and call sites) and variable (type, shape, meaning, layout diagrams), click-to-jump & find-references, live Copilot CLI Q&A + spec editing. Use when the user asks to create a reading guide, interactive book, or visual walkthrough for a codebase or kernel directory.
 ---
 
 # Codebook Workflow
@@ -33,14 +33,15 @@ This outputs:
 
 ## Step 2: Read Source & Design the Book
 
-Read the files in architectural order (entry/API → protocol/scheduling → core compute/logic → low-level helpers) and design:
-1. **Chapters**: Group all files into logical reading chapters (`01`, `02`, ...), ensuring **100% of files** from the inventory appear in `chapters`.
-2. **Inline SVG Diagrams**:
-   - Always include an **overview architecture SVG** (`overview_svg`).
-   - For **GPU / GEMM / kernel code**, include:
-     - Classic **inverted-L GEMM diagrams** (A on bottom-left, B on top-right, C wave/tile grid on bottom-right)
-     - **`flydsl_block` Lens-style colored grids** (magnifying tile → lane → register/fragment, plus LDS XOR-swizzle bank grids when applicable)
-   - For **general Python / systems code**, include dataflow, memory/protocol layout, or state-machine SVGs.
+Read the files from the entry point down the call graph (entry/API → its execution paths → their phases → the functions each phase calls → low-level helpers) and design:
+1. **Chapters**: Group all files into logical chapters (`01`, `02`, ...) for the file list, ensuring **100% of files** from the inventory appear in `chapters`.
+2. **The guided tree (`roadmap`)**: the reading order. Its root is the public interface users call (a class, an entry function); its children are what that runs next (execution paths, phases), and so on down to every sub-function of the main logic. A phase of a long body without a def of its own (a kernel's main flow, one step of it) is a node at its first line. Small and shared helpers stay out of the tree.
+3. **Design docs**: every tree node gets a `doc`, the design behind the code at its place, shown in the code above it. Diagrams go into the doc of the place they explain:
+   - the root's doc: an **overview architecture SVG** of the modules and paths;
+   - for **GPU / GEMM / kernel code**: classic **inverted-L GEMM diagrams** (A on bottom-left, B on top-right, C wave/tile grid on bottom-right) and **`flydsl_block` Lens-style colored grids** (magnifying tile → lane → register/fragment, plus LDS XOR-swizzle bank grids when applicable);
+   - for **general Python / systems code**: dataflow, memory/protocol layout, or state-machine SVGs.
+4. **Block notes**: long or intricate stretches of code (a loop nest, a handshake, index arithmetic) that a note per line cannot explain.
+5. **Helpers**: the small functions worth knowing (atomics, address / buffer wrappers, conversions), one note each.
 
 ## Step 3: Author `book_spec.json`
 
@@ -51,14 +52,23 @@ Write `/tmp/codebook_spec.json` (or a small generator script that emits it) matc
   "title": "深入剖析 <name>：全源码内嵌精读版",
   "badge": "100% 离线全源码精读版",
   "hero_badge": "Repo · Domain",
-  "hero_desc": "一句话总览本书覆盖范围与核心设计。",
-  "pills": ["N 源码文件全内嵌", "全部函数/Closure 定义+调用悬浮", "变量悬浮+Layout图"],
-  "overview_svg": "<div class=\"diagram-box\">...</div>",
-  "principles_title": "全局原理与核心流程",
-  "principles_html": "<h3>★.1 核心执行流程</h3><p>...</p>",
+  "hero_desc": "一句话总览本书覆盖范围与核心设计（书架页显示）。",
   "chapters": [
-    {"id": "ch1", "num": "01", "title": "章节标题", "files": ["a.py", "b.py"], "intro_html": "<p>...</p>"}
+    {"id": "ch1", "num": "01", "title": "章节标题", "files": ["a.py", "b.py"]}
   ],
+  "roadmap": [
+    {"at": "a.py::12", "title": "Api：对外接口", "doc": "<p>设计说明…</p><div class=\"diagram-box\"><svg ...>...</svg><div class=\"diagram-caption\">图 0-1：模块全景</div></div>",
+     "children": [
+       {"at": "a.py::40", "title": "fast_path：小批量路径", "doc": "<p>...</p>", "children": []},
+       {"at": "b.py::88", "title": "主流程：一次调用的三步", "doc": "<p>见 <a class=\"line-jump\" data-jump=\"b.py::95\">L95</a> ...</p>"}
+     ]}
+  ],
+  "helpers": [
+    {"at": "c.py::7", "note": "这个辅助函数做什么（一段中文）。"}
+  ],
+  "block_notes": {
+    "b.py": [{"lines": [120, 158], "title": "段落标题", "html": "<p>这一段在做什么、为什么这样写。</p>"}]
+  },
   "inline_notes": {
     "a.py": [["exact_substring_on_target_line", "短标题", "精炼中文解释（不破坏阅读连贯性）"]]
   },
@@ -90,25 +100,28 @@ Write `/tmp/codebook_spec.json` (or a small generator script that emits it) matc
   },
   "token_refs": [
     {"files": ["a.py"], "pattern": "\\b(?:a|args)\\[(?P<ref>\"(?:x|ids|out)\")\\]", "ref": "a.py:72:0"}
-  ],
-  "func_deep_dives": {
-    "a.py::42": {
-      "title": "复杂函数专栏标题",
-      "subtitle": "核心算法与流水线拆解",
-      "html": "<h4>1. 原理</h4><p>点击 <a class=\"line-jump\" data-jump=\"a.py::60\">L60</a> 联动定位左侧代码...</p>"
-    }
-  }
+  ]
 }
 ```
 
+The guided tree, the helpers and the block notes:
+- `roadmap` node: `at` is `"rel::line"`, the line of a def / class (its doc card goes above the first decorator, the node spans the def) or any other line (a phase inside a body: the card goes above that line, the node spans to the end of the def around it), or `"rel"` (the file's top); a node without `at` groups its children. `title` is `名字：一句话`: the tree shows the name in code font followed by the rest; the card shows the whole title after the breadcrumb of its ancestors and ends with links to its children (继续阅读). `doc` is HTML; a node without `doc` at a place another node documents is a cross-reference to that card (a path reached from two parents).
+- `helpers`: `at` the def line, `note` HTML; listed under 🧰 辅助 / 公共小函数, the note shown on the def's folded capsule.
+- `block_notes`: per file, `lines` `[first, last]`; a one-line summary row sits above `first`, hover expands it and boxes the range.
+- On the page every def or class the tree does not pass through (with a body of two lines or more) is folded behind a `⋯` capsule on its signature, and so is each run of three or more import lines.
+- A spec without `roadmap` (older books) shows `hero_desc`, `overview_svg` and `principles_html` as the first doc and each chapter's `intro_html` at the top of its first file; `func_deep_dives` (`{"rel::line": {title, subtitle, html}}`) still opens as a side pane.
+
 ### Quality Bar (Mandatory)
 - **100% function/closure coverage**: Every single item in `inventory.defs` (including every nested closure without an English docstring) MUST have an entry in `func_docs` with Chinese `summary` and structured `params` (`[name, type, meaning]`).
-- **Definition + call-site hover & click-to-jump**: Handled automatically by `codebook.py render` once `func_docs` is populated (clicking any function/closure or variable jumps to its definition line, auto-expands the target file, highlights the line, and pushes onto the `Alt+←` jump-back stack).
-- **Side-by-side deep-dive chapters (`func_deep_dives`)**: For the 3–6 most complex functions (e.g. persistent schedulers, K-loops, communication prep/plan), provide dedicated deep-dive walkthroughs in `func_deep_dives` with clickable `<a class="line-jump" data-jump="rel::ln">Lxx</a>` anchors; clicking the function definition or its `📖 精讲` pill opens a closable, resizable right-hand split pane alongside the code.
+- **Definition + call-site hover & click-to-jump**: Handled automatically by `codebook.py render` once `func_docs` is populated (clicking any function/closure or variable jumps to its definition line, opens its file and any fold around it, highlights the line, and pushes onto the `Alt+←` jump-back stack).
+- **The guided tree reaches every main-line function**: from the root down the call graph to each sub-function the main logic runs, nested as the calls nest. Small or shared helpers (atomics, address / buffer wrappers, conversions, one-line getters) stay out of it: a def the tree does not pass through is folded, so a tree that skips main-line code hides that code.
+- **Design docs stand on their own**: a node's `doc` says what the code at its place does and why (data flow, invariants, protocol, cost, why it cannot deadlock), so the reader understands it without opening the children; it names the children's roles, links lines with `<a class="line-jump" data-jump="rel::ln">Lln</a>` and carries the figures and tables of its level. It does not retell the code line by line: notes do that.
+- **Block notes on the hard stretches**: a stretch of 5–60 lines that per-line notes cannot explain (a loop nest, a handshake, a slice / index computation) gets a `block_notes` entry: a title and 1–3 sentences (a figure when it helps).
+- **Helpers gathered**: every helper the main line calls and every shared utility of the book's files gets a `helpers` entry with a one-paragraph Chinese `note`.
 - **Sleek inline notes**: Keep `inline_notes` concise (1–2 sentences) so they blend smoothly into the code flow.
 - **Code that links to its note (`token_refs`)**: code a note explains and that recurs over many lines (a kernel's argument subscripts `a["sym"]`, a config dict's keys) gets a rule, not a note per line: `files` (paths or globs, default all), `pattern` (a Python regex; its group `ref` is the linked text, else the whole match: link one token, e.g. the subscript string), `ref` (the note, `rel:line[:idx]` as in `[[...]]`), optional `display` / `trigger` / `click` as for ref pills. The matched text gets a dotted underline: hover shows the note, a click jumps to its line.
 - **Variable hover + Layout SVGs**: Cover core dimensions, tensors, buffers, thread coordinates, and fragments; attach compact `330px`-wide SVGs in `layout_svgs` for key fragment/vector/LDS/buffer variables.
-- **Thread-value layouts as data**: every register/lane layout the text explains (MFMA fragments and accumulators, per-lane loads) gets a `tv_layouts` entry instead of a drawn SVG, and the text cites it as `[[tv:name|label]]` (notes, intros, deep dives). The page draws it on demand: hover the ▦ pill for the concise forms, click it for the picture (layer-by-layer lens or per-element grid, as in flydsl_block's figures). A variable whose `var_meta` / `file_var_overrides` 4th field names a `tv_layouts` entry gets that layout drawn in its hover tip (Shift+click: the full picture); `layout_svgs` stays for what is not a thread-value layout (LDS maps, bit fields, buffers). An entry gives one or both forms over a power-of-two tile:
+- **Thread-value layouts as data**: every register/lane layout the text explains (MFMA fragments and accumulators, per-lane loads) gets a `tv_layouts` entry instead of a drawn SVG, and the text cites it as `[[tv:name|label]]` (notes, design docs, block notes). The page draws it on demand: hover the ▦ pill for the concise forms, click it for the picture (layer-by-layer lens or per-element grid, as in flydsl_block's figures). A variable whose `var_meta` / `file_var_overrides` 4th field names a `tv_layouts` entry gets that layout drawn in its hover tip (Shift+click: the full picture); `layout_svgs` stays for what is not a thread-value layout (LDS maps, bit fields, buffers). An entry gives one or both forms over a power-of-two tile:
   - `cute`: a CuTe TV layout `(threads,values):(strides)` with `tile` (default: one dimension of threads × values); the flat tile index is column-major, as in CuTe; `warp_size` defaults to 64;
   - `linear`: a Gluon linear layout, the coordinate each `reg` / `lane` / `warp` bit adds (XOR) over `shape`;
   - both: they must give every element the same owner, else the pill shows the error.
@@ -182,6 +195,7 @@ Confirm:
 - `Files: N/N` (all files embedded)
 - `missed: 0` (all inline note anchors matched)
 - `Defs` equals `inventory.total_defs`
+- with `roadmap`: `Roadmap: N nodes (D docs, R refs) | Helpers: H | Folds: F | Block notes: B` with no `bad:` (`--strict` fails on a place that names no def or line of the book); open the page and walk the tree: each node lands on its code with its card above it, and no main-line def stays folded
 - with `layout_files`: `Layout: N classes on M lines`, and the `.code-line` of a line computing only wave-uniform values (a `readfirstlane` result, a loop bound) carries no `data-lyl` (a missing `uniform` rule merges unrelated classes)
 - with `ext_docs`: `External: … (K zh, 0 without entry)`, K = the symbols
 - with `tv_layouts`: `TV layouts: N (M pills, K variables)` with no `unknown:` list
@@ -192,4 +206,4 @@ Tell the user the output HTML path and a one-line preview command with live mult
 ```bash
 python3 $CB serve /tmp/codebook_books --port 8080
 ```
-(A book's `spec.json` enables editing: clicking `✏️ 写入电子书` lets Copilot update it and the HTML is re-rendered automatically.)
+(A book's `spec.json` enables editing: clicking `✏️ 写入电子书` lets Copilot update it and the HTML is re-rendered automatically; asked from a design doc's `💬`, Copilot can append to that doc.)

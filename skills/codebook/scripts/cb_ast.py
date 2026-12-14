@@ -7,9 +7,11 @@ import ast
 import builtins
 import collections
 import html
+import io
 import json
 import pathlib
 import re
+import tokenize
 
 EXCLUDED_DIRS = {"__pycache__", ".git", ".venv", "venv", "build", "dist", "node_modules"}
 
@@ -190,6 +192,66 @@ def cmd_inventory(args):
 
 def slug(rel_path: str) -> str:
     return "file-" + re.sub(r"[^A-Za-z0-9_-]", "-", rel_path)
+
+
+def collect_def_spans(src_root: pathlib.Path, rels: list[str]):
+    """The line spans of every def / class and of the import blocks, for folding and for
+    placing a def's design doc. Returns (spans, imports):
+      spans: {rel: [{key, qname, kind, start, line, head, end, parent}]} in source order:
+        start the first decorator line, line the def line, head the line of the signature's
+        closing ':', end the last line, parent the key of the enclosing def / class (or None)
+      imports: {rel: [(first line, last line)]} of runs of top-level import statements
+    """
+    spans, imports = {}, {}
+    for rel in rels:
+        src = (src_root / rel).read_text(encoding="utf-8")
+        try:
+            tree = ast.parse(src)
+            toks = list(tokenize.generate_tokens(io.StringIO(src).readline))
+        except (SyntaxError, tokenize.TokenError):
+            continue
+        # the ':' closing each def / class header, by the line of its keyword
+        heads, pending, depth = {}, None, 0
+        for tok in toks:
+            if tok.type == tokenize.NAME and tok.string in ("def", "class") and pending is None:
+                pending, depth = tok.start[0], 0
+            elif tok.type == tokenize.OP and pending is not None:
+                if tok.string in "([{":
+                    depth += 1
+                elif tok.string in ")]}":
+                    depth -= 1
+                elif tok.string == ":" and depth == 0:
+                    heads[pending] = tok.start[0]
+                    pending = None
+        out = []
+
+        def walk(node, prefix, parent):
+            for ch in ast.iter_child_nodes(node):
+                if isinstance(ch, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                    qname = f"{prefix}.{ch.name}" if prefix else ch.name
+                    key = f"{rel}::{ch.lineno}"
+                    kind = "class" if isinstance(ch, ast.ClassDef) else ("closure" if prefix else "def")
+                    start = min([ch.lineno] + [d.lineno for d in ch.decorator_list])
+                    out.append({
+                        "key": key, "qname": qname, "kind": kind, "start": start, "line": ch.lineno,
+                        "head": heads.get(ch.lineno, ch.lineno), "end": ch.end_lineno, "parent": parent,
+                    })
+                    walk(ch, qname, key)
+                else:
+                    walk(ch, prefix, parent)
+
+        walk(tree, "", None)
+        spans[rel] = out
+        runs, prev = [], None
+        for stmt in tree.body:
+            if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                if isinstance(prev, (ast.Import, ast.ImportFrom)):
+                    runs[-1][1] = stmt.end_lineno
+                else:
+                    runs.append([stmt.lineno, stmt.end_lineno])
+            prev = stmt
+        imports[rel] = [tuple(r) for r in runs]
+    return spans, imports
 
 
 def collect_var_defs(src_root: pathlib.Path, rels: list[str]):
@@ -522,6 +584,21 @@ def collect_single_def_locals(src_root: pathlib.Path, rels: list[str]) -> dict:
 def extract_sources_from_html(html_path: pathlib.Path, dst_dir: pathlib.Path) -> list[str]:
     """Recover embedded Python source files from an existing codebook HTML into dst_dir."""
     text = html_path.read_text(encoding="utf-8")
+    root = dst_dir.resolve()
+    # books rendered with one file at a time on the page carry the sources verbatim
+    sm = re.search(r'<script type="application/json" id="cb-sources">(.*?)</script>', text, re.S)
+    if sm:
+        rels = []
+        for rel, src in json.loads(sm.group(1)).items():
+            out_f = (root / rel).resolve()
+            if not out_f.is_relative_to(root):
+                continue  # a crafted path must never write outside dst_dir
+            out_f.parent.mkdir(parents=True, exist_ok=True)
+            out_f.write_text(src, encoding="utf-8")
+            rels.append(rel)
+        if not rels:
+            raise SystemExit(f"No embedded sources found in HTML: {html_path}")
+        return sorted(rels)
     cell_re = re.compile(
         r'<details class="src-cell"[^>]*>.*?<span class="src-path">📄 ([^<]+)</span>'
         r'.*?<div class="src-body">(.*?)</div>\s*</details>',
@@ -532,7 +609,6 @@ def extract_sources_from_html(html_path: pathlib.Path, dst_dir: pathlib.Path) ->
     deep_pill_re = re.compile(r'<span class="deep-pill"[^>]*>.*?</span>')
     tag_re = re.compile(r'<[^>]+>')
     rels = []
-    root = dst_dir.resolve()
     for cm in cell_re.finditer(text):
         rel = html.unescape(cm.group(1)).strip()
         out_f = (root / rel).resolve()
