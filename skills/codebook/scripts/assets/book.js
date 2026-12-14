@@ -373,6 +373,12 @@
       const loc = el.dataset.refLoc, nid = NOTE_BY_LOC[loc] || NOTE_BY_LOC[loc + ":0"];
       if (nid) el.dataset.refNote = nid;
     });
+    // a def's design card: how many uses its 🔍 lists
+    sec.querySelectorAll(".doc-refs[data-f]").forEach(el => {
+      const n = (FUNC_REFS[el.dataset.f] || []).length;
+      el.textContent = `🔍 ${n}`;
+      el.title = `全部 ${n} 处引用 / 调用位置`;
+    });
     initAddedBlocks(sec);
   }
   const tip = document.getElementById("var-tooltip");
@@ -444,6 +450,14 @@
     }
     const fkey = tok.dataset.f, info = FUNC_DOCS[fkey];
     if (!info) return false;
+    const isDefTok = tok.classList.contains("fdef") || tok.classList.contains("fdoc-pin");
+    // at the definition, the open design card above it is the function's doc: no tip
+    const sec = isDefTok && tok.closest(".file-view");
+    const cardRow = sec && sec.querySelector(`.doc-row[data-f="${CSS.escape(fkey)}"]`);
+    if (cardRow && !cardRow.querySelector(".doc-card.collapsed")) {
+      tip.style.display = "none";
+      return false;
+    }
     const [rel, ln] = fkey.split("::");
     tip.className = "func-tip";
     let h = `<div class="vt-head"><span class="vt-name">${escHtml(info.qname)}</span><span class="vt-badge">${escHtml(info.kind || "def")}</span><span class="vt-badge vt-shape">${escHtml(rel)}:L${ln}</span></div><div class="vt-desc">${escHtml(info.summary)}</div>`;
@@ -451,7 +465,6 @@
       h += `<div class="ft-params">` + info.params.map(([pn, pt, pd]) => `<div class="ft-param-row"><span class="ft-pname">${escHtml(pn)}</span><span class="ft-ptype">${escHtml(pt)}</span><span class="ft-pdesc">${escHtml(pd)}</span></div>`).join("") + `</div>`;
     }
     if (info.ret) h += `<div class="ft-ret">→ 返回: ${escHtml(info.ret)}</div>`;
-    const isDefTok = tok.classList.contains("fdef") || tok.classList.contains("fdoc-pin");
     const refCnt = (FUNC_REFS[fkey] || []).length;
     if (isDefTok) {
       h += `<div class="vt-jump-hint" style="color:#d2a8ff;">🔍 ${tapWord()}查看全部 ${refCnt} 处引用/调用位置` + (SHORT_NOTES["d::" + fkey] ? ` · 悬浮/点击行尾精注胶囊展开` : "") + `</div>`;
@@ -798,7 +811,7 @@
       handleNotePillClick(npill);
       return;
     }
-    const fdefTok = e.target.closest && e.target.closest(".ftok.fdef[data-f], .fdoc-pin[data-f]");
+    const fdefTok = e.target.closest && e.target.closest(".ftok.fdef[data-f], .fdoc-pin[data-f], .doc-refs[data-f]");
     if (fdefTok) { e.preventDefault(); e.stopPropagation(); openRefsPop(fdefTok.dataset.f, fdefTok, e); return; }
     const xtok = e.target.closest && e.target.closest(".xtok[data-x]");
     if (xtok) { e.preventDefault(); e.stopPropagation(); openRefsPop("x::" + xtok.dataset.x, xtok, e); return; }

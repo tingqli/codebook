@@ -605,14 +605,34 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             f'<a class="doc-go" data-goto-node="{k}">{html.escape(short_title(node_by_id[k]["title"]))}</a>'
             for k in n["kids"]
         )
+        # the card of a def is also its reference (what its tip shows elsewhere): its parameters and
+        # return value, folded under their names, and its uses
+        fkey = n["at"] if n["at"] in func_docs else ""
+        fd = func_docs.get(fkey) or {}
+        params = [(list(p) + ["", "", ""])[:3] for p in fd.get("params") or []]
+        sig = ""
+        if params or fd.get("ret"):
+            rows = "".join(
+                f'<div class="ft-param-row"><span class="ft-pname">{html.escape(str(pn))}</span>'
+                f'<span class="ft-ptype">{html.escape(str(pt))}</span><span class="ft-pdesc">{html.escape(str(pd))}</span></div>'
+                for pn, pt, pd in params
+            )
+            ret = f'<div class="ft-ret">→ 返回: {html.escape(str(fd["ret"]))}</div>' if fd.get("ret") else ""
+            sig = (
+                f'<details class="doc-sig"><summary><span class="doc-sig-k">{f"参数 {len(params)}" if params else "返回值"}</span>'
+                f'<span class="doc-sig-names">{html.escape(" · ".join(str(p[0]) for p in params))}</span></summary>'
+                + (f'<div class="ft-params">{rows}</div>' if rows else "") + f"{ret}</details>"
+            )
+        refs = f'<a class="doc-refs" data-f="{html.escape(fkey)}" title="全部引用 / 调用位置">🔍</a>' if fkey else ""
         stats["docs"] += 1
         return (
-            f'<div class="doc-row" id="doc-{n["id"]}" data-node="{n["id"]}">{gutter(rel_path)}<span class="ind">{" " * indent}</span>'
+            f'<div class="doc-row" id="doc-{n["id"]}" data-node="{n["id"]}"' + (f' data-f="{html.escape(fkey)}"' if fkey else "") + ">"
+            f'{gutter(rel_path)}<span class="ind">{" " * indent}</span>'
             f'<div class="doc-card"><div class="doc-head" title="点击收起 / 展开这段设计说明">'
             f'<span class="doc-caret"></span><span class="doc-crumbs">{" › ".join(crumbs)}{" › " if crumbs else ""}</span>'
-            f'<span class="doc-title">{html.escape(n["title"])}</span>'
+            f'<span class="doc-title">{html.escape(n["title"])}</span>{refs}'
             f'<button class="doc-ask" data-ask-doc="{n["id"]}" title="对这段设计说明提问">💬</button></div>'
-            f'<div class="doc-body">{defer("D" + n["id"], n["doc"])}</div>'
+            f'<div class="doc-body">{defer("D" + n["id"], n["doc"])}</div>{sig}'
             + (f'<div class="doc-next"><span class="doc-next-k">继续阅读</span>{nxt}</div>' if nxt else "")
             + "</div></div>"
         )

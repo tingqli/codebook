@@ -657,7 +657,19 @@
   .doc-ask { flex: none; border: none; background: none; cursor: pointer; opacity: 0.35; font-size: 12px; padding: 0 2px; }
   .doc-head:hover .doc-ask { opacity: 0.9; }
   .doc-body { padding: 8px 16px 10px; overflow-x: auto; }
-  .doc-card.collapsed .doc-body, .doc-card.collapsed .doc-next { display: none; }
+  .doc-card.collapsed .doc-body, .doc-card.collapsed .doc-next, .doc-card.collapsed .doc-sig { display: none; }
+  /* a def's card is also its reference: parameters and return value folded under their names (the
+     tip's content; no tip at the definition while the card is open), its uses behind 🔍 */
+  .doc-sig { margin: -2px 16px 9px; font-size: 12.2px; }
+  .doc-sig > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; list-style: none; color: #8b949e; user-select: none; }
+  .doc-sig > summary::-webkit-details-marker { display: none; }
+  .doc-sig > summary::before { content: "▸"; color: #58a6ff; font-size: 10px; }
+  .doc-sig[open] > summary::before { content: "▾"; }
+  .doc-sig-k { flex: none; color: #79c0ff; font-weight: 600; }
+  .doc-sig-names { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); font-size: 11.5px; }
+  .doc-sig[open] .doc-sig-names { visibility: hidden; }
+  .doc-refs { flex: none; color: #8b949e; font-size: 11.5px; text-decoration: none; cursor: pointer; opacity: 0.75; white-space: nowrap; }
+  .doc-refs:hover { color: #d2a8ff; opacity: 1; }
   .doc-card.collapsed .doc-head { border-bottom: none; }
   .doc-body > :first-child { margin-top: 2px; }
   .doc-body > :last-child { margin-bottom: 2px; }
