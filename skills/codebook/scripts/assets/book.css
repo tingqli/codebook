@@ -686,21 +686,29 @@
   .doc-next-k { color: #8b949e; margin-right: 2px; }
   .doc-go { padding: 0 8px; border-radius: 999px; border: 1px solid #30415d; background: #162133; color: #9ecbff; font-family: var(--font-mono); font-size: 11.8px; text-decoration: none; cursor: pointer; }
   .doc-go:hover { border-color: #58a6ff; background: #1f6feb; color: #ffffff; }
-  /* Block notes: the whole note above the lines it describes; hovered (or clicked: pinned) it tints
-     those lines from the leftmost code column of the range (.bn-hl, --bn-x) */
+  /* Block notes: the whole note above the lines it describes, in quiet colors, and a line down its
+     right side (.bn-range, --bn-h from book.js) to the last of those lines; hovered, it tints them
+     between the leftmost code column of the range and that line (.bn-hl, --bn-x / --bn-r) */
   .bn-row { margin: 4px 0; }
-  .bn-card { flex: 1; min-width: 0; max-width: 980px; border-radius: 5px; font-family: var(--font-sans); background: #1a1612; border: 1px solid rgba(240, 136, 62, 0.35); }
-  .bn-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; padding: 2px 12px 0; color: #b1bac4; font-size: 11.8px; line-height: 1.6; cursor: pointer; user-select: none; }
-  .bn-title { flex: 0 1 auto; color: #d29a5c; font-weight: 600; }
-  .bn-span { flex: none; font-family: var(--font-mono); font-size: 10.5px; color: #545d68; }
-  .bn-body { padding: 2px 12px 6px; color: #d0d7de; font-size: 12.8px; line-height: 1.62; }
-  .bn-row.hl .bn-card { border-color: rgba(240, 136, 62, 0.7); }
-  .bn-row.pinned .bn-title::before { content: "📌 "; }
+  .bn-card {
+    position: relative; flex: 1; min-width: 0; max-width: 980px; border-radius: 4px 0 0 4px; font-family: var(--font-sans);
+    background: rgba(110, 118, 129, 0.06); border: 1px solid rgba(110, 118, 129, 0.16); border-right: 2px solid rgba(210, 153, 34, 0.32);
+  }
+  .bn-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; padding: 2px 12px 0; color: #8b949e; font-size: 11.8px; line-height: 1.6; }
+  .bn-title { flex: 0 1 auto; color: #a08868; font-weight: 600; }
+  .bn-span { flex: none; font-family: var(--font-mono); font-size: 10.5px; color: #484f58; }
+  .bn-body { padding: 2px 12px 6px; color: #9da7b3; font-size: 12.8px; line-height: 1.62; }
+  .bn-range {
+    position: absolute; z-index: 1; right: -2px; top: 100%; width: 7px; height: var(--bn-h, 0px); pointer-events: none;
+    border-right: 2px solid rgba(210, 153, 34, 0.32); border-bottom: 2px solid rgba(210, 153, 34, 0.32);
+  }
+  .bn-row.hl .bn-card, .bn-row.hl .bn-range { border-right-color: rgba(210, 153, 34, 0.6); }
+  .bn-row.hl .bn-range { border-bottom-color: rgba(210, 153, 34, 0.6); }
   .bn-body p { margin: 4px 0; }
   .bn-body ul, .bn-body ol { margin: 4px 0 6px; padding-left: 20px; }
-  .bn-body code { background: #2a2118; border: 1px solid #4d3a26; color: #ffd8a8; padding: 0 4px; border-radius: 3px; font-size: 0.9em; }
+  .bn-body code { background: rgba(110, 118, 129, 0.12); border: 1px solid rgba(110, 118, 129, 0.22); color: #b9c2cc; padding: 0 4px; border-radius: 3px; font-size: 0.9em; }
   .bn-body svg { display: block; max-width: 100%; height: auto; margin: 8px 0; }
-  .code-line.bn-hl { background: linear-gradient(90deg, transparent var(--bn-x, 0px), rgba(240, 136, 62, 0.12) var(--bn-x, 0px)); }
+  .code-line.bn-hl { background: linear-gradient(90deg, transparent var(--bn-x, 0px), rgba(210, 153, 34, 0.08) var(--bn-x, 0px), rgba(210, 153, 34, 0.08) var(--bn-r, 100%), transparent var(--bn-r, 100%)); }
   /* Folds: a def / class off the guided tree (and runs of imports) shows its signature, its body
      behind the capsule at the end of it */
   .fold { display: none; }

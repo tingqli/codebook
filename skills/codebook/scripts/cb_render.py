@@ -625,9 +625,9 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         return (
             f'<div class="bn-row" data-bn="{html.escape(rel_path)}#{i}" data-from="{a}" data-to="{b}" data-ind="{ind}">'
             f'{gutter(rel_path)}<span class="ind">{" " * min(ind, 16)}</span><div class="bn-card">'
-            f'<div class="bn-head" title="点击固定 / 取消所讲代码行的加亮"><span class="bn-title">{html.escape(title)}</span>'
+            f'<div class="bn-head"><span class="bn-title">{html.escape(title)}</span>'
             f'<span class="bn-span">L{a}–{b}</span></div>'
-            f'<div class="bn-body">{defer(f"B{rel_path}#{i}", body)}</div></div></div>'
+            f'<div class="bn-body">{defer(f"B{rel_path}#{i}", body)}</div><span class="bn-range"></span></div></div>'
         )
 
     def fold_pill(rel_path, f):

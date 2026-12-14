@@ -138,6 +138,7 @@
     viewsEl.appendChild(sec);
     views[rel] = sec;
     initFileView(sec, rel);
+    if (bnRangeObs) bnRangeObs.observe(sec.querySelector(".src-body"));
     return sec;
   }
   // Show file rel (keepScroll: the caller scrolls) -> its section
@@ -2826,44 +2827,59 @@
     scrollToRow(lineEl, same);
     flashLine(lineEl);
   }
-  // Block notes: a hovered or pinned note tints the lines it describes, from the leftmost code
-  // column of the range (data-ind) to the right
+  // Block notes: a hovered note tints the lines it describes, from the leftmost code column of the
+  // range (data-ind) to its right edge, where its range line runs
   function refreshBlockHl(sec) {
     if (!sec) return;
     sec.querySelectorAll(".bn-hl").forEach(el => el.classList.remove("bn-hl"));
     // every line of a file has the same gutter; line 1 is never folded away
     const l1 = sec.querySelector(".code-line"), lc = l1 && l1.querySelector(".lc");
-    const gutter = lc ? lc.getBoundingClientRect().left - l1.getBoundingClientRect().left : 0;
+    const x0 = l1 ? l1.getBoundingClientRect().left : 0;
+    const gutter = lc ? lc.getBoundingClientRect().left - x0 : 0;
     sec.querySelectorAll(".bn-row.hl").forEach(row => {
       const a = +row.dataset.from, b = +row.dataset.to;
+      const right = row.querySelector(".bn-card").getBoundingClientRect().right - x0;
       for (let i = a; i <= b; i++) {
         const el = document.getElementById(`L-${sec.id}-${i}`);
         if (!el) continue;
         el.style.setProperty("--bn-x", `calc(${gutter}px + ${+row.dataset.ind || 0}ch)`);
+        el.style.setProperty("--bn-r", right + "px");
         el.classList.add("bn-hl");
       }
     });
   }
-  function setBlockNote(row, on, pinned) {
+  function setBlockNote(row, on) {
     row.classList.toggle("hl", on);
-    row.classList.toggle("pinned", on && !!pinned);
     refreshBlockHl(row.closest(".file-view"));
   }
   document.addEventListener("mouseover", e => {
     if (touchInput || !e.target.closest) return;
     const row = e.target.closest(".bn-row");
-    if (row && !row.classList.contains("hl")) setBlockNote(row, true, false);
+    if (row && !row.classList.contains("hl")) setBlockNote(row, true);
   });
   document.addEventListener("mouseout", e => {
     if (touchInput || !e.target.closest) return;
     const row = e.target.closest(".bn-row");
-    if (!row || (e.relatedTarget && row.contains(e.relatedTarget))) return;
-    if (!row.classList.contains("pinned")) setBlockNote(row, false);
+    if (row && !(e.relatedTarget && row.contains(e.relatedTarget))) setBlockNote(row, false);
   });
-  document.addEventListener("keydown", e => {
-    if (e.key !== "Escape" || !curRel || !views[curRel]) return;
-    views[curRel].querySelectorAll(".bn-row.hl").forEach(row => setBlockNote(row, false));
-  });
+  // A line down a note's right side (.bn-range) reaches the bottom of the last line it covers that
+  // is on the page (in a closed fold: the fold's head), measured again whenever the code changes
+  // height (folds, notes, Q&A boxes, wrapping)
+  function layoutBlockRanges(sec) {
+    sec.querySelectorAll(".bn-row").forEach(row => {
+      const card = row.querySelector(".bn-card");
+      let end = null;
+      for (let i = +row.dataset.to; i >= +row.dataset.from && !end; i--) {
+        const el = document.getElementById(`L-${sec.id}-${i}`);
+        if (el && el.offsetParent !== null) end = el;
+      }
+      const h = end ? end.getBoundingClientRect().bottom - card.getBoundingClientRect().bottom : 0;
+      row.style.setProperty("--bn-h", Math.max(0, Math.round(h)) + "px");
+    });
+  }
+  const bnRangeObs = window.ResizeObserver
+    ? new ResizeObserver(entries => entries.forEach(en => layoutBlockRanges(en.target.closest(".file-view"))))
+    : null;
   function setDocsCollapsed(sec, collapsed) {
     sec.querySelectorAll(".doc-card").forEach(c => c.classList.toggle("collapsed", collapsed));
     document.getElementById("bar-docs").textContent = collapsed ? "▸ 设计说明" : "▾ 设计说明";
@@ -2914,13 +2930,6 @@
     const dh = t.closest(".doc-head");
     if (dh && !t.closest("a, button")) {
       dh.closest(".doc-card").classList.toggle("collapsed");
-      return;
-    }
-    const bh = t.closest(".bn-head");
-    if (bh) {
-      // pin / unpin the tint; unpinned it stays while the mouse is on the note
-      const row = bh.closest(".bn-row"), pin = !row.classList.contains("pinned");
-      setBlockNote(row, pin || !touchInput, pin);
       return;
     }
     if (t.closest("#bar-docs") && views[curRel]) {
