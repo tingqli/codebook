@@ -660,7 +660,7 @@
   .doc-card.collapsed .doc-body, .doc-card.collapsed .doc-next, .doc-card.collapsed .doc-sig { display: none; }
   /* a def's card is also its reference: parameters and return value folded under their names (the
      tip's content; no tip at the definition while the card is open), its uses behind 🔍 */
-  .doc-sig { margin: -2px 16px 9px; font-size: 12.2px; }
+  .doc-sig { margin: 8px 16px 0; padding-bottom: 6px; border-bottom: 1px dashed #1f2a3a; font-size: 12.2px; }
   .doc-sig > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; list-style: none; color: #8b949e; user-select: none; }
   .doc-sig > summary::-webkit-details-marker { display: none; }
   .doc-sig > summary::before { content: "▸"; color: #58a6ff; font-size: 10px; }
@@ -695,26 +695,46 @@
   .doc-body .callout.warn { background: rgba(210, 153, 34, 0.1); }
   .doc-body .note { margin: 8px 0; padding: 6px 12px; border-left: 2px solid #3fb950; background: rgba(46, 160, 67, 0.07); border-radius: 0 6px 6px 0; font-size: 12.8px; }
   /* Formulas (KaTeX) and algorithm blocks (book.js renderAlgos): a paper's algorithm box (rules
-     above and below, the caption under the top one), numbered lines, a guide line per level */
+     above and below; under the top one the caption and a legend of where its symbols live). A
+     line is its comment (left part, set toward the statement), its number and the statement
+     (right part, a guide line per level); a phone stacks the comment under the statement */
   .doc-body .katex, .bn-body .katex { font-size: 1.08em; }
   .algo { margin: 10px 0 12px; border-top: 2px solid #8b949e; border-bottom: 2px solid #8b949e; font-size: 13px; line-height: 1.8; }
-  .algo-cap { padding: 2px 4px 3px; border-bottom: 1px solid #6e7681; color: #e6edf3; }
+  .algo-cap { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 2px 4px 3px; border-bottom: 1px solid #6e7681; color: #e6edf3; }
+  .al-legend { margin-left: auto; display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 11px; }
+  .al-key::before { content: "\25A0  "; }
   .algo-body { padding: 4px 0 6px; }
-  .al-ln { position: relative; display: flex; align-items: baseline; }
-  .al-ln::before {
-    content: ""; position: absolute; top: 0; bottom: 0; left: 38px; width: calc(var(--d, 0) * 18px); pointer-events: none;
+  .al-ln { display: grid; grid-template-columns: minmax(0, 2fr) 34px minmax(0, 3fr); align-items: baseline; }
+  .al-cm { padding-right: 10px; text-align: right; color: #8b949e; font-size: 12.2px; }
+  .al-cm:not(:empty)::after { content: " \25B7"; color: #6e7681; }
+  .al-no { align-self: stretch; padding-right: 8px; border-left: 1px solid rgba(110, 118, 129, 0.35); text-align: right; color: #6e7681; font-family: var(--font-mono); font-size: 11px; line-height: calc(13px * 1.8); }
+  .al-tx { position: relative; min-width: 0; padding-left: calc(var(--d, 0) * 18px); }
+  .al-tx::before {
+    content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: calc(var(--d, 0) * 18px); pointer-events: none;
     background: repeating-linear-gradient(90deg, rgba(139, 148, 158, 0.32) 0 1px, transparent 1px 18px);
   }
-  .al-no { flex: none; width: 26px; text-align: right; color: #6e7681; font-family: var(--font-mono); font-size: 11px; }
-  /* the statement wraps beside its number; the comment goes under it when both do not fit */
-  .al-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; margin-left: calc(8px + var(--d, 0) * 18px); }
-  .al-tx { flex: 0 1 auto; min-width: 0; }
-  .al-tx > b, .algo-cap > b { color: #e6edf3; }
-  .al-cm { margin-left: auto; padding-left: 14px; color: #8b949e; font-size: 12.2px; }
+  .al-tx > b, .algo-cap b { color: #e6edf3; }
   .al-proc { font-variant: small-caps; letter-spacing: 0.03em; color: #d2a8ff; }
   .algo .katex { font-size: 1.04em; }
-  /* the symbols an algorithm uses: symbol, meaning, its name in the code */
-  .notation td:first-child, .notation td:last-child { white-space: nowrap; }
+  @media (max-width: 760px) {
+    .al-ln { grid-template-columns: 26px minmax(0, 1fr); }
+    .al-no { grid-area: 1 / 1; border-left: none; padding-right: 6px; }
+    .al-tx { grid-area: 1 / 2; }
+    .al-cm { grid-area: 2 / 2; padding: 0 0 2px calc(var(--d, 0) * 18px); text-align: left; font-size: 11.5px; }
+    .al-cm:empty { display: none; }
+    .al-cm:not(:empty)::after { content: none; }
+    .al-cm:not(:empty)::before { content: "\25B7  "; color: #6e7681; }
+  }
+  /* Where a symbol of a formula lives (spec symbols, \v{id}); hovered or tapped: its tip */
+  .ms-hbm { color: #79c0ff; }
+  .ms-lds { color: #e3b341; }
+  .ms-vgpr { color: #7ee787; }
+  .ms-sgpr { color: #ff9bce; }
+  [data-sym] { cursor: help; }
+  .katex [data-sym]:hover, .al-proc[data-sym]:hover { background: rgba(110, 118, 129, 0.3); border-radius: 2px; }
+  #var-tooltip.sym-tip { border-color: #6e7681; }
+  .sym-space { background: transparent; border-color: currentColor; }
+  .sym-type { margin-bottom: 4px; font-family: var(--font-mono); font-size: 11.5px; color: #a5d6ff; }
   .doc-next { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 7px 12px 9px; border-top: 1px dashed #1f2a3a; font-size: 12px; }
   .doc-next-k { color: #8b949e; margin-right: 2px; }
   .doc-go { padding: 0 8px; border-radius: 999px; border: 1px solid #30415d; background: #162133; color: #9ecbff; font-family: var(--font-mono); font-size: 11.8px; text-decoration: none; cursor: pointer; }

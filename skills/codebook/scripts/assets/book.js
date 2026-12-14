@@ -19,6 +19,10 @@
   const TREE = __TREE_JSON__;
   // The helpers' list (spec helpers): at, name, note
   const HELPERS = __HELPERS_JSON__;
+  // The symbols formulas and algorithms write as \v{id} (spec symbols): id -> {tex, space (hbm /
+  // lds / vgpr / sgpr / const / proc), type, shape, desc, code}
+  const SYMS = __SYMBOLS_JSON__;
+  const SPACES = { hbm: "HBM", lds: "LDS", vgpr: "VGPR 寄存器", sgpr: "SGPR 标量", const: "常量", proc: "过程" };
   const root = document.documentElement;
   // the theme follows the OS setting, live (light pages dim around big code cells: initCodeDim)
   const darkOs = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
@@ -369,12 +373,21 @@
   // (a \For or \If with a statement after its condition is one line; % starts a comment line).
   // In a line: $…$ math, \Call{Name}{args} a procedure, \code{…} a name of the code. Drawn
   // numbered, keywords in bold, a guide line per level.
-  // \Call{Name}{args} inside a formula: an upright name
+  // \Call{Name}{args} inside a formula: an upright name. \v{id}: symbol id of SYMS, in the color of
+  // where it lives, with its tip (KaTeX \htmlData / \htmlClass, trusted for these two only)
   const TEX_MACROS = { "\\Call": "\\operatorname{#1}(#2)" };
+  const TEX_TRUST = c => c.command === "\\htmlData" || c.command === "\\htmlClass";
+  const TEX_STRICT = code => (code === "htmlExtension" ? "ignore" : "warn");
+  function symTex(src) {
+    return src.replace(/\\v\{([^{}]+)\}/g, (m, id) => {
+      const s = SYMS[id];
+      return s ? `{\\htmlData{sym=${id}}{\\htmlClass{ms-${s.space || "const"}}{${s.tex || id}}}}` : `\\mathrm{${id.replace(/_/g, "\\_")}}`;
+    });
+  }
   function tex(src, display) {
     if (!window.katex) return escHtml(src);
     try {
-      return katex.renderToString(src, { displayMode: display, throwOnError: false, macros: { ...TEX_MACROS } });
+      return katex.renderToString(symTex(src), { displayMode: display, throwOnError: false, macros: { ...TEX_MACROS }, trust: TEX_TRUST, strict: TEX_STRICT });
     } catch (_) {
       return escHtml(src);
     }
@@ -420,7 +433,7 @@
         i = j + 1;
       } else if (t.startsWith("\\Call{", i)) {
         const [name, e1] = braceArg(t, i + 5), [args, e2] = braceArg(t, e1);
-        out += `<span class="al-proc">${escHtml(name)}</span>(${algText(args)})`;
+        out += `<span class="al-proc"${SYMS[name] ? ` data-sym="${escHtml(name)}"` : ""}>${escHtml(name)}</span>(${algText(args)})`;
         i = e2;
       } else if (t.startsWith("\\code{", i)) {
         const [c, e] = braceArg(t, i + 5);
@@ -439,9 +452,10 @@
     root.querySelectorAll("pre.algo").forEach(pre => {
       let depth = 0, no = 0, body = "";
       const b = k => `<b>${k}</b>`;
+      // a line: its comment (left, toward the statement), its number, the statement
       const row = (html, cm, numbered) => {
-        body += `<div class="al-ln" style="--d:${depth}"><span class="al-no">${numbered ? ++no + ":" : ""}</span>`
-          + `<span class="al-main"><span class="al-tx">${html}</span>` + (cm ? `<span class="al-cm">▷ ${algText(cm)}</span>` : "") + "</span></div>";
+        body += `<div class="al-ln" style="--d:${depth}"><span class="al-cm">${cm ? algText(cm) : ""}</span>`
+          + `<span class="al-no">${numbered ? ++no + ":" : ""}</span><span class="al-tx">${html}</span></div>`;
       };
       for (const raw of pre.textContent.split("\n")) {
         let s = raw.trim(), cm = "";
@@ -481,7 +495,12 @@
       const box = document.createElement("div");
       box.className = "algo";
       const title = pre.getAttribute("title");
-      box.innerHTML = `<div class="algo-cap"><b>Algorithm</b>${title ? " " + algText(title) : ""}</div><div class="algo-body">${body}</div>`;
+      // where its symbols live, as a legend in the caption
+      const used = new Set();
+      for (const m of pre.textContent.matchAll(/\\v\{([^{}]+)\}/g)) if (SYMS[m[1]]) used.add(SYMS[m[1]].space || "const");
+      const legend = ["hbm", "lds", "vgpr", "sgpr"].filter(k => used.has(k)).map(k => `<span class="al-key ms-${k}">${SPACES[k]}</span>`).join("");
+      box.innerHTML = `<div class="algo-cap"><span><b>Algorithm</b>${title ? " " + algText(title) : ""}</span>`
+        + (legend ? `<span class="al-legend">${legend}</span>` : "") + `</div><div class="algo-body">${body}</div>`;
       pre.replaceWith(box);
     });
   }
@@ -605,6 +624,24 @@
   }
   // External names (.xtok[data-x]: an import path): the tip has the summary, the click opens
   // the whole docstring, the code and the uses (openRefsPop "x::" + path)
+  // A symbol of a formula or an algorithm ([data-sym]: \v{id}, \Call{Name}): what it is, where it
+  // lives, its type and shape, its name in the code
+  function showSymTip(el) {
+    const id = el.dataset.sym, s = SYMS[id];
+    if (!s) return false;
+    const space = s.space || "const";
+    tip.className = "sym-tip";
+    let h = `<div class="vt-head"><span class="vt-name ms-${space}">${s.tex ? tex(s.tex, false) : `<span class="al-proc">${escHtml(id)}</span>`}</span>`
+      + `<span class="vt-badge sym-space ms-${space}">${SPACES[space] || escHtml(space)}</span>`
+      + (s.code ? `<span class="vt-badge vt-shape">${escHtml(s.code)}</span>` : "") + "</div>";
+    const ts = [s.type, s.shape].filter(Boolean).map(algText);
+    if (ts.length) h += `<div class="sym-type">${ts.join(" · ")}</div>`;
+    if (s.desc) h += `<div class="vt-desc">${algText(s.desc)}</div>`;
+    tip.innerHTML = h;
+    tip.style.display = "block";
+    placeTip(el);
+    return true;
+  }
   function extHead(key, info) {
     return `<div class="vt-head"><span class="vt-name">${escHtml(key).replace(/\./g, ".<wbr>")}</span><span class="vt-badge">${escHtml(info.kind || "外部")}</span>`
       + (info.op ? `<span class="vt-badge vt-shape">${escHtml(info.op)}</span>` : "") + `</div>`
@@ -1837,6 +1874,12 @@
       if (quiet) { tip.style.display = "none"; return false; }
       return showNavTip(nav);
     }
+    const sym = target.closest("[data-sym]");
+    if (sym) {
+      activeTok = sym;
+      if (quiet) { tip.style.display = "none"; return false; }
+      return showSymTip(sym);
+    }
     const xtok = target.closest(".xtok");
     if (xtok) {
       activeTok = xtok;
@@ -1963,7 +2006,7 @@
       hideHoverNoteBox();
     }
     if (refsPop.style.display === "block" && !refsPop.contains(t)) closeRefsPop();
-    const el = e.isPrimary && t.closest(".ftok, .vtok, .xtok, .tv-pill[data-tv], .jtok[data-def], .ref-pill[data-ref-note], .note-pill[data-note]:not(.title-only)");
+    const el = e.isPrimary && t.closest(".ftok, .vtok, .xtok, [data-sym], .tv-pill[data-tv], .jtok[data-def], .ref-pill[data-ref-note], .note-pill[data-note]:not(.title-only)");
     if (el) tapDown = { el, t, x: e.clientX, y: e.clientY };
   }, true);
   document.addEventListener("pointercancel", () => { tapDown = null; }, true);

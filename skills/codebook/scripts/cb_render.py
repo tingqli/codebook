@@ -644,8 +644,11 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 for pn, pt, pd in params
             )
             ret = f'<div class="ft-ret">→ 返回: {html.escape(str(fd["ret"]))}</div>' if fd.get("ret") else ""
+            # first in the card, open when an algorithm below names them
+            opened = " open" if '<pre class="algo"' in n["doc"] else ""
             sig = (
-                f'<details class="doc-sig"><summary><span class="doc-sig-k">{f"参数 {len(params)}" if params else "返回值"}</span>'
+                f'<details class="doc-sig"{opened}>'
+                f'<summary><span class="doc-sig-k">{f"参数 {len(params)}" if params else "返回值"}</span>'
                 f'<span class="doc-sig-names">{html.escape(" · ".join(str(p[0]) for p in params))}</span></summary>'
                 + (f'<div class="ft-params">{rows}</div>' if rows else "") + f"{ret}</details>"
             )
@@ -658,7 +661,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             f'<span class="doc-caret"></span><span class="doc-crumbs">{" › ".join(crumbs)}{" › " if crumbs else ""}</span>'
             f'<span class="doc-title">{html.escape(n["title"])}</span>{refs}'
             f'<button class="doc-ask" data-ask-doc="{n["id"]}" title="对这段设计说明提问">💬</button></div>'
-            f'<div class="doc-body">{defer("D" + n["id"], n["doc"])}</div>{sig}'
+            f'{sig}<div class="doc-body">{defer("D" + n["id"], n["doc"])}</div>'
             + (f'<div class="doc-next"><span class="doc-next-k">继续阅读</span>{nxt}</div>' if nxt else "")
             + "</div></div>"
         )
@@ -971,6 +974,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         "__HELPERS_JSON__": json.dumps(helper_meta, ensure_ascii=False),
         "__FILE_BLOBS__": blobs,
         "__SOURCES_JSON__": sources,
+        "__SYMBOLS_JSON__": json.dumps(spec.get("symbols") or {}, ensure_ascii=False),
     }
     # KaTeX only for a book whose docs or block notes write formulas or algorithms
     uses_math = any(
