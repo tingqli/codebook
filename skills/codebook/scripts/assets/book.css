@@ -715,6 +715,7 @@
   }
   .al-tx > b, .algo-cap b { color: #e6edf3; }
   .al-proc { font-variant: small-caps; letter-spacing: 0.03em; color: #d2a8ff; }
+  .al-proc[data-jump] { cursor: pointer; text-decoration: underline dotted rgba(210, 168, 255, 0.6); text-underline-offset: 3px; }
   .algo .katex { font-size: 1.04em; }
   @media (max-width: 760px) {
     .al-ln { grid-template-columns: 26px minmax(0, 1fr); }
@@ -735,6 +736,7 @@
   #var-tooltip.sym-tip { border-color: #6e7681; }
   .sym-space { background: transparent; border-color: currentColor; }
   .sym-type { margin-bottom: 4px; font-family: var(--font-mono); font-size: 11.5px; color: #a5d6ff; }
+  .sym-at { margin-top: 6px; font-size: 11.5px; color: #8b949e; }
   .doc-next { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 7px 12px 9px; border-top: 1px dashed #1f2a3a; font-size: 12px; }
   .doc-next-k { color: #8b949e; margin-right: 2px; }
   .doc-go { padding: 0 8px; border-radius: 999px; border: 1px solid #30415d; background: #162133; color: #9ecbff; font-family: var(--font-mono); font-size: 11.8px; text-decoration: none; cursor: pointer; }

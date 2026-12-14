@@ -20,9 +20,9 @@
   // The helpers' list (spec helpers): at, name, note
   const HELPERS = __HELPERS_JSON__;
   // The symbols formulas and algorithms write as \v{id} (spec symbols): id -> {tex, space (hbm /
-  // lds / vgpr / sgpr / const / proc), type, shape, desc, code}
+  // lds / vgpr / sgpr / const / host / proc), type, shape, desc, code}
   const SYMS = __SYMBOLS_JSON__;
-  const SPACES = { hbm: "HBM", lds: "LDS", vgpr: "VGPR 寄存器", sgpr: "SGPR 标量", const: "常量", proc: "过程" };
+  const SPACES = { hbm: "HBM", lds: "LDS", vgpr: "VGPR 寄存器", sgpr: "SGPR 标量", const: "常量", host: "主机", proc: "过程" };
   const root = document.documentElement;
   // the theme follows the OS setting, live (light pages dim around big code cells: initCodeDim)
   const darkOs = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
@@ -424,6 +424,11 @@
     }
     return [s.slice(i + 1), s.length];
   }
+  // A procedure's name: with a spec symbol its tip, with the symbol's at a jump there
+  function procName(name) {
+    const s = SYMS[name];
+    return `<span class="al-proc"${s ? ` data-sym="${escHtml(name)}"` : ""}${s && s.at ? ` data-jump="${escHtml(s.at)}"` : ""}>${escHtml(name)}</span>`;
+  }
   function algText(t) {
     let out = "";
     for (let i = 0; i < t.length; ) {
@@ -433,7 +438,7 @@
         i = j + 1;
       } else if (t.startsWith("\\Call{", i)) {
         const [name, e1] = braceArg(t, i + 5), [args, e2] = braceArg(t, e1);
-        out += `<span class="al-proc"${SYMS[name] ? ` data-sym="${escHtml(name)}"` : ""}>${escHtml(name)}</span>(${algText(args)})`;
+        out += `${procName(name)}(${algText(args)})`;
         i = e2;
       } else if (t.startsWith("\\code{", i)) {
         const [c, e] = braceArg(t, i + 5);
@@ -470,7 +475,10 @@
         const cmd = m ? m[1] : "", rest = m ? s.slice(m[0].length) : s;
         if (ALG_OPEN[cmd]) {
           const [cond, e] = braceArg(rest, 0), tail = rest.slice(e).trim(), [k1, k2] = ALG_OPEN[cmd];
-          row(`${b(k1)} ${algText(cond)} ${b(k2)}` + (tail ? " " + algText(tail) : ""), cm, true);
+          // a statement after the condition: a one-line if / for (it may be a \Return)
+          const st = tail.match(/^\\(Return|State)\b\s*/);
+          const tailHtml = !tail ? "" : st ? (st[1] === "Return" ? b("return") + " " : "") + algText(tail.slice(st[0].length)) : algText(tail);
+          row(`${b(k1)} ${algText(cond)} ${b(k2)}` + (tail ? " " + tailHtml : ""), cm, true);
           if (!tail) depth++;
         } else if (cmd === "ElsIf" || cmd === "Else") {
           depth = Math.max(0, depth - 1);
@@ -481,7 +489,7 @@
           row(b(ALG_END[cmd]), cm, true);
         } else if (cmd === "Function" || cmd === "Procedure") {
           const [name, e1] = braceArg(rest, 0), [args] = braceArg(rest, e1);
-          row(`${b(cmd.toLowerCase())} <span class="al-proc">${escHtml(name)}</span>(${algText(args)})`, cm, true);
+          row(`${b(cmd.toLowerCase())} ${procName(name)}(${algText(args)})`, cm, true);
           depth++;
         } else if (["Input", "Require", "Output", "Ensure"].includes(cmd)) {
           const [arg, e] = braceArg(rest, 0);
@@ -637,6 +645,7 @@
     const ts = [s.type, s.shape].filter(Boolean).map(algText);
     if (ts.length) h += `<div class="sym-type">${ts.join(" · ")}</div>`;
     if (s.desc) h += `<div class="vt-desc">${algText(s.desc)}</div>`;
+    if (el.dataset.jump) h += `<div class="sym-at">${tapWord()}跳到 <code>${escHtml(el.dataset.jump)}</code></div>`;
     tip.innerHTML = h;
     tip.style.display = "block";
     placeTip(el);
@@ -963,7 +972,7 @@
       if (lineEl) openNoteEditor({ mode: "edit", nid, lineEl });
       return;
     }
-    const lj = e.target.closest && e.target.closest(".line-jump[data-jump]");
+    const lj = e.target.closest && e.target.closest(".line-jump[data-jump], .al-proc[data-jump]");
     if (lj) { e.preventDefault(); e.stopPropagation(); jumpToTarget(lj.dataset.jump, null); return; }
     const refPill = e.target.closest && e.target.closest(".ref-pill[data-ref-note]");
     if (refPill) {

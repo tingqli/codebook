@@ -850,10 +850,12 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
     missing_files = sorted(set(all_rels) - set(covered))
     if missing_files and args.strict:
         raise SystemExit(f"STRICT FAIL: uncovered source files: {missing_files}")
-    if args.strict and (bad_nodes or bad_helpers or bad_blocks):
+    # an algorithm's procedure jumps to its symbol's place
+    bad_syms = [f"{k}: {v['at']}" for k, v in (spec.get("symbols") or {}).items() if v.get("at") and not locate(v["at"])]
+    if args.strict and (bad_nodes or bad_helpers or bad_blocks or bad_syms):
         raise SystemExit(
             "STRICT FAIL: roadmap places " + repr(bad_nodes) + ", helpers " + repr(bad_helpers)
-            + ", block notes " + repr(bad_blocks) + " name no def / line of the book"
+            + ", block notes " + repr(bad_blocks) + ", symbols " + repr(bad_syms) + " name no def / line of the book"
         )
 
     views, file_meta = {}, []
