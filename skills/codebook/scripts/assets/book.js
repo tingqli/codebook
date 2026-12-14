@@ -444,6 +444,11 @@
         const [c, e] = braceArg(t, i + 5);
         out += `<code>${escHtml(c)}</code>`;
         i = e;
+      } else if (t.startsWith("\\textbf{", i)) {
+        // a keyword inside a line, as in a strided loop: \For{$t = a$ \textbf{to} $b$ \textbf{step} $s$}
+        const [c, e] = braceArg(t, i + 7);
+        out += `<b>${algText(c)}</b>`;
+        i = e;
       } else {
         out += escHtml(t[i]);
         i++;
