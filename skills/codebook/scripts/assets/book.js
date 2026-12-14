@@ -2554,6 +2554,7 @@
     curNode = undefined;
     if (!spyRaf) spyRaf = requestAnimationFrame(spy);
     if (cbDimKick) cbDimKick();
+    fitNotesToView(false);
   }
 
   // ===== Light theme: dim the page and sidebar while open (dark) code cells fill the screen =====
@@ -2976,6 +2977,54 @@
       placeTip(el);
     }
     return true;
+  }
+
+  // ===== Pinch zoom: the notes in the code wrap to the visible area =====
+  // Zoomed in (html.cb-zoomed), design docs, block notes, notes under lines and Q&A boxes span the
+  // area visible when a pinch, pan or sideways scroll of the code settles (--vis-l / --vis-r of the
+  // file view, from the rows' left), so their lines read without panning sideways. Applied then
+  // (anchor: what is at the top of the screen stays where it was) and when another file is shown.
+  let zoomKey = "";
+  function fitNotesToView(anchor) {
+    const vv = window.visualViewport, sec = curRel && views[curRel];
+    if (!vv || !sec) return;
+    // the rows' left (code lines share it; it moves when the code box scrolls sideways)
+    const line = vv.scale > 1.05 && sec.querySelector(".code-line");
+    const x0 = line ? line.getBoundingClientRect().left : 0;
+    const key = line ? `${Math.round(vv.width)},${Math.round((vv.offsetLeft - x0) / 16)}@${curRel}` : "";
+    if (key === zoomKey) return;
+    let probe = null, top0 = 0;
+    if (anchor) {
+      const bar = document.getElementById("cb-bar");
+      let y = Math.max(vv.offsetTop + 8, bar ? bar.getBoundingClientRect().bottom + 4 : 0);
+      for (let k = 0; k < 6 && !probe; k++, y += 12) {
+        // the innermost element there, in a row (not a gap between rows)
+        const el = document.elementFromPoint(vv.offsetLeft + vv.width / 2, y);
+        if (el && sec.contains(el) && el.closest(".code-line, .doc-row, .bn-row, .mod-row, .nb-annot, .qa-box")) probe = el;
+      }
+      if (probe) top0 = probe.getBoundingClientRect().top;
+    }
+    zoomKey = key;
+    document.documentElement.classList.toggle("cb-zoomed", !!line);
+    if (line) {
+      sec.style.setProperty("--vis-l", vv.offsetLeft - x0 + "px");
+      sec.style.setProperty("--vis-r", vv.offsetLeft + vv.width - x0 + "px");
+    }
+    if (probe) {
+      const dy = probe.getBoundingClientRect().top - top0;
+      if (Math.abs(dy) >= 1) window.scrollBy(0, dy);
+    }
+  }
+  if (window.visualViewport) {
+    let zoomTimer = 0;
+    const later = () => {
+      clearTimeout(zoomTimer);
+      zoomTimer = setTimeout(() => fitNotesToView(true), 250);
+    };
+    window.visualViewport.addEventListener("resize", later);
+    window.visualViewport.addEventListener("scroll", later);
+    // the page and the code box (scroll events do not bubble: caught on the way down)
+    document.addEventListener("scroll", later, { capture: true, passive: true });
   }
 
   // Where the book opens: a #node / #L-file-line / #file link, else where the reader left it,

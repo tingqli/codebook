@@ -628,6 +628,12 @@
     .doc-row, .bn-row, .mod-row { padding: 0 4px; }
     .doc-body { padding: 6px 10px 8px; }
   }
+  /* Pinch-zoomed in (html.cb-zoomed, book.js fitNotesToView): the notes in the code span the area
+     visible when the pinch or pan ended (--vis-l .. --vis-r from a row's left), so their lines read
+     without panning sideways */
+  html.cb-zoomed :is(.doc-row, .bn-row, .mod-row) { padding: 0 12px 0 calc(var(--vis-l, 0px) + 8px); width: var(--vis-r, auto); }
+  html.cb-zoomed :is(.doc-row, .bn-row, .mod-row) > :is(.ask-pad, .add-note-pad, .ln, .ly-mark, .fdoc-pad, .ind) { display: none !important; }
+  html.cb-zoomed .src-body :is(.nb-annot, .qa-box) { margin-left: calc(var(--vis-l, 0px) + 8px); width: calc(var(--vis-r, 100vw) - var(--vis-l, 0px) - 20px); }
   /* the module's summary, the first row of a file */
   .mod-row { margin: 2px 0 8px; }
   .mod-card { flex: 1; min-width: 0; padding: 5px 10px; border-radius: 6px; background: rgba(46, 160, 67, 0.08); border: 1px solid rgba(63, 185, 80, 0.28); color: #b4c8b9; font-family: var(--font-sans); font-size: 12.3px; line-height: 1.55; }
@@ -640,14 +646,14 @@
     box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28); transition: box-shadow 0.3s;
   }
   .doc-row.jump-hit .doc-card { box-shadow: 0 0 0 2px #d29922, 0 4px 18px rgba(0, 0, 0, 0.28); }
-  .doc-head { display: flex; align-items: baseline; gap: 6px; padding: 7px 12px; border-bottom: 1px solid #1f2a3a; cursor: pointer; user-select: none; }
+  .doc-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; padding: 7px 12px; border-bottom: 1px solid #1f2a3a; cursor: pointer; user-select: none; }
   .doc-head:hover { background: rgba(56, 139, 253, 0.06); }
   .doc-caret::before { content: "▾"; color: #58a6ff; font-size: 11px; }
   .doc-card.collapsed .doc-caret::before { content: "▸"; }
   .doc-crumbs { color: #8b949e; font-size: 11.5px; font-family: var(--font-mono); }
   .doc-crumb { color: #8b949e; text-decoration: none; cursor: pointer; }
   .doc-crumb:hover { color: #79c0ff; text-decoration: underline; }
-  .doc-title { flex: 1; min-width: 0; color: #e6edf3; font-weight: 700; font-size: 13.8px; }
+  .doc-title { flex: 1 1 12em; min-width: 0; color: #e6edf3; font-weight: 700; font-size: 13.8px; }
   .doc-ask { flex: none; border: none; background: none; cursor: pointer; opacity: 0.35; font-size: 12px; padding: 0 2px; }
   .doc-head:hover .doc-ask { opacity: 0.9; }
   .doc-body { padding: 8px 16px 10px; overflow-x: auto; }
@@ -684,8 +690,8 @@
      those lines from the leftmost code column of the range (.bn-hl, --bn-x) */
   .bn-row { margin: 4px 0; }
   .bn-card { flex: 1; min-width: 0; max-width: 980px; border-radius: 5px; font-family: var(--font-sans); background: #1a1612; border: 1px solid rgba(240, 136, 62, 0.35); }
-  .bn-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 2px 12px 0; color: #b1bac4; font-size: 11.8px; line-height: 1.6; cursor: pointer; user-select: none; }
-  .bn-title { flex: none; color: #d29a5c; font-weight: 600; }
+  .bn-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; padding: 2px 12px 0; color: #b1bac4; font-size: 11.8px; line-height: 1.6; cursor: pointer; user-select: none; }
+  .bn-title { flex: 0 1 auto; color: #d29a5c; font-weight: 600; }
   .bn-span { flex: none; font-family: var(--font-mono); font-size: 10.5px; color: #545d68; }
   .bn-body { padding: 2px 12px 6px; color: #d0d7de; font-size: 12.8px; line-height: 1.62; }
   .bn-row.hl .bn-card { border-color: rgba(240, 136, 62, 0.7); }
