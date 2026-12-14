@@ -375,7 +375,8 @@
   // numbered, keywords in bold, a guide line per level.
   // \Call{Name}{args} inside a formula: an upright name. \v{id}: symbol id of SYMS, in the color of
   // where it lives, with its tip (KaTeX \htmlData / \htmlClass, trusted for these two only)
-  const TEX_MACROS = { "\\Call": "\\operatorname{#1}(#2)" };
+  // \lane{ℓ} after a register: its value on lane ℓ (a TV layout's T); a subscript stays its value index (V)
+  const TEX_MACROS = { "\\Call": "\\operatorname{#1}(#2)", "\\lane": "\\langle #1\\rangle" };
   const TEX_TRUST = c => c.command === "\\htmlData" || c.command === "\\htmlClass";
   const TEX_STRICT = code => (code === "htmlExtension" ? "ignore" : "warn");
   function symTex(src) {
@@ -511,7 +512,8 @@
       // where its symbols live, as a legend in the caption
       const used = new Set();
       for (const m of pre.textContent.matchAll(/\\v\{([^{}]+)\}/g)) if (SYMS[m[1]]) used.add(SYMS[m[1]].space || "const");
-      const legend = ["hbm", "lds", "vgpr", "sgpr"].filter(k => used.has(k)).map(k => `<span class="al-key ms-${k}">${SPACES[k]}</span>`).join("");
+      const legend = ["hbm", "lds", "vgpr", "sgpr"].filter(k => used.has(k)).map(k => `<span class="al-key ms-${k}">${SPACES[k]}</span>`).join("")
+        + (pre.textContent.includes("\\lane{") ? `<span class="al-lanekey">${tex("x\\lane{\\ell}", false)}：lane ℓ 上的值</span>` : "");
       box.innerHTML = `<div class="algo-cap"><span><b>Algorithm</b>${title ? " " + algText(title) : ""}</span>`
         + (legend ? `<span class="al-legend">${legend}</span>` : "") + `</div><div class="algo-body">${body}</div>`;
       pre.replaceWith(box);
