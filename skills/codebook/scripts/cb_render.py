@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """cb_render.py — Self-contained interactive HTML renderer and GitHub Pages index generator."""
 
+import base64
 import hashlib
 import fnmatch
 import html
@@ -40,9 +41,34 @@ def load_html_template() -> str:
 
 
 def _plain(html_s: str, limit: int = 0) -> str:
-    """The text of an HTML snippet on one line (``limit``: cut there with an ellipsis)."""
-    text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<svg\b.*?</svg>|<[^>]+>", " ", html_s or "", flags=re.S))).strip()
+    """The text of an HTML snippet on one line (``limit``: cut there with an ellipsis); figures and
+    algorithm blocks left out, formulas as their TeX."""
+    text = re.sub(r"<svg\b.*?</svg>|<pre\b.*?</pre>|<[^>]+>", " ", html_s or "", flags=re.S)
+    text = re.sub(r"\\[()\[\]]|\$\$", "", text)
+    text = re.sub(r"\s+", " ", html.unescape(text)).strip()
     return text if not limit or len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+# Formulas (\( \), \[ \], $$ $$) and algorithm blocks (<pre class="algo">) in the docs
+MATH_RE = re.compile(r'\\\(|\\\[|\$\$|<pre class="algo"')
+
+
+def _katex_assets() -> tuple:
+    """KaTeX (assets/katex, MIT) for a page with formulas: its CSS, the woff2 fonts inlined as data
+    URIs so the page stays one offline file, and its script."""
+    kdir = ASSETS_DIR / "katex"
+
+    def font(m):
+        data = base64.b64encode((kdir / "fonts" / f"{m.group(1)}.woff2").read_bytes()).decode("ascii")
+        return f'src:url(data:font/woff2;base64,{data}) format("woff2")'
+
+    css = re.sub(
+        r'src:url\(fonts/(KaTeX_[\w-]+)\.woff2\) format\("woff2"\)(?:,url\([^)]*\) format\("[^"]*"\))*',
+        font,
+        (kdir / "katex.min.css").read_text(encoding="utf-8"),
+    )
+    js = (kdir / "katex.min.js").read_text(encoding="utf-8").replace("</script", "<\\/script")
+    return f"<style>{css}</style>", f"<script>{js}</script>"
 
 
 def _legacy_roadmap(spec: dict) -> list:
@@ -946,6 +972,12 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         "__FILE_BLOBS__": blobs,
         "__SOURCES_JSON__": sources,
     }
+    # KaTeX only for a book whose docs or block notes write formulas or algorithms
+    uses_math = any(
+        MATH_RE.search(t or "")
+        for t in [n["doc"] for n in nodes] + [it[4] for by_line in bnotes.values() for its in by_line.values() for it in its]
+    )
+    values["__KATEX_CSS__"], values["__KATEX_JS__"] = _katex_assets() if uses_math else ("", "")
     # one pass over the template: a value (code, docs) that spells a placeholder stays as is;
     # JSON inside the page's script must not close it
     values = {k: v.replace("</script", "<\\/script") if k.endswith("_JSON__") else v for k, v in values.items()}

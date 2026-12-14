@@ -324,7 +324,7 @@
     while ((tn = walker.nextNode())) {
       if (!tn.nodeValue || (!tn.nodeValue.includes(".py:") && !tn.nodeValue.includes("L"))) continue;
       const p = tn.parentElement;
-      if (!p || p.closest("code, pre, a, button, svg, .qa-svg-box, .nb-annot-tools, .nb-annot-t, .ftok, .vtok, .jtok, .line-jump, .ref-pill")) continue;
+      if (!p || p.closest("code, pre, a, button, svg, .katex, .qa-svg-box, .nb-annot-tools, .nb-annot-t, .ftok, .vtok, .jtok, .line-jump, .ref-pill")) continue;
       tnodes.push(tn);
     }
     for (const node of tnodes) {
@@ -361,9 +361,138 @@
     const m = String(locLabel).match(/([A-Za-z0-9_./-]+\.py)/);
     return m ? resolveRelFile(m[1]) : "";
   }
-  // A file's view, once built: its notes, docs and block notes link their symbols, title-only
-  // pills get their links, code linked to notes (token_refs) its note ids
+  // ===== Formulas (KaTeX, in the page when its docs use them) and algorithm blocks =====
+  // Design docs and block notes: \( … \) inline, \[ … \] or $$ … $$ display. A <pre class="algo"
+  // title="…"> holds a paper-style algorithm, one algpseudocode command per line: \State, \For{…} /
+  // \ForAll{…} / \ForPar{…} … \EndFor, \While{…} … \EndWhile, \If{…} \ElsIf{…} \Else \EndIf,
+  // \Function{Name}{args} … \EndFunction, \Input{…}, \Output{…}, \Return …, \Comment{…} at the end
+  // (a \For or \If with a statement after its condition is one line; % starts a comment line).
+  // In a line: $…$ math, \Call{Name}{args} a procedure, \code{…} a name of the code. Drawn
+  // numbered, keywords in bold, a guide line per level.
+  // \Call{Name}{args} inside a formula: an upright name
+  const TEX_MACROS = { "\\Call": "\\operatorname{#1}(#2)" };
+  function tex(src, display) {
+    if (!window.katex) return escHtml(src);
+    try {
+      return katex.renderToString(src, { displayMode: display, throwOnError: false, macros: { ...TEX_MACROS } });
+    } catch (_) {
+      return escHtml(src);
+    }
+  }
+  function renderMath(root) {
+    if (!window.katex) return;
+    const re = /\\\(([\s\S]+?)\\\)|\\\[([\s\S]+?)\\\]|\$\$([\s\S]+?)\$\$/g;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    for (let n; (n = walker.nextNode()); ) {
+      if (/\\\(|\\\[|\$\$/.test(n.nodeValue) && !n.parentElement.closest("code, pre, script, style, svg, .katex")) nodes.push(n);
+    }
+    for (const n of nodes) {
+      const s = n.nodeValue;
+      let html = "", last = 0, m;
+      re.lastIndex = 0;
+      while ((m = re.exec(s))) {
+        html += escHtml(s.slice(last, m.index)) + (m[1] !== undefined ? tex(m[1], false) : tex(m[2] !== undefined ? m[2] : m[3], true));
+        last = re.lastIndex;
+      }
+      if (!last) continue;
+      const span = document.createElement("span");
+      span.innerHTML = html + escHtml(s.slice(last));
+      n.replaceWith(...span.childNodes);
+    }
+  }
+  // the {…} at i (after spaces): [its text, the index after it]; braces nest
+  function braceArg(s, i) {
+    while (s[i] === " ") i++;
+    if (s[i] !== "{") return ["", i];
+    for (let j = i, depth = 0; j < s.length; j++) {
+      if (s[j] === "{") depth++;
+      else if (s[j] === "}" && --depth === 0) return [s.slice(i + 1, j), j + 1];
+    }
+    return [s.slice(i + 1), s.length];
+  }
+  function algText(t) {
+    let out = "";
+    for (let i = 0; i < t.length; ) {
+      const j = t[i] === "$" ? t.indexOf("$", i + 1) : -1;
+      if (j > i) {
+        out += tex(t.slice(i + 1, j), false);
+        i = j + 1;
+      } else if (t.startsWith("\\Call{", i)) {
+        const [name, e1] = braceArg(t, i + 5), [args, e2] = braceArg(t, e1);
+        out += `<span class="al-proc">${escHtml(name)}</span>(${algText(args)})`;
+        i = e2;
+      } else if (t.startsWith("\\code{", i)) {
+        const [c, e] = braceArg(t, i + 5);
+        out += `<code>${escHtml(c)}</code>`;
+        i = e;
+      } else {
+        out += escHtml(t[i]);
+        i++;
+      }
+    }
+    return out;
+  }
+  const ALG_OPEN = { For: ["for", "do"], ForAll: ["for all", "do"], ForPar: ["for", "in parallel do"], While: ["while", "do"], If: ["if", "then"] };
+  const ALG_END = { EndFor: "end for", EndWhile: "end while", EndIf: "end if", EndFunction: "end function", EndProcedure: "end procedure" };
+  function renderAlgos(root) {
+    root.querySelectorAll("pre.algo").forEach(pre => {
+      let depth = 0, no = 0, body = "";
+      const b = k => `<b>${k}</b>`;
+      const row = (html, cm, numbered) => {
+        body += `<div class="al-ln" style="--d:${depth}"><span class="al-no">${numbered ? ++no + ":" : ""}</span>`
+          + `<span class="al-main"><span class="al-tx">${html}</span>` + (cm ? `<span class="al-cm">▷ ${algText(cm)}</span>` : "") + "</span></div>";
+      };
+      for (const raw of pre.textContent.split("\n")) {
+        let s = raw.trim(), cm = "";
+        if (!s || s[0] === "%") continue;
+        const ci = s.indexOf("\\Comment{");
+        if (ci >= 0) {
+          const [c, e] = braceArg(s, ci + 8);
+          cm = c;
+          s = (s.slice(0, ci) + s.slice(e)).trim();
+        }
+        const m = s.match(/^\\([A-Za-z]+)\s*/);
+        const cmd = m ? m[1] : "", rest = m ? s.slice(m[0].length) : s;
+        if (ALG_OPEN[cmd]) {
+          const [cond, e] = braceArg(rest, 0), tail = rest.slice(e).trim(), [k1, k2] = ALG_OPEN[cmd];
+          row(`${b(k1)} ${algText(cond)} ${b(k2)}` + (tail ? " " + algText(tail) : ""), cm, true);
+          if (!tail) depth++;
+        } else if (cmd === "ElsIf" || cmd === "Else") {
+          depth = Math.max(0, depth - 1);
+          row(cmd === "Else" ? b("else") : `${b("else if")} ${algText(braceArg(rest, 0)[0])} ${b("then")}`, cm, true);
+          depth++;
+        } else if (ALG_END[cmd]) {
+          depth = Math.max(0, depth - 1);
+          row(b(ALG_END[cmd]), cm, true);
+        } else if (cmd === "Function" || cmd === "Procedure") {
+          const [name, e1] = braceArg(rest, 0), [args] = braceArg(rest, e1);
+          row(`${b(cmd.toLowerCase())} <span class="al-proc">${escHtml(name)}</span>(${algText(args)})`, cm, true);
+          depth++;
+        } else if (["Input", "Require", "Output", "Ensure"].includes(cmd)) {
+          const [arg, e] = braceArg(rest, 0);
+          row(`${b(cmd === "Input" || cmd === "Require" ? "Input:" : "Output:")} ${algText(arg || rest.slice(e))}`, cm, false);
+        } else if (cmd === "Return") {
+          row(`${b("return")} ${algText(rest)}`, cm, true);
+        } else {
+          row(algText(cmd === "State" || cmd === "Statex" ? rest : s), cm, cmd !== "Statex");
+        }
+      }
+      const box = document.createElement("div");
+      box.className = "algo";
+      const title = pre.getAttribute("title");
+      box.innerHTML = `<div class="algo-cap"><b>Algorithm</b>${title ? " " + algText(title) : ""}</div><div class="algo-body">${body}</div>`;
+      pre.replaceWith(box);
+    });
+  }
+  // A file's view, once built: formulas and algorithms typeset, then its notes, docs and block
+  // notes link their symbols, title-only pills get their links, code linked to notes (token_refs)
+  // its note ids
   function initFileView(sec, rel) {
+    sec.querySelectorAll(".doc-body, .bn-body").forEach(el => {
+      renderAlgos(el);
+      renderMath(el);
+    });
     sec.querySelectorAll(".nb-annot, .doc-body, .bn-body").forEach(el => linkifySymbols(el, rel));
     sec.querySelectorAll(".note-pill.title-only").forEach(el => {
       const note = SHORT_NOTES[el.dataset.note];

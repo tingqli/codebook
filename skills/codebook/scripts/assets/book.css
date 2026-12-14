@@ -694,6 +694,27 @@
   .doc-body .callout { background: rgba(56, 139, 253, 0.08); font-size: 13px; padding: 8px 12px; margin: 8px 0; }
   .doc-body .callout.warn { background: rgba(210, 153, 34, 0.1); }
   .doc-body .note { margin: 8px 0; padding: 6px 12px; border-left: 2px solid #3fb950; background: rgba(46, 160, 67, 0.07); border-radius: 0 6px 6px 0; font-size: 12.8px; }
+  /* Formulas (KaTeX) and algorithm blocks (book.js renderAlgos): a paper's algorithm box (rules
+     above and below, the caption under the top one), numbered lines, a guide line per level */
+  .doc-body .katex, .bn-body .katex { font-size: 1.08em; }
+  .algo { margin: 10px 0 12px; border-top: 2px solid #8b949e; border-bottom: 2px solid #8b949e; font-size: 13px; line-height: 1.8; }
+  .algo-cap { padding: 2px 4px 3px; border-bottom: 1px solid #6e7681; color: #e6edf3; }
+  .algo-body { padding: 4px 0 6px; }
+  .al-ln { position: relative; display: flex; align-items: baseline; }
+  .al-ln::before {
+    content: ""; position: absolute; top: 0; bottom: 0; left: 38px; width: calc(var(--d, 0) * 18px); pointer-events: none;
+    background: repeating-linear-gradient(90deg, rgba(139, 148, 158, 0.32) 0 1px, transparent 1px 18px);
+  }
+  .al-no { flex: none; width: 26px; text-align: right; color: #6e7681; font-family: var(--font-mono); font-size: 11px; }
+  /* the statement wraps beside its number; the comment goes under it when both do not fit */
+  .al-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; margin-left: calc(8px + var(--d, 0) * 18px); }
+  .al-tx { flex: 0 1 auto; min-width: 0; }
+  .al-tx > b, .algo-cap > b { color: #e6edf3; }
+  .al-cm { margin-left: auto; padding-left: 14px; color: #8b949e; font-size: 12.2px; }
+  .al-proc { font-variant: small-caps; letter-spacing: 0.03em; color: #d2a8ff; }
+  .algo .katex { font-size: 1.04em; }
+  /* the symbols an algorithm uses: symbol, meaning, its name in the code */
+  .notation td:first-child, .notation td:last-child { white-space: nowrap; }
   .doc-next { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 7px 12px 9px; border-top: 1px dashed #1f2a3a; font-size: 12px; }
   .doc-next-k { color: #8b949e; margin-right: 2px; }
   .doc-go { padding: 0 8px; border-radius: 999px; border: 1px solid #30415d; background: #162133; color: #9ecbff; font-family: var(--font-mono); font-size: 11.8px; text-decoration: none; cursor: pointer; }
