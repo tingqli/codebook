@@ -635,6 +635,12 @@
     .doc-row, .bn-row, .mod-row { padding: 0 4px; }
     .doc-body { padding: 6px 10px 8px; }
   }
+  /* Pinch-zoomed in (html.cb-zoomed, book.js fitNotesToView): the notes in the code span the area
+     visible when the pinch or pan ended (--vis-l .. --vis-r from a row's left), so their lines read
+     without panning sideways */
+  html.cb-zoomed :is(.doc-row, .bn-row, .mod-row) { padding: 0 12px 0 calc(var(--vis-l, 0px) + 8px); width: var(--vis-r, auto); }
+  html.cb-zoomed :is(.doc-row, .bn-row, .mod-row) > :is(.ask-pad, .add-note-pad, .ln, .ly-mark, .fdoc-pad, .ind) { display: none !important; }
+  html.cb-zoomed .src-body :is(.nb-annot, .qa-box) { margin-left: calc(var(--vis-l, 0px) + 8px); width: calc(var(--vis-r, 100vw) - var(--vis-l, 0px) - 20px); }
   /* the module's summary, the first row of a file */
   .mod-row { margin: 2px 0 8px; }
   .mod-card { flex: 1; min-width: 0; padding: 5px 10px; border-radius: 6px; background: rgba(46, 160, 67, 0.08); border: 1px solid rgba(63, 185, 80, 0.28); color: #b4c8b9; font-family: var(--font-sans); font-size: 12.3px; line-height: 1.55; }
@@ -647,14 +653,14 @@
     box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28); transition: box-shadow 0.3s;
   }
   .doc-row.jump-hit .doc-card { box-shadow: 0 0 0 2px #d29922, 0 4px 18px rgba(0, 0, 0, 0.28); }
-  .doc-head { display: flex; align-items: baseline; gap: 6px; padding: 7px 12px; border-bottom: 1px solid #1f2a3a; cursor: pointer; user-select: none; }
+  .doc-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; padding: 7px 12px; border-bottom: 1px solid #1f2a3a; cursor: pointer; user-select: none; }
   .doc-head:hover { background: rgba(56, 139, 253, 0.06); }
   .doc-caret::before { content: "▾"; color: #58a6ff; font-size: 11px; }
   .doc-card.collapsed .doc-caret::before { content: "▸"; }
   .doc-crumbs { color: #8b949e; font-size: 11.5px; font-family: var(--font-mono); }
   .doc-crumb { color: #8b949e; text-decoration: none; cursor: pointer; }
   .doc-crumb:hover { color: #79c0ff; text-decoration: underline; }
-  .doc-title { flex: 1; min-width: 0; color: #e6edf3; font-weight: 700; font-size: 13.8px; }
+  .doc-title { flex: 1 1 12em; min-width: 0; color: #e6edf3; font-weight: 700; font-size: 13.8px; }
   .doc-ask { flex: none; border: none; background: none; cursor: pointer; opacity: 0.35; font-size: 12px; padding: 0 2px; }
   .doc-head:hover .doc-ask { opacity: 0.9; }
   .doc-body { padding: 8px 16px 10px; overflow-x: auto; }
@@ -691,8 +697,8 @@
      those lines from the leftmost code column of the range (.bn-hl, --bn-x) */
   .bn-row { margin: 4px 0; }
   .bn-card { flex: 1; min-width: 0; max-width: 980px; border-radius: 5px; font-family: var(--font-sans); background: #1a1612; border: 1px solid rgba(240, 136, 62, 0.35); }
-  .bn-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 2px 12px 0; color: #b1bac4; font-size: 11.8px; line-height: 1.6; cursor: pointer; user-select: none; }
-  .bn-title { flex: none; color: #d29a5c; font-weight: 600; }
+  .bn-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; padding: 2px 12px 0; color: #b1bac4; font-size: 11.8px; line-height: 1.6; cursor: pointer; user-select: none; }
+  .bn-title { flex: 0 1 auto; color: #d29a5c; font-weight: 600; }
   .bn-span { flex: none; font-family: var(--font-mono); font-size: 10.5px; color: #545d68; }
   .bn-body { padding: 2px 12px 6px; color: #d0d7de; font-size: 12.8px; line-height: 1.62; }
   .bn-row.hl .bn-card { border-color: rgba(240, 136, 62, 0.7); }
@@ -5025,6 +5031,7 @@ MORI 对称堆里预留 <code>TMAX</code> 行固定槽，发送端直接对目�
     curNode = undefined;
     if (!spyRaf) spyRaf = requestAnimationFrame(spy);
     if (cbDimKick) cbDimKick();
+    fitNotesToView(false);
   }
 
   // ===== Light theme: dim the page and sidebar while open (dark) code cells fill the screen =====
@@ -5447,6 +5454,54 @@ MORI 对称堆里预留 <code>TMAX</code> 行固定槽，发送端直接对目�
       placeTip(el);
     }
     return true;
+  }
+
+  // ===== Pinch zoom: the notes in the code wrap to the visible area =====
+  // Zoomed in (html.cb-zoomed), design docs, block notes, notes under lines and Q&A boxes span the
+  // area visible when a pinch, pan or sideways scroll of the code settles (--vis-l / --vis-r of the
+  // file view, from the rows' left), so their lines read without panning sideways. Applied then
+  // (anchor: what is at the top of the screen stays where it was) and when another file is shown.
+  let zoomKey = "";
+  function fitNotesToView(anchor) {
+    const vv = window.visualViewport, sec = curRel && views[curRel];
+    if (!vv || !sec) return;
+    // the rows' left (code lines share it; it moves when the code box scrolls sideways)
+    const line = vv.scale > 1.05 && sec.querySelector(".code-line");
+    const x0 = line ? line.getBoundingClientRect().left : 0;
+    const key = line ? `${Math.round(vv.width)},${Math.round((vv.offsetLeft - x0) / 16)}@${curRel}` : "";
+    if (key === zoomKey) return;
+    let probe = null, top0 = 0;
+    if (anchor) {
+      const bar = document.getElementById("cb-bar");
+      let y = Math.max(vv.offsetTop + 8, bar ? bar.getBoundingClientRect().bottom + 4 : 0);
+      for (let k = 0; k < 6 && !probe; k++, y += 12) {
+        // the innermost element there, in a row (not a gap between rows)
+        const el = document.elementFromPoint(vv.offsetLeft + vv.width / 2, y);
+        if (el && sec.contains(el) && el.closest(".code-line, .doc-row, .bn-row, .mod-row, .nb-annot, .qa-box")) probe = el;
+      }
+      if (probe) top0 = probe.getBoundingClientRect().top;
+    }
+    zoomKey = key;
+    document.documentElement.classList.toggle("cb-zoomed", !!line);
+    if (line) {
+      sec.style.setProperty("--vis-l", vv.offsetLeft - x0 + "px");
+      sec.style.setProperty("--vis-r", vv.offsetLeft + vv.width - x0 + "px");
+    }
+    if (probe) {
+      const dy = probe.getBoundingClientRect().top - top0;
+      if (Math.abs(dy) >= 1) window.scrollBy(0, dy);
+    }
+  }
+  if (window.visualViewport) {
+    let zoomTimer = 0;
+    const later = () => {
+      clearTimeout(zoomTimer);
+      zoomTimer = setTimeout(() => fitNotesToView(true), 250);
+    };
+    window.visualViewport.addEventListener("resize", later);
+    window.visualViewport.addEventListener("scroll", later);
+    // the page and the code box (scroll events do not bubble: caught on the way down)
+    document.addEventListener("scroll", later, { capture: true, passive: true });
   }
 
   // Where the book opens: a #node / #L-file-line / #file link, else where the reader left it,
