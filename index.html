@@ -71,6 +71,14 @@
               <span class="row-go">→</span>
             </a>
             </div>
+            <div class="book-group" data-book="gfx1250_flydsl" data-sig="gfx1250_flydsl_book.html:d90a184be46b9bde230dad938121789f305e23f3,spec.json:93a3c925aa213d524556ec828aeeaa955f0d5734">
+            <a class="book-row" href="books/gfx1250_flydsl/gfx1250_flydsl_book.html" title="aiter 里为 MI455X 写的 FlyDSL kernel：FP8 / MXFP4 / BF16 GEMM、MoE grouped GEMM 与 MegaMoE 通信、FMHA prefill、MLA decode、NVFP4 paged decode、DSA 打分，以及量化、RMSNorm、top-k。先单独讲 gfx1250 反复用到的写法——TDM 整块搬运、320 KiB LDS、拆分屏障、cluster 多播、split-K、WMMA 块缩放、pk8 量化、指令预取——再沿每个算子的主流程读代码。25 个文件（19,744 行，aiter c58c3a2dc）全部内嵌。
+25 文件 · 528 函数悬浮 · 190 精注 · 16.45 MiB">
+              <span class="row-title">MI455X（gfx1250）FlyDSL 算子精读：GEMM、MoE、Attention 与访存 kernel</span>
+              <span class="row-meta">ROCm · aiter · FlyDSL · MI455X（gfx1250）</span>
+              <span class="row-go">→</span>
+            </a>
+            </div>
             <div class="book-group" data-book="mega_moe_gfx942" data-sig="mega_moe_gfx942_book.html:9b277a01cbfcb3aee2a3d06f201ab89fca9f043d,spec.json:8e1f6f417463c35c33296b2f0cce3eed855f9a4d">
             <a class="book-row" href="books/mega_moe_gfx942/mega_moe_gfx942_book.html" title="以对外接口 MegaMoEGfx942 为根的导读树，沿调用关系逐层展开到每个子函数：点哪一层就跳到哪段代码，设计说明（图、表、无死锁论证）就嵌在那段代码的上方；不在主线上的辅助函数折叠成 ⋯ 胶囊、集中列在「辅助 / 公共小函数」；复杂代码段带段落注释，悬浮展开并框出所指的行。全部 23 个文件（6,144 行）内嵌，每个符号（含 FlyDSL / torch 等外部名字）都有悬浮说明。
 23 文件 · 286 函数悬浮 · 132 精注 · 5.77 MiB">
