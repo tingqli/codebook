@@ -58,6 +58,7 @@ python3 skills/codebook/scripts/codebook.py inventory path/to/dir --out /tmp/inv
 
 # 2. （可选）书外导入的名字（FlyDSL / torch / 仓库其它模块）的说明写进 spec 的 ext_docs：
 #    --root 给出这些包的源码目录（仓库 checkout、site-packages），只读文件不 import；中文 zh 手写，重跑保留
+#    整个仓库成书、包在子目录下时 --package 写成 DIR/=PKG 规则（如 python/=：python/mori/x.py 即 mori.x）
 python3 skills/codebook/scripts/codebook.py externals \
   --src path/to/dir --spec books/<name>/spec.json --package <目录对应的包名> \
   --root path/to/repo --root path/to/site-packages

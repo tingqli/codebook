@@ -26,11 +26,22 @@ MLIR_PLUMBING = ("loc", "ip")  # keyword-only arguments of every MLIR op builder
 
 
 def module_name(rel, package):
-    """Module name of the embedded file ``rel`` ("large_m/kloop.py") in ``package``."""
+    """Module name of the embedded file ``rel`` ("large_m/kloop.py") in ``package``: the dotted
+    package of the book's directory, or comma-separated ``DIR/=PKG`` rules for a book of a whole
+    repository whose packages live under a directory ("python/=": python/mori/x.py is mori.x;
+    files under no rule are named from the book's root)."""
+    pkg = package or ""
+    if "=" in pkg:
+        rules = [r.split("=", 1) for r in pkg.split(",") if r]
+        pkg = ""
+        for d, p in rules:
+            if rel.startswith(d):
+                rel, pkg = rel[len(d):], p
+                break
     parts = rel[: -len(".py")].split("/")
     if parts[-1] == "__init__":
         parts = parts[:-1]
-    return ".".join(([package] if package else []) + parts)
+    return ".".join(([pkg] if pkg else []) + parts)
 
 
 def _abs_module(cur, is_pkg, level, module):
@@ -182,7 +193,8 @@ class BookRefs:
             r = self.external(".".join([star] + parts[i:]), depth + 1)
             if r:
                 return r
-        return None
+        # a name an embedded package does not bind: one of its submodules the book leaves out
+        return path if self.mods[mod][2] else None
 
 
 class _Walker(ast.NodeVisitor):

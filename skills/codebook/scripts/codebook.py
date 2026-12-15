@@ -52,7 +52,8 @@ def main():
     p_ext.add_argument("--from-html", help="Else: the sources embedded in a rendered book")
     p_ext.add_argument("--spec", required=True, help="spec.json to update (hand-written zh summaries are kept)")
     p_ext.add_argument("--root", action="append", default=[], help="[LABEL=]DIR holding imported packages as source (a repo checkout, site-packages); repeat; LABEL defaults to the dist-info version or git commit")
-    p_ext.add_argument("--package", default=None, help="Dotted package of the book's directory, for relative imports above it (stored in the spec)")
+    p_ext.add_argument("--package", default=None, help="Dotted package of the book's directory, for relative imports above it, "
+                       "or comma-separated DIR/=PKG rules for packages under a subdirectory (python/=) (stored in the spec)")
     p_ext.set_defaults(func=cmd_externals)
 
     p_acc = sub.add_parser("access", help="Write the thread-value layout of every memory instruction of FlyDSL kernels (from their IR dumps) into spec.json (access_layouts)")

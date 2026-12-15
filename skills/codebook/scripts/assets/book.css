@@ -675,6 +675,8 @@
   .doc-body li { margin: 2px 0; }
   .doc-body strong, .doc-body b { color: #e6edf3; }
   .doc-body code { background: #1d2635; border: 1px solid #2b3648; color: #a5d6ff; padding: 0 4px; border-radius: 4px; font-size: 0.88em; }
+  .doc-body pre:not(.algo), .bn-body pre:not(.algo) { background: #0b0f14; border: 1px solid #2b323c; padding: 8px 10px; border-radius: 6px; overflow-x: auto; font-family: var(--font-mono); font-size: 11.8px; margin: 7px 0; line-height: 1.5; white-space: pre; }
+  .doc-body pre code, .bn-body pre code { background: none; border: 0; padding: 0; color: #c9d1d9; font-size: inherit; }
   .doc-body a.line-jump { font-size: 11px; }
   .doc-body a[href], .bn-body a[href] { color: #58a6ff; text-decoration: underline; text-decoration-color: rgba(88, 166, 255, 0.45); text-underline-offset: 2px; }
   .doc-body table, .bn-body table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 12.4px; background: #0d131c; border: 1px solid #2b3648; }

@@ -848,9 +848,10 @@ def cmd_access(args):
     """codebook.py access: the layouts of the memory instructions of FlyDSL kernel IR dumps -> spec."""
     spec_path = pathlib.Path(args.spec)
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
-    frag = args.src_root or ("/" + spec.get("package", "").replace(".", "/") + "/" if spec.get("package") else None)
+    pkg = spec.get("package") or ""
+    frag = args.src_root or ("/" + pkg.replace(".", "/") + "/" if pkg and "=" not in pkg else None)
     if not frag:
-        raise SystemExit("give --src-root (the book's directory as the dump's locations name it) or a spec package")
+        raise SystemExit("give --src-root (the book's directory as the dump's locations name it) or a dotted spec package")
     frag = frag.rstrip("/") + "/"
 
     def rel_of(f):

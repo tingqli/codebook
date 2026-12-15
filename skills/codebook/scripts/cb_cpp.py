@@ -132,6 +132,23 @@ def _strip_template(h):
     return h[k:]
 
 
+def _drop_macro_calls(h):
+    """The head without the function-like macro invocations it starts with ("FOO(a, b)" lines
+    with no ";" after them, as macro-generated definitions are written), which would otherwise
+    pass for the name of the function that follows them."""
+    while len(h) > 3 and h[0].kind == "id" and re.fullmatch(r"[A-Z_][A-Z0-9_]*", h[0].text) and h[1].text == "(":
+        depth, j = 0, 1
+        while j < len(h):
+            depth += (h[j].text == "(") - (h[j].text == ")")
+            if depth == 0:
+                break
+            j += 1
+        if j + 1 >= len(h) or h[j + 1].kind != "id" or h[j + 1].text in ("const", "noexcept", "override", "final", "throw"):
+            break
+        h = h[j + 1:]
+    return h
+
+
 def _groups(h):
     """Top-level (...) groups of a head: [(open index, close index)]."""
     out, depth, start = [], 0, 0
@@ -265,9 +282,27 @@ def _params(text, h, o, c):
         if not toks or [t.text for t in toks] == ["void"]:
             continue
         last = toks[-1]
-        if len(toks) >= 2 and last.kind == "id" and toks[-2].text != "::":
-            ty = text[toks[0].pos:toks[-2].pos + len(toks[-2].text)]
-            res.append([last.text, " ".join(ty.split()), last.line])
+        # the name: alone in a parenthesized declarator (T (&name)[N], T (*name)(...)), else the
+        # identifier before any array bounds (T name[N])
+        name_i = next((j + 2 for j in range(1, len(toks) - 3) if toks[j].text == "("
+                       and toks[j + 1].text in ("&", "*", "&&") and toks[j + 2].kind == "id"
+                       and toks[j + 3].text == ")"), None)
+        if name_i is None:
+            k = len(toks)
+            while k > 1 and toks[k - 1].text == "]":
+                depth, j = 0, k - 1
+                while j > 0:
+                    depth += (toks[j].text == "]") - (toks[j].text == "[")
+                    if depth == 0:
+                        break
+                    j -= 1
+                k = j
+            if k >= 2 and toks[k - 1].kind == "id" and toks[k - 2].text != "::":
+                name_i = k - 1
+        if name_i is not None:
+            nm = toks[name_i]
+            ty = text[toks[0].pos:nm.pos] + text[nm.pos + len(nm.text):last.pos + len(last.text)]
+            res.append([nm.text, " ".join(ty.split()), nm.line])
         else:
             ty = text[toks[0].pos:last.pos + len(last.text)]
             res.append(["", " ".join(ty.split()), last.line])
@@ -368,6 +403,7 @@ def scan(text: str) -> dict:
         elif x == ":" and len(head) == 1 and head[0].text in ACCESS:
             head = []
         elif x == "{":
+            head = _drop_macro_calls(head)
             h = _strip_template(head)
             words = [tok.text for tok in h]
             entry = {"t": "init"}
