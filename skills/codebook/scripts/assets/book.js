@@ -22,6 +22,9 @@
   // The symbols formulas and algorithms write as \v{id} (spec symbols): id -> {tex, space (hbm /
   // lds / vgpr / sgpr / const / host / proc), type, shape, desc, code}
   const SYMS = __SYMBOLS_JSON__;
+  // Conversations saved into the book with 写入电子书 (spec qa_threads): id, loc, at (where it was
+  // asked), title, ctx, messages [{role, text, urls}], created, updated
+  const QA_THREADS = __QA_THREADS_JSON__;
   const SPACES = { hbm: "HBM", sysmem: "主机内存", mmio: "MMIO 门铃", lds: "LDS", vgpr: "VGPR 寄存器", sgpr: "SGPR 标量", const: "常量", host: "主机", proc: "过程" };
   const root = document.documentElement;
   // the theme follows the OS setting, live (light pages dim around big code cells: initCodeDim)
@@ -52,10 +55,16 @@
       apply();
     });
   })();
-  const tabCh = document.getElementById("tab-ch"), tabFl = document.getElementById("tab-fl");
-  const tocCh = document.getElementById("toc-ch"), tocFl = document.getElementById("toc-fl");
-  tabCh.onclick = () => { tabCh.classList.add("active"); tabFl.classList.remove("active"); tocCh.classList.remove("hidden"); tocFl.classList.add("hidden"); };
-  tabFl.onclick = () => { tabFl.classList.add("active"); tabCh.classList.remove("active"); tocFl.classList.remove("hidden"); tocCh.classList.add("hidden"); };
+  const tabCh = document.getElementById("tab-ch"), tabFl = document.getElementById("tab-fl"), tabQa = document.getElementById("tab-qa");
+  const tocCh = document.getElementById("toc-ch"), tocFl = document.getElementById("toc-fl"), tocQa = document.getElementById("toc-qa");
+  const TABS = [[tabCh, tocCh], [tabFl, tocFl], [tabQa, tocQa]].filter(([t, n]) => t && n);
+  function showTab(btn) {
+    for (const [t, n] of TABS) {
+      t.classList.toggle("active", t === btn);
+      n.classList.toggle("hidden", t !== btn);
+    }
+  }
+  for (const [t] of TABS) t.onclick = () => showTab(t);
   // 目录: a docked sidebar on wide screens, a panel over the page on narrow ones; closed, it is the
   // square #toc-btn. The wide-screen choice is remembered across books and applied before the first
   // slide can show; on narrow screens the panel starts closed and closes again once a link is picked.
@@ -88,7 +97,7 @@
     tocBtn.addEventListener("click", () => setOpen(true));
     backdrop.addEventListener("click", () => setOpen(false));
     side.addEventListener("click", e => {
-      if (narrow.matches && e.target.closest("nav.toc a[data-goto-node], nav.toc a[data-goto-helper], nav.toc a[data-file]")) setOpen(false);
+      if (narrow.matches && e.target.closest("nav.toc a[data-goto-node], nav.toc a[data-goto-helper], nav.toc a[data-file], nav.toc a[data-th]")) setOpen(false);
     });
     const onWidth = () => { narrowOpen = false; apply(); };
     if (narrow.addEventListener) narrow.addEventListener("change", onWidth);
@@ -566,6 +575,7 @@
       el.title = `全部 ${n} 处引用 / 调用位置`;
     });
     initAddedBlocks(sec);
+    placeThreadIcons(sec, rel);
   }
   const tip = document.getElementById("var-tooltip");
   let activeTok = null;
@@ -2111,10 +2121,30 @@
   }
   checkBackend();
 
+  // An SVG of an answer, made safe to show (answers can be saved into a book that is published): the
+  // drawing elements only, no event handlers, no javascript: values, links only within the drawing.
+  // Parsed in an inert template, so nothing in it loads or runs meanwhile.
+  const SVG_TAGS = new Set(("svg g defs symbol title desc path rect circle ellipse line polyline polygon text tspan textpath "
+    + "marker lineargradient radialgradient stop pattern clippath mask use filter fegaussianblur feoffset feblend "
+    + "feflood fecomposite femerge femergenode fecolormatrix fedropshadow").split(" "));
   function sanitizeSvg(rawSvg) {
-    return String(rawSvg || "")
-      .replace(/<script[\s\S]*?<\/script>/gi, "")
-      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+    const tpl = document.createElement("template");
+    tpl.innerHTML = String(rawSvg || "");
+    for (const el of Array.from(tpl.content.querySelectorAll("*"))) {
+      if (el.localName.toLowerCase() === "a") {
+        el.replaceWith(...el.childNodes);  // a link's drawing stays, the link goes
+        continue;
+      }
+      if (!SVG_TAGS.has(el.localName.toLowerCase())) {
+        el.remove();
+        continue;
+      }
+      for (const a of Array.from(el.attributes)) {
+        const n = a.name.toLowerCase(), v = a.value.replace(/[\s\u0000-\u001f]+/g, "").toLowerCase();
+        if (n.startsWith("on") || v.includes("javascript:") || (/(^|:)href$/.test(n) && !v.startsWith("#"))) el.removeAttribute(a.name);
+      }
+    }
+    return tpl.innerHTML;
   }
 
   function renderMd(raw) {
@@ -2317,6 +2347,8 @@
     min: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
     close: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
     chat: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2.8 3h10.4c.44 0 .8.36.8.8v6.4c0 .44-.36.8-.8.8H8.6l-3.1 2.6V11H2.8a.8.8 0 0 1-.8-.8V3.8c0-.44.36-.8.8-.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>',
+    thread: '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2.8 2.5h10.4c.44 0 .8.36.8.8v6.9c0 .44-.36.8-.8.8H8.6l-3.1 2.6v-2.6H2.8a.8.8 0 0 1-.8-.8V3.3c0-.44.36-.8.8-.8z" fill="currentColor"/><path d="M5 5.6h6M5 8h4" stroke="#0d1117" stroke-width="1.2" stroke-linecap="round"/></svg>',
+    trash: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.6 4.5l.6 8.5h5.6l.6-8.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     send: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 12.5v-9M4 7.5l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   };
   const qaWins = [];  // the open windows, back to front
@@ -2391,6 +2423,37 @@
     return `<a href="${escHtml(x.href)}" target="_blank" rel="noopener noreferrer" title="${escHtml(x.href)}">${escHtml(label)}</a>`;
   }
 
+  // ===== Shared by the Copilot button and the saved conversations =====
+  // the blocks of a design doc a question can be about
+  const DOC_BLOCK = "p, li, pre, table, blockquote, .callout, .diagram-box, .flow-card, .algo, h1, h2, h3, h4, h5, h6";
+  const squash = s => (s || "").replace(/\s+/g, " ").trim();
+  // a formula as TeX, without the wrappers of its symbols (symTex)
+  function texOf(kx) {
+    const a = kx.querySelector("annotation");
+    if (!a) return squash(kx.textContent);
+    let t = a.textContent;
+    for (let i; (i = t.search(/\\html(?:Data|Class)\{/)) >= 0;) {
+      const [, j] = braceArg(t, t.indexOf("{", i));
+      const [inner, k] = braceArg(t, j);
+      t = t.slice(0, i) + inner + t.slice(k);
+    }
+    return `$${squash(t)}$`;
+  }
+  // an element's text, formulas as their TeX
+  function plainText(el) {
+    if (!el.querySelector(".katex")) return squash(el.textContent);
+    const c = el.cloneNode(true);
+    c.querySelectorAll(".katex").forEach(k => k.replaceWith(texOf(k)));
+    return squash(c.textContent);
+  }
+  // what finds a block of a design doc again: the start of its text (a figure: of its caption)
+  function blkKey(blk) {
+    const cap = blk.matches(".diagram-box") && blk.querySelector(".diagram-caption");
+    return (cap ? squash(cap.textContent) : plainText(blk)).slice(0, 40);
+  }
+  // a tree node's place as spec roadmap writes it: "rel::line", or "rel"
+  const docKey = n => (n.line ? `${n.rel}::${n.line}` : n.rel);
+
   // the question a quote starts; it gives way to the next quote until the reader edits it
   const qaPrefill = (win, quote) => {
     const ta = win.querySelector(".qa-input");
@@ -2399,44 +2462,48 @@
     ta.dispatchEvent(new Event("input"));
   };
 
-  // The window of a place already asked about comes to the front with the new context (what the
-  // reader points at now) and quote.
-  function openQA(locationLabel, contextText, initialQuote) {
-    const open = qaWins.find(w => w.dataset.loc === locationLabel);
+  // A window per place asked about, or per conversation saved into the book (thread). The window of
+  // a place already asked about comes to the front with the new context (what the reader points at
+  // now) and quote. at: where the conversation hangs in the book once it is saved (see threadHost).
+  function openQA(locationLabel, contextText, initialQuote, at, thread) {
+    const open = thread ? qaWins.find(w => w.qaThread === thread.id) : qaWins.find(w => w.dataset.loc === locationLabel);
     if (open) {
       open.classList.remove("min");
       qaFront(open);
-      open.qaCtx = contextText;
+      if (!thread) open.qaCtx = contextText;
       qaPrefill(open, initialQuote);
       const ta = open.querySelector(".qa-input");
       if (!ta.disabled) ta.focus({ preventScroll: true });
       return open;
     }
-    const on = copilotStatus.available;
+    const on = copilotStatus.available, canSave = !!copilotStatus.can_note_edit;
     const win = document.createElement("div");
     win.className = "qa-win";
     win.dataset.loc = locationLabel;
     win.setAttribute("role", "dialog");
     win.setAttribute("aria-label", "Copilot 问答 · " + locationLabel);
-    const messages = [];
+    const messages = thread ? thread.messages.map(m => ({ ...m })) : [];
     const warnHtml = on ? "" : `<div class="qa-warn">实时问答不可用：${escHtml(copilotStatus.reason || "未连接 codebook.py serve 后台，或本机 copilot CLI 未安装 / 未登录。")}<br/>启用：<code>python3 codebook.py serve &lt;books目录&gt;</code>，本机 <code>copilot</code> CLI 需已安装并 <code>/login</code>。</div>`;
     win.innerHTML = `<div class="qa-body">
         <div class="qa-head" title="拖动移动 · 双击收起">
           <span class="qa-loc" title="${escHtml(locationLabel)}"><b>Copilot</b>${escHtml(locationLabel)}</span>
+          <button class="qa-ic qa-del" type="button" title="从书里删掉这段对话" hidden>${QA_ICON.trash}</button>
           <button class="qa-ic qa-min" type="button" title="收起">${QA_ICON.min}</button>
           <button class="qa-ic qa-close" type="button" title="关闭">${QA_ICON.close}</button>
         </div>${warnHtml}
-        <div class="qa-msgs" data-empty="${on ? "就这一处提问；「写入电子书」把结论写进书里" : ""}"></div>
+        <div class="qa-msgs" data-empty="${on ? "就这一处提问；「写入电子书」把这段对话存进书里" : ""}"></div>
         <div class="qa-foot">
           <textarea class="qa-input" rows="2" placeholder="${on ? "问点什么…（Enter 发送，Shift+Enter 换行）" : "未连接 Copilot"}" ${on ? "" : "disabled"}></textarea>
           <div class="qa-actions">
-            <button class="qa-edit-btn" type="button" title="${copilotStatus.can_edit ? "让 Copilot 改 spec.json 并重新生成本书；输入框留空时，把上面的对话提炼后写到这一处" : "该书目录下需有 spec.json 才能写入"}" ${on ? "" : "disabled"}>写入电子书</button>
+            <button class="qa-edit-btn" type="button">写入电子书</button>
             <button class="qa-send" type="button" title="发送（Enter）" aria-label="发送" ${on ? "" : "disabled"}>${QA_ICON.send}</button>
           </div>
         </div>
       </div>${["n", "e", "s", "w", "ne", "se", "sw", "nw"].map(d => `<i class="qa-rz qa-rz-${d}" data-rz="${d}"></i>`).join("")}`;
     win.qaGeom = qaNewGeom();
     win.qaCtx = contextText;
+    win.qaAt = at || null;
+    win.qaThread = thread ? thread.id : "";
     qaPlace(win);
     vvLayer.appendChild(win);
     qaFront(win);
@@ -2445,6 +2512,7 @@
     const ta = win.querySelector(".qa-input");
     const sendBtn = win.querySelector(".qa-send");
     const editBtn = win.querySelector(".qa-edit-btn");
+    const delBtn = win.querySelector(".qa-del");
     const fold = () => win.classList.toggle("min");
     win.querySelector(".qa-min").onclick = fold;
     win.querySelector(".qa-close").onclick = () => {
@@ -2483,30 +2551,108 @@
     ta.addEventListener("input", fitInput);
     qaPrefill(win, initialQuote);
 
+    // 写入电子书 and the delete button follow whether the conversation is in the book
+    function syncSave(busy) {
+      const saved = !!win.qaThread;
+      editBtn.textContent = saved ? "已写入电子书" : "写入电子书";
+      editBtn.classList.toggle("saved", saved);
+      editBtn.disabled = !!busy || saved || !canSave || !on;
+      editBtn.title = !canSave ? "该书目录下需有 spec.json 才能写入"
+        : saved ? "这段对话在书里了：提问处有对话图标，目录的「对话」里也有；接着问的会一起存进去"
+          : "把这段对话存进书里：提问处出现对话图标，目录的「对话」里也能找到";
+      delBtn.hidden = !saved || !canSave || !on;
+    }
     function setBusy(busy) {
       sendBtn.disabled = busy;
-      editBtn.disabled = busy;
       ta.disabled = busy;
+      syncSave(busy);
     }
+    function addMsg(cls, text) {
+      const d = document.createElement("div");
+      d.className = cls;
+      d.textContent = text;
+      msgsEl.appendChild(d);
+      return d;
+    }
+    // an answer: Markdown, its symbols linked, the pages Copilot read under it
+    function showAnswer(div, text, urls) {
+      div.className = "qa-msg qa-msg-bot";
+      div.innerHTML = compileNoteRefsJS(renderMd(text));
+      linkifySymbols(div, fileFromLocation(locationLabel));
+      const pages = (urls || []).map(webLink).filter(Boolean);
+      if (pages.length) {
+        const web = document.createElement("div");
+        web.className = "qa-web";
+        web.innerHTML = "查阅的网页：" + pages.join("");
+        div.appendChild(web);
+      }
+    }
+    for (const m of messages) {
+      if (m.role === "user") addMsg("qa-msg qa-msg-user", m.text);
+      else showAnswer(addMsg("", ""), m.text, m.urls);
+    }
+    msgsEl.scrollTop = msgsEl.scrollHeight;
+    syncSave(false);
+
+    async function postThread(body) {
+      const { r, data } = await fetchJson("api/thread", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      }, 30000);
+      if (!data || !data.ok) throw new Error((data && data.error) || `HTTP ${r.status}`);
+      return data;
+    }
+    // into the book (a new conversation gets its id); once there, again after each answer
+    async function save(quiet) {
+      if (!messages.some(m => m.role === "assistant")) {
+        if (!quiet) addMsg("qa-msg qa-msg-err", "先问一轮，再把对话写进书里。");
+        return;
+      }
+      const first = messages.find(m => m.role === "user");
+      const t = {
+        id: win.qaThread, loc: locationLabel, at: win.qaAt, ctx: win.qaCtx, messages,
+        title: squash(first ? first.text : locationLabel).slice(0, 80),
+      };
+      syncSave(true);
+      try {
+        const data = await postThread({ action: "save", thread: t });
+        win.qaThread = data.thread.id;
+        upsertThread(data.thread);
+      } catch (err) {
+        if (quiet) showToast("这段对话没能存进书里：" + err.message, true);
+        else addMsg("qa-msg qa-msg-err", "写入失败：" + err.message);
+      } finally {
+        syncSave(false);
+        msgsEl.scrollTop = msgsEl.scrollHeight;
+      }
+    }
+    delBtn.onclick = async () => {
+      if (!win.qaThread || !confirm("从书里删掉这段对话？窗口里的内容还在，可以再写入。")) return;
+      try {
+        await postThread({ action: "delete", id: win.qaThread });
+        removeThread(win.qaThread);
+        win.qaThread = "";
+      } catch (err) {
+        showToast("删除失败：" + err.message, true);
+      }
+      syncSave(false);
+    };
 
     async function doSend() {
       const q = ta.value.trim();
       if (!q || sendBtn.disabled) return;
       messages.push({ role: "user", text: q });
-      const uDiv = document.createElement("div");
-      uDiv.className = "qa-msg qa-msg-user";
-      uDiv.textContent = q;
-      msgsEl.appendChild(uDiv);
+      addMsg("qa-msg qa-msg-user", q);
       ta.value = "";
       fitInput();
-      const bDiv = document.createElement("div");
-      bDiv.className = "qa-msg qa-msg-bot qa-wait";
-      bDiv.textContent = "思考中…";
-      msgsEl.appendChild(bDiv);
+      const bDiv = addMsg("qa-msg qa-msg-bot qa-wait", "思考中…");
       msgsEl.scrollTop = msgsEl.scrollHeight;
       setBusy(true);
+      let answered = false;
       try {
-        const data = await runCopilotJob("api/ask", { location: locationLabel, context: win.qaCtx, messages }, s => {
+        const asked = messages.map(m => ({ role: m.role, text: m.text }));
+        const data = await runCopilotJob("api/ask", { location: locationLabel, context: win.qaCtx, messages: asked }, s => {
           bDiv.textContent = `思考中… ${s}s`;
         });
         if (!data.ok) {
@@ -2514,17 +2660,9 @@
           bDiv.textContent = data.error || "请求失败";
           messages.pop();
         } else {
-          messages.push({ role: "assistant", text: data.reply });
-          bDiv.classList.remove("qa-wait");
-          bDiv.innerHTML = compileNoteRefsJS(renderMd(data.reply));
-          linkifySymbols(bDiv, fileFromLocation(locationLabel));
-          const pages = (data.urls || []).map(webLink).filter(Boolean);
-          if (pages.length) {
-            const web = document.createElement("div");
-            web.className = "qa-web";
-            web.innerHTML = "查阅的网页：" + pages.join("");
-            bDiv.appendChild(web);
-          }
+          messages.push({ role: "assistant", text: data.reply, urls: data.urls || [] });
+          showAnswer(bDiv, data.reply, data.urls);
+          answered = true;
         }
       } catch (err) {
         bDiv.className = "qa-msg qa-msg-err";
@@ -2535,76 +2673,11 @@
         msgsEl.scrollTop = msgsEl.scrollHeight;
         ta.focus({ preventScroll: true });
       }
-    }
-
-    async function doEdit() {
-      if (editBtn.disabled) return;
-      if (!copilotStatus.can_edit) {
-        const wDiv = document.createElement("div");
-        wDiv.className = "qa-msg qa-msg-err";
-        wDiv.innerHTML = "未开启改书：该书目录下没有 <code>spec.json</code>。";
-        msgsEl.appendChild(wDiv);
-        msgsEl.scrollTop = msgsEl.scrollHeight;
-        return;
-      }
-      let instr = ta.value.trim();
-      if (!instr) {
-        if (!messages.length) {
-          ta.placeholder = "先写修改指令，或先问一轮再点这里沉淀";
-          ta.focus({ preventScroll: true });
-          return;
-        }
-        instr = `请把上方对话中的核心结论提炼精简后，以最合适的形式（如 inline_notes 行间精注、var_meta 变量悬浮、func_deep_dives 函数精注或章节正文）写入电子书对应位置（${locationLabel}）。`;
-      }
-      const uDiv = document.createElement("div");
-      uDiv.className = "qa-msg qa-msg-user";
-      uDiv.textContent = "写入电子书：" + instr;
-      msgsEl.appendChild(uDiv);
-      ta.value = "";
-      fitInput();
-      const bDiv = document.createElement("div");
-      bDiv.className = "qa-msg qa-msg-bot qa-wait";
-      bDiv.textContent = "正在更新 spec.json 并重新渲染…";
-      msgsEl.appendChild(bDiv);
-      msgsEl.scrollTop = msgsEl.scrollHeight;
-      setBusy(true);
-      try {
-        const data = await runCopilotJob("api/edit", {
-          location: locationLabel,
-          context: win.qaCtx,
-          messages,
-          instruction: instr
-        }, s => {
-          bDiv.textContent = `正在更新 spec.json 并重新渲染… ${s}s`;
-        });
-        if (!data.ok) {
-          bDiv.className = "qa-msg qa-msg-err";
-          bDiv.textContent = "写入失败，书保持原样：" + (data.error || "请求失败");
-        } else {
-          const appliedCount = applyLiveOps(data.ops || []);
-          bDiv.classList.remove("qa-wait");
-          bDiv.innerHTML = compileNoteRefsJS(renderMd(data.reply || "已完成更新。"));
-          linkifySymbols(bDiv, fileFromLocation(locationLabel));
-          const row = document.createElement("div");
-          row.className = "qa-status-row";
-          const txtSpan = document.createElement("span");
-          txtSpan.textContent = appliedCount > 0
-            ? `已热更新 ${appliedCount} 处，已存入 spec.json`
-            : "已存入 spec.json";
-          row.appendChild(txtSpan);
-          bDiv.appendChild(row);
-        }
-      } catch (err) {
-        bDiv.className = "qa-msg qa-msg-err";
-        bDiv.textContent = "结果处理失败：" + err.message;
-      } finally {
-        setBusy(false);
-        msgsEl.scrollTop = msgsEl.scrollHeight;
-      }
+      if (answered && win.qaThread) save(true);
     }
 
     sendBtn.onclick = doSend;
-    editBtn.onclick = doEdit;
+    editBtn.onclick = () => save(false);
     ta.addEventListener("keydown", e => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(); }
     });
@@ -2612,149 +2685,152 @@
     return win;
   }
 
-  function applyLiveOps(ops) {
-    let count = 0;
-    for (const op of ops) {
-      if (!op || !op.op) continue;
-      if (op.op === "set_var_meta" && op.name && Array.isArray(op.entry)) {
-        const key = op.file ? `${op.file}::${op.name}` : op.name;
-        const old = VAR_META[key] || VAR_META[op.name];
-        const merged = [...op.entry];
-        while (merged.length < 4) merged.push(null);
-        if (old && old[4] && !merged[4]) merged[4] = old[4];
-        if (old && old[5] && !merged[5]) merged[5] = old[5];
-        VAR_META[key] = merged;
-        const scope = op.file ? document.getElementById(fileSlug(op.file)) : document;
-        if (scope) {
-          scope.querySelectorAll(".jtok, .vtok").forEach(el => {
-            if (el.textContent === op.name) {
-              el.classList.remove("jtok");
-              el.classList.add("vtok");
-              if (merged[3]) el.classList.add("has-svg");
-              el.dataset.v = key;
-            }
-          });
-        }
-        count++;
-      } else if (op.op === "set_func_doc" && op.key) {
-        const cur = FUNC_DOCS[op.key] || { qname: op.key, kind: "def", summary: "", params: [], ret: "" };
-        if (op.summary) cur.summary = op.summary;
-        if (op.ret !== undefined) cur.ret = op.ret;
-        if (Array.isArray(op.params)) cur.params = op.params;
-        FUNC_DOCS[op.key] = cur;
-        count++;
-      } else if (op.op === "set_deep_dive" && op.key) {
-        const dnid = "d::" + op.key;
-        const prevVal = SHORT_NOTES[dnid];
-        let label = op.title || (prevVal ? prevVal[0] : op.key);
-        if (label.includes("：")) label = label.split("：").slice(1).join("：").trim() || label;
-        else if (label.includes(": ")) label = label.split(": ").slice(1).join(": ").trim() || label;
-        const prevBody = prevVal ? prevVal[1] : "";
-        const bodyHtml = op.mode === "append" ? (prevBody + "\n" + (op.html || "")) : (op.html || prevBody);
-        const [rel, ln] = op.key.split("::");
-        SHORT_NOTES[dnid] = [label, bodyHtml, op.key, {}, "", `${rel}:${ln}:0`];
-        const lineEl = document.getElementById(`L-${fileSlug(rel)}-${ln}`);
-        if (lineEl) {
-          let pill = lineEl.querySelector(`.note-pill[data-note="${CSS.escape(dnid)}"]`);
-          if (!pill) {
-            pill = document.createElement("span");
-            pill.className = "note-pill";
-            pill.dataset.note = dnid;
-            setPillTitle(pill, false, label);
-            lineEl.appendChild(pill);
-          } else {
-            setPillTitle(pill, pill.classList.contains("open"), label);
-          }
-          const openBox = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(dnid)}"]`);
-          if (openBox) {
-            openBox.innerHTML = `${renderNoteToolsHtml(dnid, `${rel}:${ln}:0`)}<span class="nb-annot-t">▸ ${escHtml(label)}：</span>${compileNoteRefsJS(bodyHtml)}`;
-            linkifySymbols(openBox, rel);
-          }
-          flashLine(lineEl);
-        }
-        count++;
-      } else if (op.op === "add_inline_note" && op.file && op.needle) {
-        const cell = fileView(op.file);
-        if (cell) {
-          const lines = cell.querySelectorAll(".code-line");
-          const bodyHtml = op.body || "";
-          const titleTxt = op.title || "补充精注";
-          const nopts = (op.opts && typeof op.opts === "object") ? { ...op.opts } : {};
-          if (nopts.display === "static") delete nopts.display;
-          for (const lineEl of lines) {
-            const lc = lineEl.querySelector(".lc");
-            if (lc && lc.textContent.includes(op.needle)) {
-              const lnEl = lineEl.querySelector(".ln");
-              const lnNum = lnEl ? lnEl.textContent.trim() : "";
-              const existingPills = lineEl.querySelectorAll(".note-pill").length;
-              const locKey = lnNum ? `${op.file}:${lnNum}:${existingPills}` : "";
-              const locAlias = (lnNum && existingPills === 0) ? `${op.file}:${lnNum}` : "";
-              const nid = "nl" + Date.now().toString(36) + "_" + count;
-              SHORT_NOTES[nid] = [titleTxt, bodyHtml, lnNum ? `${op.file}::${lnNum}` : "", nopts, op.needle, locKey];
-              if (locKey) NOTE_BY_LOC[locKey] = nid;
-              if (locAlias) NOTE_BY_LOC[locAlias] = nid;
-              const pill = document.createElement("span");
-              pill.className = (bodyHtml && bodyHtml.trim()) ? "note-pill" : "note-pill title-only";
-              pill.dataset.note = nid;
-              if (nopts.display) pill.dataset.display = nopts.display;
-              if (nopts.trigger) pill.dataset.trigger = nopts.trigger;
-              if (nopts.click) pill.dataset.click = nopts.click;
-              setPillTitle(pill, false, titleTxt);
-              lineEl.appendChild(pill);
-              flashLine(lineEl);
-              count++;
-              break;
-            }
-          }
-        }
-      } else if (op.op === "append_doc" && op.key && op.html) {
-        // a design doc of the guided tree: every card of a node at that place
-        let shown = false;
-        for (const [nid, n] of Object.entries(TREE.nodes)) {
-          const at = n.line ? `${n.rel}::${n.line}` : n.rel;
-          if (!n.card || at !== op.key || shown) continue;
-          fileView(n.rel);
-          const body = document.querySelector(`.doc-row[data-node="${CSS.escape(nid)}"] .doc-body`);
-          if (!body) continue;
-          const wrap = document.createElement("div");
-          wrap.innerHTML = compileNoteRefsJS(op.html);
-          body.appendChild(wrap);
-          initAddedBlocks(wrap);
-          linkifySymbols(wrap, n.rel);
-          flashLine(wrap);
-          shown = true;
-          count++;
-        }
-      } else if (op.op === "append_principles" && op.html) {
-        const sec = document.getElementById("principles");
-        if (sec) {
-          const wrap = document.createElement("div");
-          wrap.innerHTML = op.html;
-          sec.appendChild(wrap);
-          initAddedBlocks(wrap);
-          flashLine(wrap);
-          count++;
-        }
-      } else if (op.op === "append_chapter_intro" && op.chapter_id && op.html) {
-        const sec = document.getElementById(op.chapter_id);
-        if (sec) {
-          const srcHead = sec.querySelector(".src-section-title");
-          const wrap = document.createElement("div");
-          wrap.innerHTML = op.html;
-          if (srcHead) srcHead.insertAdjacentElement("beforebegin", wrap);
-          else sec.appendChild(wrap);
-          initAddedBlocks(wrap);
-          flashLine(wrap);
-          count++;
-        }
+  // ===== Conversations saved into the book (写入电子书 -> serve api/thread -> spec qa_threads) =====
+  // Each hangs where it was asked (at): a code line {rel, line} (its icon in the line's gutter), a
+  // design doc {rel, doc, para?} (the icon at the end of that block, else in the doc's title bar), a
+  // block note {rel, bn: "a-b"} (its title bar) or the module summary {rel, mod}. The 对话 tab
+  // lists them in book order; a click there goes to the place and opens the conversation.
+  const thrById = id => QA_THREADS.find(t => t.id === id);
+  // the tree node whose design card stands at a place "rel::line"
+  function docNodeOf(key) {
+    for (const [id, n] of Object.entries(TREE.nodes)) if (n.card && docKey(n) === key) return id;
+    return null;
+  }
+  // where a conversation's icon goes in the built view of its file: [element, "pad" | "end" | "float"]
+  function threadHost(sec, t) {
+    const at = t.at || {};
+    const nid = at.doc && docNodeOf(at.doc);
+    const card = nid && sec.querySelector(`.doc-row[data-node="${CSS.escape(nid)}"] .doc-card`);
+    if (card) {
+      const body = card.querySelector(".doc-body");
+      const blk = at.para && body && Array.from(body.querySelectorAll(DOC_BLOCK)).find(b => blkKey(b) === at.para);
+      if (!blk) return [card.querySelector(".doc-head"), "end"];
+      if (blk.matches("table")) return [blk.querySelector("th, td") || blk, "end"];
+      const cap = blk.matches(".diagram-box") && blk.querySelector(".diagram-caption");
+      if (cap) return [cap, "end"];
+      return [blk, blk.matches("pre, .algo, .flow-card, .diagram-box") ? "float" : "end"];
+    }
+    if (at.bn) {
+      const [a, b] = at.bn.split("-");
+      const bnHead = sec.querySelector(`.bn-row[data-from="${+a}"][data-to="${+b}"] .bn-head`);
+      if (bnHead) return [bnHead, "end"];
+    }
+    const mod = at.mod && sec.querySelector(".mod-card");
+    if (mod) return [mod, "end"];
+    const line = at.line && document.getElementById(`L-${fileSlug(at.rel)}-${at.line}`);
+    const pad = line && line.querySelector(":scope > .ask-pad");
+    return pad ? [pad, "pad"] : null;
+  }
+  // the icons of the saved conversations in a built file view (again after a save or delete)
+  function placeThreadIcons(sec, rel) {
+    sec.querySelectorAll(".qa-th").forEach(el => el.remove());
+    const hosts = new Map();
+    for (const t of QA_THREADS) {
+      if (!t.at || t.at.rel !== rel) continue;
+      const h = threadHost(sec, t);
+      if (!h || !h[0]) continue;
+      if (!hosts.has(h[0])) hosts.set(h[0], { how: h[1], ts: [] });
+      hosts.get(h[0]).ts.push(t);
+    }
+    for (const [host, { how, ts }] of hosts) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `qa-th qa-th-${how}`;
+      b.dataset.th = ts.map(t => t.id).join(" ");
+      b.title = ts.map(t => `Copilot 对话：${t.title}`).join("\n") + "\n点击打开";
+      b.innerHTML = QA_ICON.thread;
+      if (how === "float") host.prepend(b);
+      else host.appendChild(b);
+    }
+  }
+  function refreshThreads(rel) {
+    if (views[rel]) placeThreadIcons(views[rel], rel);
+    renderThreadList();
+  }
+  function upsertThread(t) {
+    const i = QA_THREADS.findIndex(x => x.id === t.id);
+    if (i >= 0) QA_THREADS[i] = t;
+    else QA_THREADS.push(t);
+    refreshThreads(t.at.rel);
+  }
+  function removeThread(id) {
+    const i = QA_THREADS.findIndex(x => x.id === id);
+    if (i >= 0) refreshThreads(QA_THREADS.splice(i, 1)[0].at.rel);
+  }
+  function openThread(id) {
+    const t = thrById(id);
+    return t ? openQA(t.loc, t.ctx, "", t.at, t) : null;
+  }
+  // [file index, line] of a conversation, for the list in book order
+  function threadOrder(t) {
+    const at = t.at || {}, fi = FILES.findIndex(f => f.rel === at.rel);
+    const nid = at.doc && docNodeOf(at.doc);
+    const ln = at.line || (nid && (TREE.nodes[nid].start || TREE.nodes[nid].line)) || (at.bn ? +at.bn.split("-")[0] : 0);
+    return [fi < 0 ? FILES.length : fi, ln || 0];
+  }
+  function threadWhere(t) {
+    const at = t.at || {}, file = (at.rel || "").split("/").pop();
+    const nid = at.doc && docNodeOf(at.doc);
+    if (nid) return shortTitle(TREE.nodes[nid].title);
+    if (at.bn) return `${file}:L${at.bn.replace("-", "–")}`;
+    if (at.mod) return `${file} · 模块说明`;
+    return at.line ? `${file}:L${at.line}` : file;
+  }
+  // the 对话 tab: one row per conversation, its first question and where it was asked
+  function renderThreadList() {
+    if (!tabQa || !tocQa) return;
+    const ts = QA_THREADS.slice().sort((a, b) => {
+      const x = threadOrder(a), y = threadOrder(b);
+      return x[0] - y[0] || x[1] - y[1];
+    });
+    tabQa.hidden = !ts.length;
+    tabQa.textContent = `💬 ${ts.length} 个对话`;
+    tocQa.innerHTML = `<ul class="rm-list">${ts.map(t => `<li class="rm-node"><a class="rm-row" data-th="${escHtml(t.id)}" title="${escHtml(t.title)}">`
+      + `<span class="rm-caret"></span><span class="rm-link"><span class="rm-name">${escHtml(t.title)}</span>`
+      + `<span class="rm-desc">${escHtml(threadWhere(t))}</span></span></a></li>`).join("")}</ul>`;
+    if (!ts.length && tabQa.classList.contains("active")) showTab(tabCh);
+  }
+  // go where a conversation was asked (its folds and folded doc open) and open it
+  function goThread(id, fromEl) {
+    const t = thrById(id);
+    if (!t || !t.at) return;
+    const same = t.at.rel === curRel;
+    pushHistory(fromEl);
+    const sec = showFile(t.at.rel, true);
+    const h = sec && threadHost(sec, t);
+    if (h && h[0]) {
+      const card = h[0].closest(".doc-card");
+      if (card) card.classList.remove("collapsed");
+      revealLine(h[0]);
+      const el = h[1] === "pad" ? h[0].closest(".code-line") : h[0].closest(`${DOC_BLOCK}, .doc-head, .bn-head, .mod-card`) || h[0];
+      scrollToRow(el, same);
+      if (el.classList.contains("code-line")) flashLine(el);
+      else {
+        el.classList.add("qa-th-hit");
+        setTimeout(() => el.classList.remove("qa-th-hit"), 1800);
       }
     }
-    return count;
+    openThread(id);
   }
+  document.addEventListener("click", e => {
+    const icon = e.target.closest && e.target.closest(".qa-th[data-th]");
+    if (icon) {
+      e.preventDefault();
+      e.stopPropagation();
+      icon.dataset.th.split(" ").forEach(id => openThread(id));
+      return;
+    }
+    const item = e.target.closest && e.target.closest("#toc-qa a[data-th]");
+    if (item) {
+      e.preventDefault();
+      goThread(item.dataset.th, item);
+    }
+  });
+  renderThreadList();
 
   // Floating "💬 问 Copilot" pill on text selection
   const selBtn = document.getElementById("sel-ask-btn");
-  let selAnchor = null, selQuote = "", selLoc = "", selCtx = "";
+  let selAnchor = null, selQuote = "", selLoc = "", selCtx = "", selAt = null;
   document.addEventListener("mouseup", () => {
     const sel = window.getSelection();
     const txt = sel ? sel.toString().trim() : "";
@@ -2768,6 +2844,7 @@
       if (!view) return;
       const rel = view.dataset.rel, ln = lineOfRow(codeLine);
       selAnchor = codeLine; selLoc = `${rel}:L${ln}`; selCtx = gatherCodeContext(rel, ln); selQuote = txt;
+      selAt = { rel, line: ln };
     } else if (docCard) {
       const row = docCard.closest(".doc-row, .bn-row");
       const view = docCard.closest(".file-view");
@@ -2777,6 +2854,10 @@
       selLoc = `${head ? head.textContent.trim() : "设计说明"}${view ? " · " + view.dataset.rel : ""}`;
       selCtx = `选中内容：${txt}\n段落上下文：${(p.textContent || "").slice(0, 1600)}`;
       selQuote = txt;
+      const rel = view ? view.dataset.rel : "", n = row && TREE.nodes[row.dataset.node];
+      const blk = node.closest(DOC_BLOCK);
+      selAt = row && row.classList.contains("bn-row") ? { rel, bn: `${row.dataset.from}-${row.dataset.to}`, line: +row.dataset.from }
+        : n ? { rel, doc: docKey(n), ...(blk && docCard.contains(blk) ? { para: blkKey(blk) } : {}) } : { rel };
     } else {
       selBtn.style.display = "none"; return;
     }
@@ -2788,7 +2869,7 @@
   selBtn.addEventListener("mousedown", e => {
     e.preventDefault();
     selBtn.style.display = "none";
-    if (selAnchor) openQA(selLoc, selCtx, selQuote);
+    if (selAnchor) openQA(selLoc, selCtx, selQuote, selAt);
   });
 
   // ===== The Copilot button, above 返回上一处 (serve with copilot: body.cb-copilot). Dragged over the
@@ -2820,31 +2901,10 @@
     vvLayer.append(frame, marks, ghost);
     const tagEl = frame.firstChild;
 
-    const DOC_BLOCK = "p, li, pre, table, blockquote, .callout, .diagram-box, .flow-card, .algo, h1, h2, h3, h4, h5, h6";
     const SENT_SCOPE = "td, th, li, p, h1, h2, h3, h4, h5, h6, .diagram-caption, .al-ln, dd, dt, blockquote, pre";
     const seg = g => (window.Intl && Intl.Segmenter ? new Intl.Segmenter("zh", { granularity: g }) : null);
     const segWord = seg("word"), segSent = seg("sentence");
-    const squash = s => (s || "").replace(/\s+/g, " ").trim();
     const cut = (s, n) => (s.length > n ? s.slice(0, n) + "…" : s);
-    // a formula as TeX, without the wrappers of its symbols (symTex)
-    function texOf(kx) {
-      const a = kx.querySelector("annotation");
-      if (!a) return squash(kx.textContent);
-      let t = a.textContent;
-      for (let i; (i = t.search(/\\html(?:Data|Class)\{/)) >= 0;) {
-        const [, j] = braceArg(t, t.indexOf("{", i));
-        const [inner, k] = braceArg(t, j);
-        t = t.slice(0, i) + inner + t.slice(k);
-      }
-      return `$${squash(t)}$`;
-    }
-    // an element's text, formulas as their TeX
-    function plainText(el) {
-      if (!el.querySelector(".katex")) return squash(el.textContent);
-      const c = el.cloneNode(true);
-      c.querySelectorAll(".katex").forEach(k => k.replaceWith(texOf(k)));
-      return squash(c.textContent);
-    }
     // lines a..b of a file and 6 around them, the asked ones marked >>>
     function codeRange(rel, a, b) {
       const lines = sourceLines(rel) || [], out = [];
@@ -2948,6 +3008,7 @@
         els: [first, last], clip: line.closest(".src-body"),
         keep: e => { const l = e.closest(".code-line"); return !!l && l.parentElement === first.parentElement && blank(l); },
         loc: a === b ? `${rel}:L${a}` : `${rel}:L${a}-L${b}`,
+        at: { rel, line: ln },
         tag: `L${ln}` + (w ? ` · ${cut(w.text, 40)}` : ""),
         word: w, quote: w ? w.text : "",
         ctx: (w ? `所指：${rel} 第 ${ln} 行第 ${col} 列的「${w.text}」` : `所指：${rel} 第 ${ln} 行`)
@@ -2962,10 +3023,11 @@
       const body = card.querySelector(".doc-body");
       const all = cut(plainText(body || card), 1600);
       const keep = e => card.contains(e);
+      const at = n ? { rel, doc: docKey(n) } : { rel };
       const blk = body && body.contains(el) ? el.closest(DOC_BLOCK) : null;
       if (!blk || !body.contains(blk)) {
         if (body && body.contains(el)) return null;  // between two blocks
-        return { els: [card], keep, loc: `${title} · ${where}`, tag: "整段设计说明", word: null, quote: "", ctx: `设计说明「${title}」（${where}）：${all}` };
+        return { els: [card], keep, at, loc: `${title} · ${where}`, tag: "整段设计说明", word: null, quote: "", ctx: `设计说明「${title}」（${where}）：${all}` };
       }
       const cap = blk.classList.contains("diagram-box") && blk.querySelector(".diagram-caption");
       const para = blk.classList.contains("diagram-box")
@@ -2975,6 +3037,7 @@
       const w = wordUnder(el, x, y, false);
       return {
         els: [blk], keep, loc: `${title} · ${where} · 「${snip}」`,
+        at: n ? { ...at, para: blkKey(blk) } : at,
         tag: w ? `「${cut(w.text, 30)}」` : `「${snip}」`,
         word: w, quote: w ? w.text : "",
         ctx: pointed(w, sentenceOf(w, blk)) + `所在段落：${cut(para, 1600)}\n所在设计说明「${title}」（${where}）：${all}`,
@@ -2982,26 +3045,29 @@
     }
     // a block note, a note under a line or the module summary: all of it
     function pickNote(box, el, x, y, rel) {
-      let loc, head, code = "";
+      let loc, head, code = "", at = { rel };
       if (box.classList.contains("bn-card")) {
         const row = box.closest(".bn-row"), a = +row.dataset.from, b = +row.dataset.to;
         const title = squash((box.querySelector(".bn-title") || box).textContent);
         loc = `${title} · ${rel}:L${a}-L${b}`;
         head = `段落注释「${title}」`;
         code = codeRange(rel, a, b);
+        at = { rel, bn: `${a}-${b}`, line: a };
       } else if (box.classList.contains("nb-annot")) {
         const note = SHORT_NOTES[box.dataset.noteBox] || [];
         const ln = +((note[2] || "").split("::")[1] || 0), title = note[0] || "精注";
         loc = `${title} · ${rel}${ln ? ":L" + ln : ""}`;
         head = `行间精注「${title}」`;
         code = ln ? codeRange(rel, ln, ln) : "";
+        if (ln) at = { rel, line: ln };
       } else {
         loc = `模块说明 · ${rel}`;
         head = "模块说明";
+        at = { rel, mod: true };
       }
       const w = wordUnder(el, x, y, false);
       return {
-        els: [box], keep: e => box.contains(e), loc,
+        els: [box], keep: e => box.contains(e), loc, at,
         tag: w ? `「${cut(w.text, 30)}」` : head,
         word: w, quote: w ? w.text : "",
         ctx: pointed(w, sentenceOf(w, box)) + `${head}：${cut(plainText(box.querySelector(".bn-body") || box), 1600)}`
@@ -3068,7 +3134,7 @@
         clearTimeout(hintTimer);
         hintTimer = setTimeout(() => hint.classList.remove("on"), 2600);
       } else if (!cancel && d.cur) {
-        openQA(d.cur.loc, d.cur.ctx, d.cur.quote);
+        openQA(d.cur.loc, d.cur.ctx, d.cur.quote, d.cur.at);
       }
     }
     fab.addEventListener("pointerdown", e => {

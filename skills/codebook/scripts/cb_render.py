@@ -1006,6 +1006,8 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         "__FILE_BLOBS__": blobs,
         "__SOURCES_JSON__": sources,
         "__SYMBOLS_JSON__": json.dumps(spec.get("symbols") or {}, ensure_ascii=False),
+        # conversations saved with 写入电子书 (serve api/thread): reader and Copilot text, so no "<" at all
+        "__QA_THREADS_JSON__": json.dumps(spec.get("qa_threads") or [], ensure_ascii=False).replace("<", "\\u003c"),
     }
     # KaTeX only for a book whose docs or block notes write formulas or algorithms
     uses_math = any(
