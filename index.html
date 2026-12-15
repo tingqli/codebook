@@ -63,7 +63,7 @@
   </header>
   <div class="grid" id="grid">
     
-            <div class="book-group" data-book="cdna3_sdma" data-sig="cdna3_sdma_book.html:3eca8d6397b893696bfe395a2438eefbeb27f461,spec.json:bc69df520d805462bced343075d9b3c6f51e7b9a">
+            <div class="book-group" data-book="cdna3_sdma" data-sig="cdna3_sdma_book.html:8ad0da3fa2c17709a2be25353197789c68972130,spec.json:bc69df520d805462bced343075d9b3c6f51e7b9a">
             <a class="book-row" href="books/cdna3_sdma/cdna3_sdma_book.html" title="以 mori 的 SDMA 库 AnvilLib 为根的导读树：先讲 CDNA3 上 16 个 SDMA 引擎、KFD 的队列与门铃，再沿调用关系读到 kernel 里的环形队列协议、包格式和完成信号，然后是 shmem、all-to-all 的用法，FlyDSL kernel 经 mori.cco 使用 SDMA 的接口与它底下的 ccoSdma 实现，最后是测量程序。点哪一层就跳到哪段代码，设计说明（图、表、算法块）嵌在那段代码上方；不在主线上的函数折叠成 ⋯ 胶囊，集中列在「辅助 / 公共小函数」。21 个 C++ / HIP / Python 文件（10,200 行）全部内嵌，资料来源
 21 文件 · 451 函数悬浮 · 192 精注 · 7.18 MiB">
               <span class="row-title">CDNA3 SDMA 全解：从硬件引擎到 GPU 发起的拷贝（mori anvil 与 cco 精读）</span>
@@ -71,7 +71,7 @@
               <span class="row-go">→</span>
             </a>
             </div>
-            <div class="book-group" data-book="ds41_tp4_pcie" data-sig="ds41_tp4_pcie_book.html:805994f7dc353dd609da88829678ba3e53617d6f,spec.json:db22280ab7f57290e713ab3996753aa558299824">
+            <div class="book-group" data-book="ds41_tp4_pcie" data-sig="ds41_tp4_pcie_book.html:7759c56e4822447c562231f098d1c123fc9b7dd1,spec.json:db22280ab7f57290e713ab3996753aa558299824">
             <a class="book-row" href="books/ds41_tp4_pcie/ds41_tp4_pcie_book.html" title="rtx6kpro 部署手册《从电子到 Token》的源码篇：以四卡共用一颗 Switchtec PCIe Gen5 交换机的 TP4 为主线，从链路锁速脚本、p2pmark 的带宽与延迟测法，读到 vLLM 把一次 TP AllReduce 交给 B12X 的选路、IPC 板的集体分配、CuTe DSL 写的拉取式 one-shot kernel 与 PTX 屏障，再到 Engram 查表经 PCIe 读主机内存与 io_uring 读 NVMe。20 个 Python / CUDA / C 文件（13,090 行）全部内嵌，版本固定到提交。
 20 文件 · 515 函数悬浮 · 387 精注 · 9.68 MiB">
               <span class="row-title">从电子到 Token · 源码篇：DS4.1-Flash 在 PCIe 交换机上的 TP4（B12X · vLLM · p2pmark 精读）</span>
@@ -79,15 +79,15 @@
               <span class="row-go">→</span>
             </a>
             </div>
-            <div class="book-group" data-book="gfx1201_flydsl" data-sig="gfx1201_flydsl_book.html:b8a069be49186219e29f0e1d855349a42946ea5f,spec.json:ea157ae0bcac2f02cebb99c538c37f9437d2945b">
+            <div class="book-group" data-book="gfx1201_flydsl" data-sig="gfx1201_flydsl_book.html:6036626d96272577b4f1c10fca19e87af4620d19,spec.json:ea157ae0bcac2f02cebb99c538c37f9437d2945b">
             <a class="book-row" href="books/gfx1201_flydsl/gfx1201_flydsl_book.html" title="aiter 里为 RDNA4（Radeon RX 9070 XT / Radeon AI PRO R9700）写的 FlyDSL kernel：BF16 / F16 与 FP8 的 flash attention 前向，以及 per-tensor FP8 量化（可选 Hadamard 旋转）。先讲 RDNA4 上反复用到的写法——wave32 的 WMMA 16×16×16、换位相乘、xor-16 行归约、64 KiB 的 LDS 预算、经 VGPR 的协作加载、RDNA 的 V#、V 预取、FP8 打包——再沿每个算子的主流程读代码。8 个文件（4,549 行，aiter c58c3a2dc
-8 文件 · 131 函数悬浮 · 70 精注 · 4.03 MiB">
+8 文件 · 131 函数悬浮 · 70 精注 · 4.04 MiB">
               <span class="row-title">RDNA4（gfx1201）FlyDSL 算子精读：flash attention 与 FP8 量化</span>
               <span class="row-meta">ROCm · aiter · FlyDSL · RDNA4（gfx1201）</span>
               <span class="row-go">→</span>
             </a>
             </div>
-            <div class="book-group" data-book="gfx1250_flydsl" data-sig="gfx1250_flydsl_book.html:39cb94e233c6625e5e2c9d493b5189ff41c34245,spec.json:4bddf60033e6620157a02fe2e9cc39da553188ad">
+            <div class="book-group" data-book="gfx1250_flydsl" data-sig="gfx1250_flydsl_book.html:2d8bdb82116bd95362e3fa47dbbc803e2a4a631c,spec.json:4bddf60033e6620157a02fe2e9cc39da553188ad">
             <a class="book-row" href="books/gfx1250_flydsl/gfx1250_flydsl_book.html" title="aiter 里为 MI455X 写的 FlyDSL kernel：FP8 / MXFP4 / BF16 GEMM、MoE grouped GEMM 与 MegaMoE 通信、FMHA prefill、MLA decode、NVFP4 paged decode、DSA 打分，以及量化、RMSNorm、top-k。先单独讲 gfx1250 反复用到的写法——TDM 整块搬运、320 KiB LDS、拆分屏障、cluster 多播、split-K、WMMA 块缩放、pk8 量化、指令预取——再沿每个算子的主流程读代码。25 个文件（19,744 行，aiter c58c3a2dc）全部内嵌。
 25 文件 · 528 函数悬浮 · 191 精注 · 14.67 MiB">
               <span class="row-title">MI455X（gfx1250）FlyDSL 算子精读：GEMM、MoE、Attention 与访存 kernel</span>
@@ -95,7 +95,7 @@
               <span class="row-go">→</span>
             </a>
             </div>
-            <div class="book-group" data-book="mega_moe_gfx942" data-sig="mega_moe_gfx942_book.html:16afec644437376cfcc3e70f4ef0c4cfa87043d0,spec.json:8e1f6f417463c35c33296b2f0cce3eed855f9a4d">
+            <div class="book-group" data-book="mega_moe_gfx942" data-sig="mega_moe_gfx942_book.html:5011b632155b5f3722b73eec65d4324e32c036cb,spec.json:8e1f6f417463c35c33296b2f0cce3eed855f9a4d">
             <a class="book-row" href="books/mega_moe_gfx942/mega_moe_gfx942_book.html" title="以对外接口 MegaMoEGfx942 为根的导读树，沿调用关系逐层展开到每个子函数：点哪一层就跳到哪段代码，设计说明（图、表、无死锁论证）就嵌在那段代码的上方；不在主线上的辅助函数折叠成 ⋯ 胶囊、集中列在「辅助 / 公共小函数」；复杂代码段带段落注释，悬浮展开并框出所指的行。全部 23 个文件（6,144 行）内嵌，每个符号（含 FlyDSL / torch 等外部名字）都有悬浮说明。
 23 文件 · 286 函数悬浮 · 132 精注 · 5.33 MiB">
               <span class="row-title">深入剖析 MegaMoE gfx942：全源码内嵌精读版</span>

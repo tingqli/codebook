@@ -316,6 +316,20 @@
   .qa-web { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 10px; padding-top: 6px; border-top: 1px solid #21262d; font-size: 11.5px; color: #6e7681; }
   .qa-msg-bot .qa-web a { color: #7d8590; text-decoration: none; }
   .qa-msg-bot .qa-web a:hover { color: #58a6ff; text-decoration: underline; }
+  /* a conversation saved into the book (book.js placeThreadIcons): a small bubble where it was asked --
+     in a code line's gutter, at the end of a paragraph, in a title bar, or floating right in a figure,
+     code block or algorithm */
+  .qa-th {
+    display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin: 0 0 0 5px;
+    padding: 0; border: none; border-radius: 4px; background: none; color: #58a6ff; opacity: 0.8; cursor: pointer;
+    vertical-align: -2px; visibility: visible; line-height: 1;
+  }
+  .qa-th:hover { opacity: 1; background: rgba(56, 139, 253, 0.2); }
+  .qa-th-pad { margin: 0 1px; vertical-align: -3px; }
+  .qa-th-float { float: right; margin: 0 0 4px 8px; }
+  .qa-th-hit { outline: 2px solid rgba(250, 204, 21, 0.75); outline-offset: 3px; border-radius: 4px; }
+  .qa-edit-btn.saved:disabled { opacity: 0.9; color: #3fb950; background: none; }
+  .qa-del:hover { background: rgba(248, 81, 73, 0.15); color: #ff7b72; }
   .qa-rz { position: absolute; touch-action: none; }
   .qa-rz-n, .qa-rz-s { left: 12px; right: 12px; height: 8px; cursor: ns-resize; }
   .qa-rz-e, .qa-rz-w { top: 12px; bottom: 12px; width: 8px; cursor: ew-resize; }
@@ -954,9 +968,11 @@
     <div class="sidebar-tabs">
       <button class="tab-btn active" id="tab-ch">🧭 导读</button>
       <button class="tab-btn" id="tab-fl">📄 8 个文件</button>
+      <button class="tab-btn" id="tab-qa" hidden>💬 对话</button>
     </div>
     <nav class="toc" id="toc-ch"><ul class="rm-list"><li class="rm-node has-kids open" data-node="n0" style="--d:0"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n0" title="kernels/fmha_gfx1201/flash_attn_func.py"><span class="rm-name">gfx1201 FlyDSL 算子</span><span class="rm-desc">RDNA4 上的 flash attention 与 FP8 量化</span></a></div><ul class="rm-list"><li class="rm-node has-kids" data-node="n1" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n1" title="kernels/fmha_gfx1201/flash_attn_func.py:205"><span class="rm-name">公共技巧</span><span class="rm-desc">RDNA4 上反复用到的写法</span></a></div><ul class="rm-list"><li class="rm-node" data-node="n2" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n2" title="kernels/fmha_gfx1201/flash_attn_func.py:205"><span class="rm-name">wmma_acc</span><span class="rm-desc">wave32 的 WMMA 16×16×16</span></a></div></li><li class="rm-node" data-node="n3" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n3" title="kernels/fmha_gfx1201/flash_attn_func.py:471"><span class="rm-name">Sᵀ = K·Qᵀ</span><span class="rm-desc">换位相乘，P 直接当 B</span></a></div></li><li class="rm-node" data-node="n4" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n4" title="kernels/fmha_gfx1201/flash_attn_func.py:420"><span class="rm-name">reduction_peer</span><span class="rm-desc">xor-16 行归约</span></a></div></li><li class="rm-node" data-node="n5" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n5" title="kernels/fmha_gfx1201/flash_attn_func.py:31"><span class="rm-name">get_flash_attn_lds_bytes</span><span class="rm-desc">64 KiB 的 LDS 预算</span></a></div></li><li class="rm-node" data-node="n6" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n6" title="kernels/fmha_gfx1201/flash_attn_func_common.py:10"><span class="rm-name">kv_load_schedule</span><span class="rm-desc">协作加载</span></a></div></li><li class="rm-node" data-node="n7" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n7" title="kernels/buffer_ops.py:51"><span class="rm-name">_get_buffer_flags</span><span class="rm-desc">RDNA 的 V# 与越界读零</span></a></div></li><li class="rm-node" data-node="n8" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n8" title="kernels/fmha_gfx1201/flash_attn_func.py:434"><span class="rm-name">PREFETCH_V_ACROSS_ITERS</span><span class="rm-desc">V 预取与 LDS 读流水</span></a></div></li><li class="rm-node" data-node="n9" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n9" title="kernels/fmha_gfx1201/flash_attn_func_common.py:28"><span class="rm-name">mask_scores</span><span class="rm-desc">exp2 域 softmax 与按需 mask</span></a></div></li><li class="rm-node" data-node="n10" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n10" title="kernels/fmha_gfx1201/flash_attn_func_fp8.py:86"><span class="rm-name">_pack_probabilities_fp8</span><span class="rm-desc">OCP FP8</span></a></div></li><li class="rm-node" data-node="n11" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n11" title="kernels/fp8_quant_gfx1201.py:98"><span class="rm-name">一个 wave32 处理一行</span></a></div></li><li class="rm-node" data-node="n12" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n12" title="kernels/fmha_gfx1201/flash_attn_func.py:660"><span class="rm-name">launch_flash_attn_func</span><span class="rm-desc">编译属性与 LLVM 选项</span></a></div></li></ul></li><li class="rm-node has-kids" data-node="n13" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n13" title="kernels/fmha_gfx1201/flash_attn_func.py:39"><span class="rm-name">build_flash_attn_func_module</span><span class="rm-desc">BF16 / F16 flash attention</span></a></div><ul class="rm-list"><li class="rm-node" data-node="n14" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n14" title="kernels/fmha_gfx1201/flash_attn_func.py:156"><span class="rm-name">flash_attn_func_kernel</span><span class="rm-desc">拆 block_idx 与 LDS</span></a></div></li><li class="rm-node" data-node="n15" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n15" title="kernels/fmha_gfx1201/flash_attn_func.py:405"><span class="rm-name">q_b_packs</span><span class="rm-desc">Q 片段常驻寄存器</span></a></div></li><li class="rm-node" data-node="n16" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n16" title="kernels/fmha_gfx1201/flash_attn_func.py:321"><span class="rm-name">coop_load_k</span><span class="rm-desc">K 进 LDS</span></a></div></li><li class="rm-node" data-node="n17" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n17" title="kernels/fmha_gfx1201/flash_attn_func.py:472"><span class="rm-name">GEMM1</span><span class="rm-desc">Sᵀ = K·Qᵀ</span></a></div></li><li class="rm-node" data-node="n18" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n18" title="kernels/fmha_gfx1201/flash_attn_func.py:498"><span class="rm-name">mask 与在线 softmax</span></a></div></li><li class="rm-node" data-node="n19" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n19" title="kernels/fmha_gfx1201/flash_attn_func.py:347"><span class="rm-name">coop_load_v_global</span><span class="rm-desc">V 预取与写入</span></a></div></li><li class="rm-node" data-node="n20" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n20" title="kernels/fmha_gfx1201/flash_attn_func.py:302"><span class="rm-name">bf16_trunc_pack_v8</span><span class="rm-desc">P 截断打包</span></a></div></li><li class="rm-node" data-node="n21" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n21" title="kernels/fmha_gfx1201/flash_attn_func.py:582"><span class="rm-name">_load_v_rowmajor</span><span class="rm-desc">GEMM2 与读时转置</span></a></div></li><li class="rm-node" data-node="n22" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n22" title="kernels/fmha_gfx1201/flash_attn_func.py:648"><span class="rm-name">尾声</span><span class="rm-desc">1/l 与 16 B 写出</span></a></div></li></ul></li><li class="rm-node has-kids" data-node="n23" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n23" title="kernels/fmha_gfx1201/flash_attn_func_fp8.py:171"><span class="rm-name">build_flash_attn_func_module</span><span class="rm-desc">FP8 flash attention</span></a></div><ul class="rm-list"><li class="rm-node" data-node="n24" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n24" title="kernels/fmha_gfx1201/flash_attn_func_fp8.py:287"><span class="rm-name">flash_attn_func_kernel</span><span class="rm-desc">尺度与 Q 片段</span></a></div></li><li class="rm-node" data-node="n25" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n25" title="kernels/fmha_gfx1201/flash_attn_func_fp8.py:436"><span class="rm-name">coop_load_k</span><span class="rm-desc">K 以打包 dword 进 LDS</span></a></div></li><li class="rm-node" data-node="n26" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n26" title="kernels/fmha_gfx1201/flash_attn_func_fp8.py:609"><span class="rm-name">GEMM1</span><span class="rm-desc">FP8 WMMA</span></a></div></li><li class="rm-node" data-node="n27" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n27" title="kernels/fmha_gfx1201/flash_attn_func_fp8.py:119"><span class="rm-name">_update_online_softmax</span><span class="rm-desc">P·2⁸ 与量化后的行和</span></a></div></li><li class="rm-node" data-node="n28" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n28" title="kernels/fmha_gfx1201/flash_attn_func_fp8.py:469"><span class="rm-name">_store_v_transposed_fp8</span><span class="rm-desc">V 写时转置</span></a></div></li><li class="rm-node" data-node="n29" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n29" title="kernels/fmha_gfx1201/flash_attn_func_fp8.py:682"><span class="rm-name">GEMM2</span><span class="rm-desc">一次 64 位读的 Vᵀ 片段</span></a></div></li><li class="rm-node" data-node="n30" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n30" title="kernels/fmha_gfx1201/flash_attn_func_fp8.py:732"><span class="rm-name">尾声</span><span class="rm-desc">× v_scale / l</span></a></div></li></ul></li><li class="rm-node has-kids" data-node="n31" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n31" title="fmha_kernels.py:253"><span class="rm-name">flydsl_flash_attn_func</span><span class="rm-desc">主机入口</span></a></div><ul class="rm-list"><li class="rm-node" data-node="n32" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n32" title="fmha_kernels.py:86"><span class="rm-name">_pick_gfx1201_tiles</span><span class="rm-desc">按形状选 tile</span></a></div></li><li class="rm-node" data-node="n33" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n33" title="fmha_kernels.py:415"><span class="rm-name">LDS 超限时退 BLOCK_N</span></a></div></li><li class="rm-node" data-node="n34" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n34" title="fmha_kernels.py:432"><span class="rm-name">补齐与 tail mask</span></a></div></li><li class="rm-node" data-node="n35" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n35" title="fmha_kernels.py:145"><span class="rm-name">_validate_gfx1201_launch_limits</span><span class="rm-desc">Int32 与 V# 上限</span></a></div></li><li class="rm-node" data-node="n36" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n36" title="fmha_kernels.py:189"><span class="rm-name">_get_kernel</span><span class="rm-desc">按配置缓存 kernel</span></a></div></li></ul></li><li class="rm-node has-kids" data-node="n37" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n37" title="fp8_quant.py:55"><span class="rm-name">flydsl_fp8_quant</span><span class="rm-desc">FP8 量化（可选 Hadamard 旋转）</span></a></div><ul class="rm-list"><li class="rm-node" data-node="n38" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n38" title="kernels/fp8_quant_gfx1201.py:439"><span class="rm-name">flydsl_fp8_pertensor_quant</span><span class="rm-desc">两遍量化</span></a></div></li><li class="rm-node" data-node="n39" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n39" title="kernels/fp8_quant_gfx1201.py:76"><span class="rm-name">_build_kernel</span><span class="rm-desc">一遍 kernel 的构建</span></a></div></li><li class="rm-node" data-node="n40" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n40" title="kernels/fp8_quant_gfx1201.py:132"><span class="rm-name">寄存器里的 FWHT</span></a></div></li><li class="rm-node" data-node="n41" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n41" title="kernels/fp8_quant_gfx1201.py:157"><span class="rm-name">第一遍</span><span class="rm-desc">每行一个 amax</span></a></div></li><li class="rm-node" data-node="n42" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n42" title="kernels/fp8_quant_gfx1201.py:172"><span class="rm-name">第二遍</span><span class="rm-desc">缩放、夹紧、打包</span></a></div></li><li class="rm-node" data-node="n43" style="--d:2"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-node="n43" title="kernels/fp8_quant_gfx1201.py:387"><span class="rm-name">flydsl_fp8_qkv_d64_quant</span><span class="rm-desc">D64 三 wave 融合</span></a></div></li></ul></li></ul></li></ul><ul class="rm-list rm-helpers"><li class="rm-node has-kids rm-hroot" style="--d:0"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link rm-htitle"><span class="rm-name">🧰 辅助 / 公共小函数</span></a><span class="rm-count">103</span></div><ul class="rm-list"><li class="rm-helper" data-helper="0" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="0"><span class="rm-name">_gfx1201_fmha_lds_bytes</span><span class="rm-desc">选定 kernel 的静态 LDS 字节数：FP8 与 BF16/F16 各用…</span></a></div></li><li class="rm-helper" data-helper="1" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="1"><span class="rm-name">_torch_dtype_to_str</span><span class="rm-desc">torch dtype → &#x27;bf16&#x27; / &#x27;f16&#x27;，其余类型报错。</span></a></div></li><li class="rm-helper" data-helper="2" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="2"><span class="rm-name">_storage_byte_range</span><span class="rm-desc">张量视图在底层存储里触及的半开字节区间。</span></a></div></li><li class="rm-helper" data-helper="3" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="3"><span class="rm-name">_storage_overlaps</span><span class="rm-desc">两个张量是否在同一存储上字节重叠。</span></a></div></li><li class="rm-helper" data-helper="4" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="4"><span class="rm-name">_has_unsupported_internal_overlap</span><span class="rm-desc">out 是否有内部重叠或无法判断的跨步（老版本 PyTorch 退化为只接受连…</span></a></div></li><li class="rm-helper" data-helper="5" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="5"><span class="rm-name">_get_fp8_gfx1201_kernel</span><span class="rm-desc">按形状、mask 与 tile 缓存 FP8 kernel 的构建结果。</span></a></div></li><li class="rm-helper" data-helper="6" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="6"><span class="rm-name">_pad_seq</span><span class="rm-desc">把序列维补 pad 行零；FP8 张量按 uint8 补（全零字节就是 0.0…</span></a></div></li><li class="rm-helper" data-helper="7" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="7"><span class="rm-name">_check_out</span><span class="rm-desc">（gfx950 / gfx1250 路径用）校验调用者给的 out：dtype…</span></a></div></li><li class="rm-helper" data-helper="8" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="8"><span class="rm-name">_is_per_tensor_descale</span><span class="rm-desc">（gfx950 路径用）是否为 per-tensor 的 f32 反量化尺度。</span></a></div></li><li class="rm-helper" data-helper="9" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="9"><span class="rm-name">_has_implicit_bshd_batch_stride</span><span class="rm-desc">（BSHD kernel 用）张量的 batch 跨度是否等于 seq_len…</span></a></div></li><li class="rm-helper" data-helper="10" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="10"><span class="rm-name">_fp8_gfx950_supported</span><span class="rm-desc">gfx950 FP8 kernel 的准入条件：E4M3 Q/K/V、per-…</span></a></div></li><li class="rm-helper" data-helper="11" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="11"><span class="rm-name">flydsl_flash_attn_varlen_fwd</span><span class="rm-desc">FlyDSL 的 varlen（THD）前向路由：gfx950 FP8 与 g…</span></a></div></li><li class="rm-helper" data-helper="12" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="12"><span class="rm-name">flydsl_flash_attn_paged_fwd</span><span class="rm-desc">分页 KV 的 prefill 路由（gfx1250）：页池 + 页表；不支持…</span></a></div></li><li class="rm-helper" data-helper="13" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="13"><span class="rm-name">flydsl_mha_batch_prefill</span><span class="rm-desc">gfx950 上 mha_batch_prefill_func 的 FlyDS…</span></a></div></li><li class="rm-helper" data-helper="14" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="14"><span class="rm-name">flydsl_flash_attn_batch_fwd</span><span class="rm-desc">批量 BSHD 前向路由：gfx950 FP8 与 gfx1250 BF16/…</span></a></div></li><li class="rm-helper" data-helper="15" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="15"><span class="rm-name">flydsl_flash_attn_varlen_bwd</span><span class="rm-desc">FlyDSL 的 varlen 反向（gfx942）：原地填 dq / dk…</span></a></div></li><li class="rm-helper" data-helper="16" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="16"><span class="rm-name">_gpu_arch_cached</span><span class="rm-desc">按设备号缓存 gcnArchName 的基名（如 gfx1201）。</span></a></div></li><li class="rm-helper" data-helper="17" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="17"><span class="rm-name">_gpu_arch</span><span class="rm-desc">某个设备的 gfx 架构名。</span></a></div></li><li class="rm-helper" data-helper="18" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="18"><span class="rm-name">_validate_quant_buffer_byte_extent</span><span class="rm-desc">检查每个输入按补齐后的 D 计算的字节数小于 2³²：V# 的 num_rec…</span></a></div></li><li class="rm-helper" data-helper="19" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="19"><span class="rm-name">quant_one</span><span class="rm-desc">量化一个张量：D 为 2 的幂时直接调用；否则补零到下一个 2 的幂、不旋转量…</span></a></div></li><li class="rm-helper" data-helper="20" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="20"><span class="rm-name">_unwrap_value</span><span class="rm-desc">逐层剥掉 ArithValue / 数值包装，拿到底层 ir.Value。</span></a></div></li><li class="rm-helper" data-helper="21" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="21"><span class="rm-name">_ptr8_to_v4i32</span><span class="rm-desc">把 buffer 资源（!llvm.ptr ）重解释为 ：标量 s_buffe…</span></a></div></li><li class="rm-helper" data-helper="22" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="22"><span class="rm-name">get_element_ptr</span><span class="rm-desc">由基址加字节偏移（动态与静态两部分）构造 LLVM GEP。</span></a></div></li><li class="rm-helper" data-helper="23" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="23"><span class="rm-name">BufferResourceDescriptor</span><span class="rm-desc">buffer 资源描述符的薄封装：基址（uniform，放 SGPR）、str…</span></a></div></li><li class="rm-helper" data-helper="24" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="24"><span class="rm-name">__init__</span><span class="rm-desc">用一个 ROCDL 资源值构造描述符对象。</span></a></div></li><li class="rm-helper" data-helper="25" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="25"><span class="rm-name">from_memref</span><span class="rm-desc">由 memref 构造描述符：取对齐基址（可加字节偏移），flags 取自 _…</span></a></div></li><li class="rm-helper" data-helper="26" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="26"><span class="rm-name">_num_records_from_memref_type</span><span class="rm-desc">尽力从静态 memref 类型推出字节数（形状 × 元素字节）；动态形状时返回…</span></a></div></li><li class="rm-helper" data-helper="27" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="27"><span class="rm-name">create_buffer_resource_from_addr</span><span class="rm-desc">由 64 位设备地址构造描述符（没有 memref 时用，例如对端地址）；缓冲…</span></a></div></li><li class="rm-helper" data-helper="28" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="28"><span class="rm-name">create_buffer_resource</span><span class="rm-desc">from_memref 的简化封装，直接返回资源值。</span></a></div></li><li class="rm-helper" data-helper="29" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="29"><span class="rm-name">buffer_load</span><span class="rm-desc">buffer_load：元素偏移乘元素字节数变成字节偏移，带掩码时把无效 la…</span></a></div></li><li class="rm-helper" data-helper="30" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="30"><span class="rm-name">buffer_store</span><span class="rm-desc">buffer_store：默认把元素偏移换成字节偏移，带掩码时把无效 lane…</span></a></div></li><li class="rm-helper" data-helper="31" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="31"><span class="rm-name">SharedStorage</span><span class="rm-desc">LDS 结构：一个 16 字节对齐的元素数组 kv，前一段是 K tile，后…</span></a></div></li><li class="rm-helper" data-helper="32" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="32"><span class="rm-name">_fmax</span><span class="rm-desc">两个 f32 取最大值（maximumf：NaN 传播）。</span></a></div></li><li class="rm-helper" data-helper="33" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="33"><span class="rm-name">_as_elem_ptr</span><span class="rm-desc">取张量的 64 位基址，重解释成元素类型的全局指针；之后用 add_offse…</span></a></div></li><li class="rm-helper" data-helper="34" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="34"><span class="rm-name">_bounds_checked_buf_ptr</span><span class="rm-desc">手工构造 V 的 buffer 描述符（V#）：flags = DATA_FO…</span></a></div></li><li class="rm-helper" data-helper="35" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="35"><span class="rm-name">lds_view</span><span class="rm-desc">LDS 上从 offset 起 width 个元素的一维视图。</span></a></div></li><li class="rm-helper" data-helper="36" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="36"><span class="rm-name">lds_load</span><span class="rm-desc">从 LDS 读 width 个连续元素。</span></a></div></li><li class="rm-helper" data-helper="37" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="37"><span class="rm-name">lds_store</span><span class="rm-desc">把一个向量写进 LDS。</span></a></div></li><li class="rm-helper" data-helper="38" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="38"><span class="rm-name">global_idx</span><span class="rm-desc">Q / O 的扁平元素下标：((batch × seq_len + token…</span></a></div></li><li class="rm-helper" data-helper="39" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="39"><span class="rm-name">kv_global_idx</span><span class="rm-desc">K 的扁平下标：同上，序列长度换成 seq_len_kv（cross atte…</span></a></div></li><li class="rm-helper" data-helper="40" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="40"><span class="rm-name">v_idx</span><span class="rm-desc">V 在本 batch 切片内的下标：batch 偏移已经折进 V 描述符的基址。</span></a></div></li><li class="rm-helper" data-helper="41" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="41"><span class="rm-name">_load_global_half_vec</span><span class="rm-desc">从全局内存读 width 个连续元素（8 个 bf16 = 一条 16 B 读…</span></a></div></li><li class="rm-helper" data-helper="42" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="42"><span class="rm-name">_store_global_half</span><span class="rm-desc">向全局内存写一个向量（这里是一行的 8 个 bf16，16 B）。</span></a></div></li><li class="rm-helper" data-helper="43" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="43"><span class="rm-name">_bitcast_i32</span><span class="rm-desc">f32 按位重解释为 i32。</span></a></div></li><li class="rm-helper" data-helper="44" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="44"><span class="rm-name">_pack_bf16_pair</span><span class="rm-desc">两个 f32 截断成 bf16 拼进一个 i32：hi 保留高 16 位，lo…</span></a></div></li><li class="rm-helper" data-helper="45" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="45"><span class="rm-name">k_buf_base</span><span class="rm-desc">第 buf_id 个 K 缓冲在 LDS 中的起始元素偏移（本 kernel…</span></a></div></li><li class="rm-helper" data-helper="46" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="46"><span class="rm-name">v_buf_base</span><span class="rm-desc">V 缓冲的起始偏移（紧接在 K 缓冲之后）。</span></a></div></li><li class="rm-helper" data-helper="47" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="47"><span class="rm-name">_v_store_row_major</span><span class="rm-desc">把 8 个 V 元素写进 LDS 的 V tile（行优先，行跨度 D + 4…</span></a></div></li><li class="rm-helper" data-helper="48" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="48"><span class="rm-name">coop_store_v_lds</span><span class="rm-desc">把预取在寄存器里的 V 写进 LDS（softmax 之后、GEMM2 之前）…</span></a></div></li><li class="rm-helper" data-helper="49" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="49"><span class="rm-name">_launch</span><span class="rm-desc">调用入口：取出 stream，经 _run_compiled 发射（首次编译并…</span></a></div></li><li class="rm-helper" data-helper="50" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="50"><span class="rm-name">_compile</span><span class="rm-desc">只编译：flyc.compile 返回编译好的函数，给测试与预热用。</span></a></div></li><li class="rm-helper" data-helper="51" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="51"><span class="rm-name">flatten_scores</span><span class="rm-desc">把 Sᵀ 累加器拍平成列表：第 acc 个累加器的第 row 个元素排在 ac…</span></a></div></li><li class="rm-helper" data-helper="52" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="52"><span class="rm-name">_fmul_scalar</span><span class="rm-desc">标量 f32 乘法（快速数学策略由编译提示给出）。</span></a></div></li><li class="rm-helper" data-helper="53" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="53"><span class="rm-name">_fadd_scalar</span><span class="rm-desc">标量 f32 加法。</span></a></div></li><li class="rm-helper" data-helper="54" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="54"><span class="rm-name">_fsub_scalar</span><span class="rm-desc">标量 f32 减法。</span></a></div></li><li class="rm-helper" data-helper="55" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="55"><span class="rm-name">_fmax</span><span class="rm-desc">f32 最大值，一边为 NaN 时取另一边（maxnumf）。</span></a></div></li><li class="rm-helper" data-helper="56" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="56"><span class="rm-name">_fmul_vec</span><span class="rm-desc">两个向量逐元素相乘，返回裸 ir.Value。</span></a></div></li><li class="rm-helper" data-helper="57" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="57"><span class="rm-name">_wave32_peer</span><span class="rm-desc">取 lane xor 16 上的同名值（wave32 的另一半）。</span></a></div></li><li class="rm-helper" data-helper="58" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="58"><span class="rm-name">_next_kv_tile_start</span><span class="rm-desc">下一个 KV tile 的起点；越过上界时回到 0，让最后一次预取读一个合法地…</span></a></div></li><li class="rm-helper" data-helper="59" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="59"><span class="rm-name">get_flash_attn_fp8_lds_bytes</span><span class="rm-desc">FP8 kernel 的静态 LDS：K tile BLOCK_N × (D…</span></a></div></li><li class="rm-helper" data-helper="60" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="60"><span class="rm-name">SharedStorage</span><span class="rm-desc">LDS 结构：dword 数组，K tile 在前（BLOCK_N × (D…</span></a></div></li><li class="rm-helper" data-helper="61" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="61"><span class="rm-name">wmma_acc_fp8</span><span class="rm-desc">执行一条 FP8 16×16×16 WMMA：A、B 各 2 个 i32（8…</span></a></div></li><li class="rm-helper" data-helper="62" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="62"><span class="rm-name">lds_i32_view</span><span class="rm-desc">LDS 的 dword 视图：从第 offset 个 dword 起 widt…</span></a></div></li><li class="rm-helper" data-helper="63" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="63"><span class="rm-name">global_idx</span><span class="rm-desc">Q / O 的扁平元素下标（BSHD）。</span></a></div></li><li class="rm-helper" data-helper="64" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="64"><span class="rm-name">kv_global_idx</span><span class="rm-desc">K / V 的扁平元素下标（序列长度用 seq_len_kv）。</span></a></div></li><li class="rm-helper" data-helper="65" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="65"><span class="rm-name">_store_output_vec</span><span class="rm-desc">经 V# 视图写 8 个 bf16 输出（16 B）。</span></a></div></li><li class="rm-helper" data-helper="66" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="66"><span class="rm-name">_load_global_fp8</span><span class="rm-desc">经 V# 视图读 FP8：字节下标按需除以 4 换成 dword 下标，再做一…</span></a></div></li><li class="rm-helper" data-helper="67" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="67"><span class="rm-name">kv_load_coords</span><span class="rm-desc">协作加载的坐标：线程号 + 批号 × BLOCK_SIZE，用 idx2crd…</span></a></div></li><li class="rm-helper" data-helper="68" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="68"><span class="rm-name">_store_k_packed</span><span class="rm-desc">把 16 字节 K 写成 LDS 里 4 个打包的 dword（行跨度 (D…</span></a></div></li><li class="rm-helper" data-helper="69" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="69"><span class="rm-name">_load_v_transposed</span><span class="rm-desc">GEMM2 读 Vᵀ 的 A 片段：d = dc × 16 + lane%16…</span></a></div></li><li class="rm-helper" data-helper="70" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="70"><span class="rm-name">coop_load_v_global</span><span class="rm-desc">发出一个 V tile 的全局读（每线程 16 B），留在寄存器；多出的线程把…</span></a></div></li><li class="rm-helper" data-helper="71" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="71"><span class="rm-name">coop_store_v_lds</span><span class="rm-desc">把寄存器里的 V 按转置写进 LDS；最后一批的越界线程跳过。</span></a></div></li><li class="rm-helper" data-helper="72" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="72"><span class="rm-name">launch_flash_attn_func</span><span class="rm-desc">JIT 启动器：同 BF16 版，另把 kernel 符号名改成带形状的描述名…</span></a></div></li><li class="rm-helper" data-helper="73" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="73"><span class="rm-name">_launch</span><span class="rm-desc">调用入口：取出 stream，经 _run_compiled 发射。</span></a></div></li><li class="rm-helper" data-helper="74" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="74"><span class="rm-name">_compile</span><span class="rm-desc">只编译：尺度以 1 元素 f32 设备张量传入（不是主机浮点数）。</span></a></div></li><li class="rm-helper" data-helper="75" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="75"><span class="rm-name">_storage_byte_range</span><span class="rm-desc">张量视图在底层存储里实际触及的半开字节区间（按各维 stride 的正负求首尾…</span></a></div></li><li class="rm-helper" data-helper="76" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="76"><span class="rm-name">_storage_overlaps</span><span class="rm-desc">两个张量是否在同一存储上有字节重叠（用来拒绝 out 与输入别名）。</span></a></div></li><li class="rm-helper" data-helper="77" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="77"><span class="rm-name">launch</span><span class="rm-desc">启动器：grid = M 行（每行一个 WG = 一个 wave32），blo…</span></a></div></li><li class="rm-helper" data-helper="78" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="78"><span class="rm-name">_compile</span><span class="rm-desc">按 (设备, D, rotate, mode) 缓存编译好的启动器，并设 wa…</span></a></div></li><li class="rm-helper" data-helper="79" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="79"><span class="rm-name">_build_qkv_d64_kernel</span><span class="rm-desc">构建 D = 64、Q/K/V 同形时的融合版：一个 96 线程的 WG 含三…</span></a></div></li><li class="rm-helper" data-helper="80" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="80"><span class="rm-name">kernel</span><span class="rm-desc">D64 融合 kernel 体：按 wave 号分派到 Q / K / V，V…</span></a></div></li><li class="rm-helper" data-helper="81" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="81"><span class="rm-name">process</span><span class="rm-desc">处理一个张量的一行（D = 64，每 lane 2 个 bf16）：可选 FW…</span></a></div></li><li class="rm-helper" data-helper="82" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="82"><span class="rm-name">launch</span><span class="rm-desc">启动器：grid = M 行，block = 96（三个 wave32）。</span></a></div></li><li class="rm-helper" data-helper="83" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="83"><span class="rm-name">_compile_qkv_d64</span><span class="rm-desc">按 (设备, rotate, mode) 缓存 D64 融合 kernel 的…</span></a></div></li><li class="rm-helper" data-helper="84" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="84"><span class="rm-name">ceildiv</span><span class="rm-desc">向上取整除法，保持 Python int 或 DSL 标量的类型。</span></a></div></li><li class="rm-helper" data-helper="85" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="85"><span class="rm-name">per_device_cache</span><span class="rm-desc">functools.cache 再加上当前设备作为键：编译好的 kernel…</span></a></div></li><li class="rm-helper" data-helper="86" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="86"><span class="rm-name">cached</span><span class="rm-desc">真正的缓存层：键 = (设备, 参数)。</span></a></div></li><li class="rm-helper" data-helper="87" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="87"><span class="rm-name">wrapper</span><span class="rm-desc">对外的包装：取 torch 当前设备号后查缓存。</span></a></div></li><li class="rm-helper" data-helper="88" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="88"><span class="rm-name">format_kernel_name</span><span class="rm-desc">把 kernel 名里的 &#x27;-&#x27; 换成 &#x27;_&#x27;（负的配置值会产生 &#x27;-&#x27;，汇编…</span></a></div></li><li class="rm-helper" data-helper="89" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="89"><span class="rm-name">kernel_signature</span><span class="rm-desc">把构建参数拼成 kernel 名后缀（布尔写成 0/1），让每个变体有不同的符…</span></a></div></li><li class="rm-helper" data-helper="90" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="90"><span class="rm-name">ord_signed_f32</span><span class="rm-desc">把 f32 映射成可直接比较的 int32：负数翻转数值位，±0 合一，NaN…</span></a></div></li><li class="rm-helper" data-helper="91" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="91"><span class="rm-name">uint32_to_int32</span><span class="rm-desc">把 0..2³²−1 的无符号值换成同位型的有符号 int32。</span></a></div></li><li class="rm-helper" data-helper="92" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="92"><span class="rm-name">_atomic_rmw_i32</span><span class="rm-desc">原子读改写的公共部分：memref 迭代器加偏移，调用给定的原子操作。</span></a></div></li><li class="rm-helper" data-helper="93" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="93"><span class="rm-name">atomic_add_i32</span><span class="rm-desc">int32 原子加，返回旧值。</span></a></div></li><li class="rm-helper" data-helper="94" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="94"><span class="rm-name">atomic_or_i32</span><span class="rm-desc">int32 原子或，返回旧值。</span></a></div></li><li class="rm-helper" data-helper="95" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="95"><span class="rm-name">atomic_max_i32</span><span class="rm-desc">int32 原子取最大值，返回旧值（结果与 lane 服务顺序无关）。</span></a></div></li><li class="rm-helper" data-helper="96" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="96"><span class="rm-name">pin_i32</span><span class="rm-desc">用一条空 inline asm 让 value 依赖 deps：由它派生的值不…</span></a></div></li><li class="rm-helper" data-helper="97" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="97"><span class="rm-name">get_warp_size</span><span class="rm-desc">按架构给出 wave 大小：gfx10 / gfx11 / gfx12（含 g…</span></a></div></li><li class="rm-helper" data-helper="98" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="98"><span class="rm-name">default_f8_type</span><span class="rm-desc">按架构选 E4M3 类型：gfx95x 与 gfx12x 为 OCP 的 E4…</span></a></div></li><li class="rm-helper" data-helper="99" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="99"><span class="rm-name">dtype_to_elem_type</span><span class="rm-desc">dtype 字符串 → MLIR 标量类型（f32 / f16 / bf16）。</span></a></div></li><li class="rm-helper" data-helper="100" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="100"><span class="rm-name">create_llvm_ptr</span><span class="rm-desc">把整数地址变成给定地址空间的 LLVM 裸指针（原子与 intrinsic 用…</span></a></div></li><li class="rm-helper" data-helper="101" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="101"><span class="rm-name">stream_ptr_to_async_token</span><span class="rm-desc">把流指针包成 gpu 方言的 async token（launch 用）。</span></a></div></li><li class="rm-helper" data-helper="102" style="--d:1"><div class="rm-row"><span class="rm-caret"></span><a class="rm-link" data-goto-helper="102"><span class="rm-name">set_slp_vectorize_once_used</span><span class="rm-desc">给 JIT 函数设 LLVM 选项 slp-vectorize-once-us…</span></a></div></li></ul></li></ul></nav>
     <nav class="toc hidden" id="toc-fl"><ul class="rm-list fl-tree"><li class="rm-node has-kids fl-chn" style="--d:0"><div class="rm-row"><span class="rm-caret"></span><span class="rm-link fl-ch"><span class="toc-num">01</span><span class="rm-name">技巧：公共件与 RDNA 分支</span></span><span class="rm-count">3</span></div><ul class="rm-list"><li style="--d:1"><a class="rm-row fl-item" data-file="kernels/fmha_gfx1201/flash_attn_func_common.py" title="kernels/fmha_gfx1201/flash_attn_func_common.py"><span class="rm-caret"></span><span class="rm-link"><span class="rm-name">flash_attn_func_common.py</span><span class="rm-desc">kernels/fmha_gfx1201</span></span><span class="fl-n">52</span></a></li><li style="--d:1"><a class="rm-row fl-item" data-file="kernels/buffer_ops.py" title="kernels/buffer_ops.py"><span class="rm-caret"></span><span class="rm-link"><span class="rm-name">buffer_ops.py</span><span class="rm-desc">kernels</span></span><span class="fl-n">568</span></a></li><li style="--d:1"><a class="rm-row fl-item" data-file="kernels/kernels_common.py" title="kernels/kernels_common.py"><span class="rm-caret"></span><span class="rm-link"><span class="rm-name">kernels_common.py</span><span class="rm-desc">kernels</span></span><span class="fl-n">261</span></a></li></ul></li><li class="rm-node has-kids fl-chn" style="--d:0"><div class="rm-row"><span class="rm-caret"></span><span class="rm-link fl-ch"><span class="toc-num">02</span><span class="rm-name">flash attention：BF16 / F16</span></span><span class="rm-count">1</span></div><ul class="rm-list"><li style="--d:1"><a class="rm-row fl-item" data-file="kernels/fmha_gfx1201/flash_attn_func.py" title="kernels/fmha_gfx1201/flash_attn_func.py"><span class="rm-caret"></span><span class="rm-link"><span class="rm-name">flash_attn_func.py</span><span class="rm-desc">kernels/fmha_gfx1201</span></span><span class="fl-n">743</span></a></li></ul></li><li class="rm-node has-kids fl-chn" style="--d:0"><div class="rm-row"><span class="rm-caret"></span><span class="rm-link fl-ch"><span class="toc-num">03</span><span class="rm-name">flash attention：FP8</span></span><span class="rm-count">1</span></div><ul class="rm-list"><li style="--d:1"><a class="rm-row fl-item" data-file="kernels/fmha_gfx1201/flash_attn_func_fp8.py" title="kernels/fmha_gfx1201/flash_attn_func_fp8.py"><span class="rm-caret"></span><span class="rm-link"><span class="rm-name">flash_attn_func_fp8.py</span><span class="rm-desc">kernels/fmha_gfx1201</span></span><span class="fl-n">846</span></a></li></ul></li><li class="rm-node has-kids fl-chn" style="--d:0"><div class="rm-row"><span class="rm-caret"></span><span class="rm-link fl-ch"><span class="toc-num">04</span><span class="rm-name">主机入口</span></span><span class="rm-count">1</span></div><ul class="rm-list"><li style="--d:1"><a class="rm-row fl-item" data-file="fmha_kernels.py" title="fmha_kernels.py"><span class="rm-caret"></span><span class="rm-link"><span class="rm-name">fmha_kernels.py</span></span><span class="fl-n">1412</span></a></li></ul></li><li class="rm-node has-kids fl-chn" style="--d:0"><div class="rm-row"><span class="rm-caret"></span><span class="rm-link fl-ch"><span class="toc-num">05</span><span class="rm-name">FP8 量化</span></span><span class="rm-count">2</span></div><ul class="rm-list"><li style="--d:1"><a class="rm-row fl-item" data-file="kernels/fp8_quant_gfx1201.py" title="kernels/fp8_quant_gfx1201.py"><span class="rm-caret"></span><span class="rm-link"><span class="rm-name">fp8_quant_gfx1201.py</span><span class="rm-desc">kernels</span></span><span class="fl-n">525</span></a></li><li style="--d:1"><a class="rm-row fl-item" data-file="fp8_quant.py" title="fp8_quant.py"><span class="rm-caret"></span><span class="rm-link"><span class="rm-name">fp8_quant.py</span></span><span class="fl-n">142</span></a></li></ul></li></ul></nav>
+    <nav class="toc hidden" id="toc-qa"></nav>
   </aside>
   <button id="toc-btn" type="button" title="目录" aria-label="目录" aria-expanded="false"><svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path d="M2 3.5h12M2 8h12M2 12.5h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
 </div>
@@ -1673,6 +1689,9 @@
   // The symbols formulas and algorithms write as \v{id} (spec symbols): id -> {tex, space (hbm /
   // lds / vgpr / sgpr / const / host / proc), type, shape, desc, code}
   const SYMS = {"f.q": {"tex": "\\hat Q", "space": "vgpr", "desc": "本 wave 16 行 Q 的 B 片段：D/16 个，lane%16 = Q 行，lane/16 选 K 维的前后 8 个；整个循环常驻", "type": "D/16 × 8×bf16", "code": "q_b_packs"}, "f.K": {"tex": "K", "space": "lds", "desc": "当前 KV tile 的 K：BLOCK_N 行 × D，行跨度 D + 4", "type": "bf16", "code": "k_base"}, "f.V": {"tex": "V", "space": "lds", "desc": "当前 KV tile 的 V：行优先，行跨度 D + 4", "type": "bf16", "code": "v_base"}, "f.vr": {"tex": "\\tilde V", "space": "vgpr", "desc": "预取在寄存器里的 V tile（每线程 NUM_V_VECS 个 8 元素向量）", "type": "8×bf16", "code": "_v_vecs_tile"}, "f.s": {"tex": "S^\\top", "space": "vgpr", "desc": "分数：BLOCK_N/16 个 16×16 f32 累加器（lane%16 = Q 行，每个 8 个 KV 位置）", "type": "8×f32", "code": "s_accs"}, "f.p": {"tex": "P^\\top", "space": "vgpr", "desc": "概率，截断成 bf16 后就是 GEMM2 的 B 片段", "type": "8×bf16", "code": "p_packs_all"}, "f.m": {"tex": "m", "space": "vgpr", "desc": "每个 Q 行的运行最大值（原始分数）", "type": "f32", "code": "m_running"}, "f.l": {"tex": "l", "space": "vgpr", "desc": "每个 Q 行的运行分母", "type": "f32", "code": "l_running"}, "f.o": {"tex": "O^\\top", "space": "vgpr", "desc": "输出：D/16 个 16×16 f32 累加器（lane%16 = Q 行，每个 8 个连续 d）", "type": "8×f32", "code": "o_accs"}, "f.c": {"tex": "c", "space": "const", "desc": "softmax_scale · log2 e", "type": "f32", "code": "c_sm_scale_log2e"}, "f.mn": {"tex": "m'", "space": "vgpr", "desc": "本拍之后的行最大值", "type": "f32", "code": "m_new_raw"}, "f.pf": {"tex": "p", "space": "vgpr", "desc": "本拍的概率（f32），布局同 Sᵀ", "type": "f32", "code": "p_vals"}, "f.corr": {"tex": "\\alpha", "space": "vgpr", "desc": "旧累加值的校正因子 exp2((m − m')·c)", "type": "f32", "code": "corr"}, "CoopLoadK": {"tex": "", "space": "proc", "desc": "全 WG 把 K tile 读进寄存器再写进 LDS", "code": "coop_load_k", "at": "kernels/fmha_gfx1201/flash_attn_func.py::321"}, "LoadV": {"tex": "", "space": "proc", "desc": "全 WG 发出 V tile 的全局读，结果留在寄存器", "code": "coop_load_v_global", "at": "kernels/fmha_gfx1201/flash_attn_func.py::347"}, "StoreV": {"tex": "", "space": "proc", "desc": "把寄存器里的 V 写进 LDS", "code": "coop_store_v_lds", "at": "kernels/fmha_gfx1201/flash_attn_func.py::368"}, "MaskScores": {"tex": "", "space": "proc", "desc": "越界或因果之外的分数置 −∞", "code": "mask_scores", "at": "kernels/fmha_gfx1201/flash_attn_func_common.py::28"}, "FmhaBf16": {"tex": "", "space": "proc", "desc": "BF16 kernel 的 KV 循环", "code": "flash_attn_func_kernel", "at": "kernels/fmha_gfx1201/flash_attn_func.py::446"}, "q.x": {"tex": "x", "space": "vgpr", "desc": "本 lane 的 VEC = D/32 个元素（f32），FWHT 在它上面原地进行", "type": "VEC×f32", "code": "xf"}, "Fwht": {"tex": "", "space": "proc", "desc": "寄存器里的 Fast Walsh-Hadamard 变换", "code": "kernel（rotate 分支）", "at": "kernels/fp8_quant_gfx1201.py::132"}};
+  // Conversations saved into the book with 写入电子书 (spec qa_threads): id, loc, at (where it was
+  // asked), title, ctx, messages [{role, text, urls}], created, updated
+  const QA_THREADS = [];
   const SPACES = { hbm: "HBM", sysmem: "主机内存", mmio: "MMIO 门铃", lds: "LDS", vgpr: "VGPR 寄存器", sgpr: "SGPR 标量", const: "常量", host: "主机", proc: "过程" };
   const root = document.documentElement;
   // the theme follows the OS setting, live (light pages dim around big code cells: initCodeDim)
@@ -1703,10 +1722,16 @@
       apply();
     });
   })();
-  const tabCh = document.getElementById("tab-ch"), tabFl = document.getElementById("tab-fl");
-  const tocCh = document.getElementById("toc-ch"), tocFl = document.getElementById("toc-fl");
-  tabCh.onclick = () => { tabCh.classList.add("active"); tabFl.classList.remove("active"); tocCh.classList.remove("hidden"); tocFl.classList.add("hidden"); };
-  tabFl.onclick = () => { tabFl.classList.add("active"); tabCh.classList.remove("active"); tocFl.classList.remove("hidden"); tocCh.classList.add("hidden"); };
+  const tabCh = document.getElementById("tab-ch"), tabFl = document.getElementById("tab-fl"), tabQa = document.getElementById("tab-qa");
+  const tocCh = document.getElementById("toc-ch"), tocFl = document.getElementById("toc-fl"), tocQa = document.getElementById("toc-qa");
+  const TABS = [[tabCh, tocCh], [tabFl, tocFl], [tabQa, tocQa]].filter(([t, n]) => t && n);
+  function showTab(btn) {
+    for (const [t, n] of TABS) {
+      t.classList.toggle("active", t === btn);
+      n.classList.toggle("hidden", t !== btn);
+    }
+  }
+  for (const [t] of TABS) t.onclick = () => showTab(t);
   // 目录: a docked sidebar on wide screens, a panel over the page on narrow ones; closed, it is the
   // square #toc-btn. The wide-screen choice is remembered across books and applied before the first
   // slide can show; on narrow screens the panel starts closed and closes again once a link is picked.
@@ -1739,7 +1764,7 @@
     tocBtn.addEventListener("click", () => setOpen(true));
     backdrop.addEventListener("click", () => setOpen(false));
     side.addEventListener("click", e => {
-      if (narrow.matches && e.target.closest("nav.toc a[data-goto-node], nav.toc a[data-goto-helper], nav.toc a[data-file]")) setOpen(false);
+      if (narrow.matches && e.target.closest("nav.toc a[data-goto-node], nav.toc a[data-goto-helper], nav.toc a[data-file], nav.toc a[data-th]")) setOpen(false);
     });
     const onWidth = () => { narrowOpen = false; apply(); };
     if (narrow.addEventListener) narrow.addEventListener("change", onWidth);
@@ -2217,6 +2242,7 @@
       el.title = `全部 ${n} 处引用 / 调用位置`;
     });
     initAddedBlocks(sec);
+    placeThreadIcons(sec, rel);
   }
   const tip = document.getElementById("var-tooltip");
   let activeTok = null;
@@ -3762,10 +3788,30 @@
   }
   checkBackend();
 
+  // An SVG of an answer, made safe to show (answers can be saved into a book that is published): the
+  // drawing elements only, no event handlers, no javascript: values, links only within the drawing.
+  // Parsed in an inert template, so nothing in it loads or runs meanwhile.
+  const SVG_TAGS = new Set(("svg g defs symbol title desc path rect circle ellipse line polyline polygon text tspan textpath "
+    + "marker lineargradient radialgradient stop pattern clippath mask use filter fegaussianblur feoffset feblend "
+    + "feflood fecomposite femerge femergenode fecolormatrix fedropshadow").split(" "));
   function sanitizeSvg(rawSvg) {
-    return String(rawSvg || "")
-      .replace(/<script[\s\S]*?<\/script>/gi, "")
-      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+    const tpl = document.createElement("template");
+    tpl.innerHTML = String(rawSvg || "");
+    for (const el of Array.from(tpl.content.querySelectorAll("*"))) {
+      if (el.localName.toLowerCase() === "a") {
+        el.replaceWith(...el.childNodes);  // a link's drawing stays, the link goes
+        continue;
+      }
+      if (!SVG_TAGS.has(el.localName.toLowerCase())) {
+        el.remove();
+        continue;
+      }
+      for (const a of Array.from(el.attributes)) {
+        const n = a.name.toLowerCase(), v = a.value.replace(/[\s\u0000-\u001f]+/g, "").toLowerCase();
+        if (n.startsWith("on") || v.includes("javascript:") || (/(^|:)href$/.test(n) && !v.startsWith("#"))) el.removeAttribute(a.name);
+      }
+    }
+    return tpl.innerHTML;
   }
 
   function renderMd(raw) {
@@ -3968,6 +4014,8 @@
     min: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
     close: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
     chat: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2.8 3h10.4c.44 0 .8.36.8.8v6.4c0 .44-.36.8-.8.8H8.6l-3.1 2.6V11H2.8a.8.8 0 0 1-.8-.8V3.8c0-.44.36-.8.8-.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>',
+    thread: '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2.8 2.5h10.4c.44 0 .8.36.8.8v6.9c0 .44-.36.8-.8.8H8.6l-3.1 2.6v-2.6H2.8a.8.8 0 0 1-.8-.8V3.3c0-.44.36-.8.8-.8z" fill="currentColor"/><path d="M5 5.6h6M5 8h4" stroke="#0d1117" stroke-width="1.2" stroke-linecap="round"/></svg>',
+    trash: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.6 4.5l.6 8.5h5.6l.6-8.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     send: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 12.5v-9M4 7.5l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   };
   const qaWins = [];  // the open windows, back to front
@@ -4042,6 +4090,37 @@
     return `<a href="${escHtml(x.href)}" target="_blank" rel="noopener noreferrer" title="${escHtml(x.href)}">${escHtml(label)}</a>`;
   }
 
+  // ===== Shared by the Copilot button and the saved conversations =====
+  // the blocks of a design doc a question can be about
+  const DOC_BLOCK = "p, li, pre, table, blockquote, .callout, .diagram-box, .flow-card, .algo, h1, h2, h3, h4, h5, h6";
+  const squash = s => (s || "").replace(/\s+/g, " ").trim();
+  // a formula as TeX, without the wrappers of its symbols (symTex)
+  function texOf(kx) {
+    const a = kx.querySelector("annotation");
+    if (!a) return squash(kx.textContent);
+    let t = a.textContent;
+    for (let i; (i = t.search(/\\html(?:Data|Class)\{/)) >= 0;) {
+      const [, j] = braceArg(t, t.indexOf("{", i));
+      const [inner, k] = braceArg(t, j);
+      t = t.slice(0, i) + inner + t.slice(k);
+    }
+    return `$${squash(t)}$`;
+  }
+  // an element's text, formulas as their TeX
+  function plainText(el) {
+    if (!el.querySelector(".katex")) return squash(el.textContent);
+    const c = el.cloneNode(true);
+    c.querySelectorAll(".katex").forEach(k => k.replaceWith(texOf(k)));
+    return squash(c.textContent);
+  }
+  // what finds a block of a design doc again: the start of its text (a figure: of its caption)
+  function blkKey(blk) {
+    const cap = blk.matches(".diagram-box") && blk.querySelector(".diagram-caption");
+    return (cap ? squash(cap.textContent) : plainText(blk)).slice(0, 40);
+  }
+  // a tree node's place as spec roadmap writes it: "rel::line", or "rel"
+  const docKey = n => (n.line ? `${n.rel}::${n.line}` : n.rel);
+
   // the question a quote starts; it gives way to the next quote until the reader edits it
   const qaPrefill = (win, quote) => {
     const ta = win.querySelector(".qa-input");
@@ -4050,44 +4129,48 @@
     ta.dispatchEvent(new Event("input"));
   };
 
-  // The window of a place already asked about comes to the front with the new context (what the
-  // reader points at now) and quote.
-  function openQA(locationLabel, contextText, initialQuote) {
-    const open = qaWins.find(w => w.dataset.loc === locationLabel);
+  // A window per place asked about, or per conversation saved into the book (thread). The window of
+  // a place already asked about comes to the front with the new context (what the reader points at
+  // now) and quote. at: where the conversation hangs in the book once it is saved (see threadHost).
+  function openQA(locationLabel, contextText, initialQuote, at, thread) {
+    const open = thread ? qaWins.find(w => w.qaThread === thread.id) : qaWins.find(w => w.dataset.loc === locationLabel);
     if (open) {
       open.classList.remove("min");
       qaFront(open);
-      open.qaCtx = contextText;
+      if (!thread) open.qaCtx = contextText;
       qaPrefill(open, initialQuote);
       const ta = open.querySelector(".qa-input");
       if (!ta.disabled) ta.focus({ preventScroll: true });
       return open;
     }
-    const on = copilotStatus.available;
+    const on = copilotStatus.available, canSave = !!copilotStatus.can_note_edit;
     const win = document.createElement("div");
     win.className = "qa-win";
     win.dataset.loc = locationLabel;
     win.setAttribute("role", "dialog");
     win.setAttribute("aria-label", "Copilot 问答 · " + locationLabel);
-    const messages = [];
+    const messages = thread ? thread.messages.map(m => ({ ...m })) : [];
     const warnHtml = on ? "" : `<div class="qa-warn">实时问答不可用：${escHtml(copilotStatus.reason || "未连接 codebook.py serve 后台，或本机 copilot CLI 未安装 / 未登录。")}<br/>启用：<code>python3 codebook.py serve &lt;books目录&gt;</code>，本机 <code>copilot</code> CLI 需已安装并 <code>/login</code>。</div>`;
     win.innerHTML = `<div class="qa-body">
         <div class="qa-head" title="拖动移动 · 双击收起">
           <span class="qa-loc" title="${escHtml(locationLabel)}"><b>Copilot</b>${escHtml(locationLabel)}</span>
+          <button class="qa-ic qa-del" type="button" title="从书里删掉这段对话" hidden>${QA_ICON.trash}</button>
           <button class="qa-ic qa-min" type="button" title="收起">${QA_ICON.min}</button>
           <button class="qa-ic qa-close" type="button" title="关闭">${QA_ICON.close}</button>
         </div>${warnHtml}
-        <div class="qa-msgs" data-empty="${on ? "就这一处提问；「写入电子书」把结论写进书里" : ""}"></div>
+        <div class="qa-msgs" data-empty="${on ? "就这一处提问；「写入电子书」把这段对话存进书里" : ""}"></div>
         <div class="qa-foot">
           <textarea class="qa-input" rows="2" placeholder="${on ? "问点什么…（Enter 发送，Shift+Enter 换行）" : "未连接 Copilot"}" ${on ? "" : "disabled"}></textarea>
           <div class="qa-actions">
-            <button class="qa-edit-btn" type="button" title="${copilotStatus.can_edit ? "让 Copilot 改 spec.json 并重新生成本书；输入框留空时，把上面的对话提炼后写到这一处" : "该书目录下需有 spec.json 才能写入"}" ${on ? "" : "disabled"}>写入电子书</button>
+            <button class="qa-edit-btn" type="button">写入电子书</button>
             <button class="qa-send" type="button" title="发送（Enter）" aria-label="发送" ${on ? "" : "disabled"}>${QA_ICON.send}</button>
           </div>
         </div>
       </div>${["n", "e", "s", "w", "ne", "se", "sw", "nw"].map(d => `<i class="qa-rz qa-rz-${d}" data-rz="${d}"></i>`).join("")}`;
     win.qaGeom = qaNewGeom();
     win.qaCtx = contextText;
+    win.qaAt = at || null;
+    win.qaThread = thread ? thread.id : "";
     qaPlace(win);
     vvLayer.appendChild(win);
     qaFront(win);
@@ -4096,6 +4179,7 @@
     const ta = win.querySelector(".qa-input");
     const sendBtn = win.querySelector(".qa-send");
     const editBtn = win.querySelector(".qa-edit-btn");
+    const delBtn = win.querySelector(".qa-del");
     const fold = () => win.classList.toggle("min");
     win.querySelector(".qa-min").onclick = fold;
     win.querySelector(".qa-close").onclick = () => {
@@ -4134,30 +4218,108 @@
     ta.addEventListener("input", fitInput);
     qaPrefill(win, initialQuote);
 
+    // 写入电子书 and the delete button follow whether the conversation is in the book
+    function syncSave(busy) {
+      const saved = !!win.qaThread;
+      editBtn.textContent = saved ? "已写入电子书" : "写入电子书";
+      editBtn.classList.toggle("saved", saved);
+      editBtn.disabled = !!busy || saved || !canSave || !on;
+      editBtn.title = !canSave ? "该书目录下需有 spec.json 才能写入"
+        : saved ? "这段对话在书里了：提问处有对话图标，目录的「对话」里也有；接着问的会一起存进去"
+          : "把这段对话存进书里：提问处出现对话图标，目录的「对话」里也能找到";
+      delBtn.hidden = !saved || !canSave || !on;
+    }
     function setBusy(busy) {
       sendBtn.disabled = busy;
-      editBtn.disabled = busy;
       ta.disabled = busy;
+      syncSave(busy);
     }
+    function addMsg(cls, text) {
+      const d = document.createElement("div");
+      d.className = cls;
+      d.textContent = text;
+      msgsEl.appendChild(d);
+      return d;
+    }
+    // an answer: Markdown, its symbols linked, the pages Copilot read under it
+    function showAnswer(div, text, urls) {
+      div.className = "qa-msg qa-msg-bot";
+      div.innerHTML = compileNoteRefsJS(renderMd(text));
+      linkifySymbols(div, fileFromLocation(locationLabel));
+      const pages = (urls || []).map(webLink).filter(Boolean);
+      if (pages.length) {
+        const web = document.createElement("div");
+        web.className = "qa-web";
+        web.innerHTML = "查阅的网页：" + pages.join("");
+        div.appendChild(web);
+      }
+    }
+    for (const m of messages) {
+      if (m.role === "user") addMsg("qa-msg qa-msg-user", m.text);
+      else showAnswer(addMsg("", ""), m.text, m.urls);
+    }
+    msgsEl.scrollTop = msgsEl.scrollHeight;
+    syncSave(false);
+
+    async function postThread(body) {
+      const { r, data } = await fetchJson("api/thread", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      }, 30000);
+      if (!data || !data.ok) throw new Error((data && data.error) || `HTTP ${r.status}`);
+      return data;
+    }
+    // into the book (a new conversation gets its id); once there, again after each answer
+    async function save(quiet) {
+      if (!messages.some(m => m.role === "assistant")) {
+        if (!quiet) addMsg("qa-msg qa-msg-err", "先问一轮，再把对话写进书里。");
+        return;
+      }
+      const first = messages.find(m => m.role === "user");
+      const t = {
+        id: win.qaThread, loc: locationLabel, at: win.qaAt, ctx: win.qaCtx, messages,
+        title: squash(first ? first.text : locationLabel).slice(0, 80),
+      };
+      syncSave(true);
+      try {
+        const data = await postThread({ action: "save", thread: t });
+        win.qaThread = data.thread.id;
+        upsertThread(data.thread);
+      } catch (err) {
+        if (quiet) showToast("这段对话没能存进书里：" + err.message, true);
+        else addMsg("qa-msg qa-msg-err", "写入失败：" + err.message);
+      } finally {
+        syncSave(false);
+        msgsEl.scrollTop = msgsEl.scrollHeight;
+      }
+    }
+    delBtn.onclick = async () => {
+      if (!win.qaThread || !confirm("从书里删掉这段对话？窗口里的内容还在，可以再写入。")) return;
+      try {
+        await postThread({ action: "delete", id: win.qaThread });
+        removeThread(win.qaThread);
+        win.qaThread = "";
+      } catch (err) {
+        showToast("删除失败：" + err.message, true);
+      }
+      syncSave(false);
+    };
 
     async function doSend() {
       const q = ta.value.trim();
       if (!q || sendBtn.disabled) return;
       messages.push({ role: "user", text: q });
-      const uDiv = document.createElement("div");
-      uDiv.className = "qa-msg qa-msg-user";
-      uDiv.textContent = q;
-      msgsEl.appendChild(uDiv);
+      addMsg("qa-msg qa-msg-user", q);
       ta.value = "";
       fitInput();
-      const bDiv = document.createElement("div");
-      bDiv.className = "qa-msg qa-msg-bot qa-wait";
-      bDiv.textContent = "思考中…";
-      msgsEl.appendChild(bDiv);
+      const bDiv = addMsg("qa-msg qa-msg-bot qa-wait", "思考中…");
       msgsEl.scrollTop = msgsEl.scrollHeight;
       setBusy(true);
+      let answered = false;
       try {
-        const data = await runCopilotJob("api/ask", { location: locationLabel, context: win.qaCtx, messages }, s => {
+        const asked = messages.map(m => ({ role: m.role, text: m.text }));
+        const data = await runCopilotJob("api/ask", { location: locationLabel, context: win.qaCtx, messages: asked }, s => {
           bDiv.textContent = `思考中… ${s}s`;
         });
         if (!data.ok) {
@@ -4165,17 +4327,9 @@
           bDiv.textContent = data.error || "请求失败";
           messages.pop();
         } else {
-          messages.push({ role: "assistant", text: data.reply });
-          bDiv.classList.remove("qa-wait");
-          bDiv.innerHTML = compileNoteRefsJS(renderMd(data.reply));
-          linkifySymbols(bDiv, fileFromLocation(locationLabel));
-          const pages = (data.urls || []).map(webLink).filter(Boolean);
-          if (pages.length) {
-            const web = document.createElement("div");
-            web.className = "qa-web";
-            web.innerHTML = "查阅的网页：" + pages.join("");
-            bDiv.appendChild(web);
-          }
+          messages.push({ role: "assistant", text: data.reply, urls: data.urls || [] });
+          showAnswer(bDiv, data.reply, data.urls);
+          answered = true;
         }
       } catch (err) {
         bDiv.className = "qa-msg qa-msg-err";
@@ -4186,76 +4340,11 @@
         msgsEl.scrollTop = msgsEl.scrollHeight;
         ta.focus({ preventScroll: true });
       }
-    }
-
-    async function doEdit() {
-      if (editBtn.disabled) return;
-      if (!copilotStatus.can_edit) {
-        const wDiv = document.createElement("div");
-        wDiv.className = "qa-msg qa-msg-err";
-        wDiv.innerHTML = "未开启改书：该书目录下没有 <code>spec.json</code>。";
-        msgsEl.appendChild(wDiv);
-        msgsEl.scrollTop = msgsEl.scrollHeight;
-        return;
-      }
-      let instr = ta.value.trim();
-      if (!instr) {
-        if (!messages.length) {
-          ta.placeholder = "先写修改指令，或先问一轮再点这里沉淀";
-          ta.focus({ preventScroll: true });
-          return;
-        }
-        instr = `请把上方对话中的核心结论提炼精简后，以最合适的形式（如 inline_notes 行间精注、var_meta 变量悬浮、func_deep_dives 函数精注或章节正文）写入电子书对应位置（${locationLabel}）。`;
-      }
-      const uDiv = document.createElement("div");
-      uDiv.className = "qa-msg qa-msg-user";
-      uDiv.textContent = "写入电子书：" + instr;
-      msgsEl.appendChild(uDiv);
-      ta.value = "";
-      fitInput();
-      const bDiv = document.createElement("div");
-      bDiv.className = "qa-msg qa-msg-bot qa-wait";
-      bDiv.textContent = "正在更新 spec.json 并重新渲染…";
-      msgsEl.appendChild(bDiv);
-      msgsEl.scrollTop = msgsEl.scrollHeight;
-      setBusy(true);
-      try {
-        const data = await runCopilotJob("api/edit", {
-          location: locationLabel,
-          context: win.qaCtx,
-          messages,
-          instruction: instr
-        }, s => {
-          bDiv.textContent = `正在更新 spec.json 并重新渲染… ${s}s`;
-        });
-        if (!data.ok) {
-          bDiv.className = "qa-msg qa-msg-err";
-          bDiv.textContent = "写入失败，书保持原样：" + (data.error || "请求失败");
-        } else {
-          const appliedCount = applyLiveOps(data.ops || []);
-          bDiv.classList.remove("qa-wait");
-          bDiv.innerHTML = compileNoteRefsJS(renderMd(data.reply || "已完成更新。"));
-          linkifySymbols(bDiv, fileFromLocation(locationLabel));
-          const row = document.createElement("div");
-          row.className = "qa-status-row";
-          const txtSpan = document.createElement("span");
-          txtSpan.textContent = appliedCount > 0
-            ? `已热更新 ${appliedCount} 处，已存入 spec.json`
-            : "已存入 spec.json";
-          row.appendChild(txtSpan);
-          bDiv.appendChild(row);
-        }
-      } catch (err) {
-        bDiv.className = "qa-msg qa-msg-err";
-        bDiv.textContent = "结果处理失败：" + err.message;
-      } finally {
-        setBusy(false);
-        msgsEl.scrollTop = msgsEl.scrollHeight;
-      }
+      if (answered && win.qaThread) save(true);
     }
 
     sendBtn.onclick = doSend;
-    editBtn.onclick = doEdit;
+    editBtn.onclick = () => save(false);
     ta.addEventListener("keydown", e => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(); }
     });
@@ -4263,149 +4352,152 @@
     return win;
   }
 
-  function applyLiveOps(ops) {
-    let count = 0;
-    for (const op of ops) {
-      if (!op || !op.op) continue;
-      if (op.op === "set_var_meta" && op.name && Array.isArray(op.entry)) {
-        const key = op.file ? `${op.file}::${op.name}` : op.name;
-        const old = VAR_META[key] || VAR_META[op.name];
-        const merged = [...op.entry];
-        while (merged.length < 4) merged.push(null);
-        if (old && old[4] && !merged[4]) merged[4] = old[4];
-        if (old && old[5] && !merged[5]) merged[5] = old[5];
-        VAR_META[key] = merged;
-        const scope = op.file ? document.getElementById(fileSlug(op.file)) : document;
-        if (scope) {
-          scope.querySelectorAll(".jtok, .vtok").forEach(el => {
-            if (el.textContent === op.name) {
-              el.classList.remove("jtok");
-              el.classList.add("vtok");
-              if (merged[3]) el.classList.add("has-svg");
-              el.dataset.v = key;
-            }
-          });
-        }
-        count++;
-      } else if (op.op === "set_func_doc" && op.key) {
-        const cur = FUNC_DOCS[op.key] || { qname: op.key, kind: "def", summary: "", params: [], ret: "" };
-        if (op.summary) cur.summary = op.summary;
-        if (op.ret !== undefined) cur.ret = op.ret;
-        if (Array.isArray(op.params)) cur.params = op.params;
-        FUNC_DOCS[op.key] = cur;
-        count++;
-      } else if (op.op === "set_deep_dive" && op.key) {
-        const dnid = "d::" + op.key;
-        const prevVal = SHORT_NOTES[dnid];
-        let label = op.title || (prevVal ? prevVal[0] : op.key);
-        if (label.includes("：")) label = label.split("：").slice(1).join("：").trim() || label;
-        else if (label.includes(": ")) label = label.split(": ").slice(1).join(": ").trim() || label;
-        const prevBody = prevVal ? prevVal[1] : "";
-        const bodyHtml = op.mode === "append" ? (prevBody + "\n" + (op.html || "")) : (op.html || prevBody);
-        const [rel, ln] = op.key.split("::");
-        SHORT_NOTES[dnid] = [label, bodyHtml, op.key, {}, "", `${rel}:${ln}:0`];
-        const lineEl = document.getElementById(`L-${fileSlug(rel)}-${ln}`);
-        if (lineEl) {
-          let pill = lineEl.querySelector(`.note-pill[data-note="${CSS.escape(dnid)}"]`);
-          if (!pill) {
-            pill = document.createElement("span");
-            pill.className = "note-pill";
-            pill.dataset.note = dnid;
-            setPillTitle(pill, false, label);
-            lineEl.appendChild(pill);
-          } else {
-            setPillTitle(pill, pill.classList.contains("open"), label);
-          }
-          const openBox = lineEl.parentElement && lineEl.parentElement.querySelector(`.nb-annot[data-note-box="${CSS.escape(dnid)}"]`);
-          if (openBox) {
-            openBox.innerHTML = `${renderNoteToolsHtml(dnid, `${rel}:${ln}:0`)}<span class="nb-annot-t">▸ ${escHtml(label)}：</span>${compileNoteRefsJS(bodyHtml)}`;
-            linkifySymbols(openBox, rel);
-          }
-          flashLine(lineEl);
-        }
-        count++;
-      } else if (op.op === "add_inline_note" && op.file && op.needle) {
-        const cell = fileView(op.file);
-        if (cell) {
-          const lines = cell.querySelectorAll(".code-line");
-          const bodyHtml = op.body || "";
-          const titleTxt = op.title || "补充精注";
-          const nopts = (op.opts && typeof op.opts === "object") ? { ...op.opts } : {};
-          if (nopts.display === "static") delete nopts.display;
-          for (const lineEl of lines) {
-            const lc = lineEl.querySelector(".lc");
-            if (lc && lc.textContent.includes(op.needle)) {
-              const lnEl = lineEl.querySelector(".ln");
-              const lnNum = lnEl ? lnEl.textContent.trim() : "";
-              const existingPills = lineEl.querySelectorAll(".note-pill").length;
-              const locKey = lnNum ? `${op.file}:${lnNum}:${existingPills}` : "";
-              const locAlias = (lnNum && existingPills === 0) ? `${op.file}:${lnNum}` : "";
-              const nid = "nl" + Date.now().toString(36) + "_" + count;
-              SHORT_NOTES[nid] = [titleTxt, bodyHtml, lnNum ? `${op.file}::${lnNum}` : "", nopts, op.needle, locKey];
-              if (locKey) NOTE_BY_LOC[locKey] = nid;
-              if (locAlias) NOTE_BY_LOC[locAlias] = nid;
-              const pill = document.createElement("span");
-              pill.className = (bodyHtml && bodyHtml.trim()) ? "note-pill" : "note-pill title-only";
-              pill.dataset.note = nid;
-              if (nopts.display) pill.dataset.display = nopts.display;
-              if (nopts.trigger) pill.dataset.trigger = nopts.trigger;
-              if (nopts.click) pill.dataset.click = nopts.click;
-              setPillTitle(pill, false, titleTxt);
-              lineEl.appendChild(pill);
-              flashLine(lineEl);
-              count++;
-              break;
-            }
-          }
-        }
-      } else if (op.op === "append_doc" && op.key && op.html) {
-        // a design doc of the guided tree: every card of a node at that place
-        let shown = false;
-        for (const [nid, n] of Object.entries(TREE.nodes)) {
-          const at = n.line ? `${n.rel}::${n.line}` : n.rel;
-          if (!n.card || at !== op.key || shown) continue;
-          fileView(n.rel);
-          const body = document.querySelector(`.doc-row[data-node="${CSS.escape(nid)}"] .doc-body`);
-          if (!body) continue;
-          const wrap = document.createElement("div");
-          wrap.innerHTML = compileNoteRefsJS(op.html);
-          body.appendChild(wrap);
-          initAddedBlocks(wrap);
-          linkifySymbols(wrap, n.rel);
-          flashLine(wrap);
-          shown = true;
-          count++;
-        }
-      } else if (op.op === "append_principles" && op.html) {
-        const sec = document.getElementById("principles");
-        if (sec) {
-          const wrap = document.createElement("div");
-          wrap.innerHTML = op.html;
-          sec.appendChild(wrap);
-          initAddedBlocks(wrap);
-          flashLine(wrap);
-          count++;
-        }
-      } else if (op.op === "append_chapter_intro" && op.chapter_id && op.html) {
-        const sec = document.getElementById(op.chapter_id);
-        if (sec) {
-          const srcHead = sec.querySelector(".src-section-title");
-          const wrap = document.createElement("div");
-          wrap.innerHTML = op.html;
-          if (srcHead) srcHead.insertAdjacentElement("beforebegin", wrap);
-          else sec.appendChild(wrap);
-          initAddedBlocks(wrap);
-          flashLine(wrap);
-          count++;
-        }
+  // ===== Conversations saved into the book (写入电子书 -> serve api/thread -> spec qa_threads) =====
+  // Each hangs where it was asked (at): a code line {rel, line} (its icon in the line's gutter), a
+  // design doc {rel, doc, para?} (the icon at the end of that block, else in the doc's title bar), a
+  // block note {rel, bn: "a-b"} (its title bar) or the module summary {rel, mod}. The 对话 tab
+  // lists them in book order; a click there goes to the place and opens the conversation.
+  const thrById = id => QA_THREADS.find(t => t.id === id);
+  // the tree node whose design card stands at a place "rel::line"
+  function docNodeOf(key) {
+    for (const [id, n] of Object.entries(TREE.nodes)) if (n.card && docKey(n) === key) return id;
+    return null;
+  }
+  // where a conversation's icon goes in the built view of its file: [element, "pad" | "end" | "float"]
+  function threadHost(sec, t) {
+    const at = t.at || {};
+    const nid = at.doc && docNodeOf(at.doc);
+    const card = nid && sec.querySelector(`.doc-row[data-node="${CSS.escape(nid)}"] .doc-card`);
+    if (card) {
+      const body = card.querySelector(".doc-body");
+      const blk = at.para && body && Array.from(body.querySelectorAll(DOC_BLOCK)).find(b => blkKey(b) === at.para);
+      if (!blk) return [card.querySelector(".doc-head"), "end"];
+      if (blk.matches("table")) return [blk.querySelector("th, td") || blk, "end"];
+      const cap = blk.matches(".diagram-box") && blk.querySelector(".diagram-caption");
+      if (cap) return [cap, "end"];
+      return [blk, blk.matches("pre, .algo, .flow-card, .diagram-box") ? "float" : "end"];
+    }
+    if (at.bn) {
+      const [a, b] = at.bn.split("-");
+      const bnHead = sec.querySelector(`.bn-row[data-from="${+a}"][data-to="${+b}"] .bn-head`);
+      if (bnHead) return [bnHead, "end"];
+    }
+    const mod = at.mod && sec.querySelector(".mod-card");
+    if (mod) return [mod, "end"];
+    const line = at.line && document.getElementById(`L-${fileSlug(at.rel)}-${at.line}`);
+    const pad = line && line.querySelector(":scope > .ask-pad");
+    return pad ? [pad, "pad"] : null;
+  }
+  // the icons of the saved conversations in a built file view (again after a save or delete)
+  function placeThreadIcons(sec, rel) {
+    sec.querySelectorAll(".qa-th").forEach(el => el.remove());
+    const hosts = new Map();
+    for (const t of QA_THREADS) {
+      if (!t.at || t.at.rel !== rel) continue;
+      const h = threadHost(sec, t);
+      if (!h || !h[0]) continue;
+      if (!hosts.has(h[0])) hosts.set(h[0], { how: h[1], ts: [] });
+      hosts.get(h[0]).ts.push(t);
+    }
+    for (const [host, { how, ts }] of hosts) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `qa-th qa-th-${how}`;
+      b.dataset.th = ts.map(t => t.id).join(" ");
+      b.title = ts.map(t => `Copilot 对话：${t.title}`).join("\n") + "\n点击打开";
+      b.innerHTML = QA_ICON.thread;
+      if (how === "float") host.prepend(b);
+      else host.appendChild(b);
+    }
+  }
+  function refreshThreads(rel) {
+    if (views[rel]) placeThreadIcons(views[rel], rel);
+    renderThreadList();
+  }
+  function upsertThread(t) {
+    const i = QA_THREADS.findIndex(x => x.id === t.id);
+    if (i >= 0) QA_THREADS[i] = t;
+    else QA_THREADS.push(t);
+    refreshThreads(t.at.rel);
+  }
+  function removeThread(id) {
+    const i = QA_THREADS.findIndex(x => x.id === id);
+    if (i >= 0) refreshThreads(QA_THREADS.splice(i, 1)[0].at.rel);
+  }
+  function openThread(id) {
+    const t = thrById(id);
+    return t ? openQA(t.loc, t.ctx, "", t.at, t) : null;
+  }
+  // [file index, line] of a conversation, for the list in book order
+  function threadOrder(t) {
+    const at = t.at || {}, fi = FILES.findIndex(f => f.rel === at.rel);
+    const nid = at.doc && docNodeOf(at.doc);
+    const ln = at.line || (nid && (TREE.nodes[nid].start || TREE.nodes[nid].line)) || (at.bn ? +at.bn.split("-")[0] : 0);
+    return [fi < 0 ? FILES.length : fi, ln || 0];
+  }
+  function threadWhere(t) {
+    const at = t.at || {}, file = (at.rel || "").split("/").pop();
+    const nid = at.doc && docNodeOf(at.doc);
+    if (nid) return shortTitle(TREE.nodes[nid].title);
+    if (at.bn) return `${file}:L${at.bn.replace("-", "–")}`;
+    if (at.mod) return `${file} · 模块说明`;
+    return at.line ? `${file}:L${at.line}` : file;
+  }
+  // the 对话 tab: one row per conversation, its first question and where it was asked
+  function renderThreadList() {
+    if (!tabQa || !tocQa) return;
+    const ts = QA_THREADS.slice().sort((a, b) => {
+      const x = threadOrder(a), y = threadOrder(b);
+      return x[0] - y[0] || x[1] - y[1];
+    });
+    tabQa.hidden = !ts.length;
+    tabQa.textContent = `💬 ${ts.length} 个对话`;
+    tocQa.innerHTML = `<ul class="rm-list">${ts.map(t => `<li class="rm-node"><a class="rm-row" data-th="${escHtml(t.id)}" title="${escHtml(t.title)}">`
+      + `<span class="rm-caret"></span><span class="rm-link"><span class="rm-name">${escHtml(t.title)}</span>`
+      + `<span class="rm-desc">${escHtml(threadWhere(t))}</span></span></a></li>`).join("")}</ul>`;
+    if (!ts.length && tabQa.classList.contains("active")) showTab(tabCh);
+  }
+  // go where a conversation was asked (its folds and folded doc open) and open it
+  function goThread(id, fromEl) {
+    const t = thrById(id);
+    if (!t || !t.at) return;
+    const same = t.at.rel === curRel;
+    pushHistory(fromEl);
+    const sec = showFile(t.at.rel, true);
+    const h = sec && threadHost(sec, t);
+    if (h && h[0]) {
+      const card = h[0].closest(".doc-card");
+      if (card) card.classList.remove("collapsed");
+      revealLine(h[0]);
+      const el = h[1] === "pad" ? h[0].closest(".code-line") : h[0].closest(`${DOC_BLOCK}, .doc-head, .bn-head, .mod-card`) || h[0];
+      scrollToRow(el, same);
+      if (el.classList.contains("code-line")) flashLine(el);
+      else {
+        el.classList.add("qa-th-hit");
+        setTimeout(() => el.classList.remove("qa-th-hit"), 1800);
       }
     }
-    return count;
+    openThread(id);
   }
+  document.addEventListener("click", e => {
+    const icon = e.target.closest && e.target.closest(".qa-th[data-th]");
+    if (icon) {
+      e.preventDefault();
+      e.stopPropagation();
+      icon.dataset.th.split(" ").forEach(id => openThread(id));
+      return;
+    }
+    const item = e.target.closest && e.target.closest("#toc-qa a[data-th]");
+    if (item) {
+      e.preventDefault();
+      goThread(item.dataset.th, item);
+    }
+  });
+  renderThreadList();
 
   // Floating "💬 问 Copilot" pill on text selection
   const selBtn = document.getElementById("sel-ask-btn");
-  let selAnchor = null, selQuote = "", selLoc = "", selCtx = "";
+  let selAnchor = null, selQuote = "", selLoc = "", selCtx = "", selAt = null;
   document.addEventListener("mouseup", () => {
     const sel = window.getSelection();
     const txt = sel ? sel.toString().trim() : "";
@@ -4419,6 +4511,7 @@
       if (!view) return;
       const rel = view.dataset.rel, ln = lineOfRow(codeLine);
       selAnchor = codeLine; selLoc = `${rel}:L${ln}`; selCtx = gatherCodeContext(rel, ln); selQuote = txt;
+      selAt = { rel, line: ln };
     } else if (docCard) {
       const row = docCard.closest(".doc-row, .bn-row");
       const view = docCard.closest(".file-view");
@@ -4428,6 +4521,10 @@
       selLoc = `${head ? head.textContent.trim() : "设计说明"}${view ? " · " + view.dataset.rel : ""}`;
       selCtx = `选中内容：${txt}\n段落上下文：${(p.textContent || "").slice(0, 1600)}`;
       selQuote = txt;
+      const rel = view ? view.dataset.rel : "", n = row && TREE.nodes[row.dataset.node];
+      const blk = node.closest(DOC_BLOCK);
+      selAt = row && row.classList.contains("bn-row") ? { rel, bn: `${row.dataset.from}-${row.dataset.to}`, line: +row.dataset.from }
+        : n ? { rel, doc: docKey(n), ...(blk && docCard.contains(blk) ? { para: blkKey(blk) } : {}) } : { rel };
     } else {
       selBtn.style.display = "none"; return;
     }
@@ -4439,7 +4536,7 @@
   selBtn.addEventListener("mousedown", e => {
     e.preventDefault();
     selBtn.style.display = "none";
-    if (selAnchor) openQA(selLoc, selCtx, selQuote);
+    if (selAnchor) openQA(selLoc, selCtx, selQuote, selAt);
   });
 
   // ===== The Copilot button, above 返回上一处 (serve with copilot: body.cb-copilot). Dragged over the
@@ -4471,31 +4568,10 @@
     vvLayer.append(frame, marks, ghost);
     const tagEl = frame.firstChild;
 
-    const DOC_BLOCK = "p, li, pre, table, blockquote, .callout, .diagram-box, .flow-card, .algo, h1, h2, h3, h4, h5, h6";
     const SENT_SCOPE = "td, th, li, p, h1, h2, h3, h4, h5, h6, .diagram-caption, .al-ln, dd, dt, blockquote, pre";
     const seg = g => (window.Intl && Intl.Segmenter ? new Intl.Segmenter("zh", { granularity: g }) : null);
     const segWord = seg("word"), segSent = seg("sentence");
-    const squash = s => (s || "").replace(/\s+/g, " ").trim();
     const cut = (s, n) => (s.length > n ? s.slice(0, n) + "…" : s);
-    // a formula as TeX, without the wrappers of its symbols (symTex)
-    function texOf(kx) {
-      const a = kx.querySelector("annotation");
-      if (!a) return squash(kx.textContent);
-      let t = a.textContent;
-      for (let i; (i = t.search(/\\html(?:Data|Class)\{/)) >= 0;) {
-        const [, j] = braceArg(t, t.indexOf("{", i));
-        const [inner, k] = braceArg(t, j);
-        t = t.slice(0, i) + inner + t.slice(k);
-      }
-      return `$${squash(t)}$`;
-    }
-    // an element's text, formulas as their TeX
-    function plainText(el) {
-      if (!el.querySelector(".katex")) return squash(el.textContent);
-      const c = el.cloneNode(true);
-      c.querySelectorAll(".katex").forEach(k => k.replaceWith(texOf(k)));
-      return squash(c.textContent);
-    }
     // lines a..b of a file and 6 around them, the asked ones marked >>>
     function codeRange(rel, a, b) {
       const lines = sourceLines(rel) || [], out = [];
@@ -4599,6 +4675,7 @@
         els: [first, last], clip: line.closest(".src-body"),
         keep: e => { const l = e.closest(".code-line"); return !!l && l.parentElement === first.parentElement && blank(l); },
         loc: a === b ? `${rel}:L${a}` : `${rel}:L${a}-L${b}`,
+        at: { rel, line: ln },
         tag: `L${ln}` + (w ? ` · ${cut(w.text, 40)}` : ""),
         word: w, quote: w ? w.text : "",
         ctx: (w ? `所指：${rel} 第 ${ln} 行第 ${col} 列的「${w.text}」` : `所指：${rel} 第 ${ln} 行`)
@@ -4613,10 +4690,11 @@
       const body = card.querySelector(".doc-body");
       const all = cut(plainText(body || card), 1600);
       const keep = e => card.contains(e);
+      const at = n ? { rel, doc: docKey(n) } : { rel };
       const blk = body && body.contains(el) ? el.closest(DOC_BLOCK) : null;
       if (!blk || !body.contains(blk)) {
         if (body && body.contains(el)) return null;  // between two blocks
-        return { els: [card], keep, loc: `${title} · ${where}`, tag: "整段设计说明", word: null, quote: "", ctx: `设计说明「${title}」（${where}）：${all}` };
+        return { els: [card], keep, at, loc: `${title} · ${where}`, tag: "整段设计说明", word: null, quote: "", ctx: `设计说明「${title}」（${where}）：${all}` };
       }
       const cap = blk.classList.contains("diagram-box") && blk.querySelector(".diagram-caption");
       const para = blk.classList.contains("diagram-box")
@@ -4626,6 +4704,7 @@
       const w = wordUnder(el, x, y, false);
       return {
         els: [blk], keep, loc: `${title} · ${where} · 「${snip}」`,
+        at: n ? { ...at, para: blkKey(blk) } : at,
         tag: w ? `「${cut(w.text, 30)}」` : `「${snip}」`,
         word: w, quote: w ? w.text : "",
         ctx: pointed(w, sentenceOf(w, blk)) + `所在段落：${cut(para, 1600)}\n所在设计说明「${title}」（${where}）：${all}`,
@@ -4633,26 +4712,29 @@
     }
     // a block note, a note under a line or the module summary: all of it
     function pickNote(box, el, x, y, rel) {
-      let loc, head, code = "";
+      let loc, head, code = "", at = { rel };
       if (box.classList.contains("bn-card")) {
         const row = box.closest(".bn-row"), a = +row.dataset.from, b = +row.dataset.to;
         const title = squash((box.querySelector(".bn-title") || box).textContent);
         loc = `${title} · ${rel}:L${a}-L${b}`;
         head = `段落注释「${title}」`;
         code = codeRange(rel, a, b);
+        at = { rel, bn: `${a}-${b}`, line: a };
       } else if (box.classList.contains("nb-annot")) {
         const note = SHORT_NOTES[box.dataset.noteBox] || [];
         const ln = +((note[2] || "").split("::")[1] || 0), title = note[0] || "精注";
         loc = `${title} · ${rel}${ln ? ":L" + ln : ""}`;
         head = `行间精注「${title}」`;
         code = ln ? codeRange(rel, ln, ln) : "";
+        if (ln) at = { rel, line: ln };
       } else {
         loc = `模块说明 · ${rel}`;
         head = "模块说明";
+        at = { rel, mod: true };
       }
       const w = wordUnder(el, x, y, false);
       return {
-        els: [box], keep: e => box.contains(e), loc,
+        els: [box], keep: e => box.contains(e), loc, at,
         tag: w ? `「${cut(w.text, 30)}」` : head,
         word: w, quote: w ? w.text : "",
         ctx: pointed(w, sentenceOf(w, box)) + `${head}：${cut(plainText(box.querySelector(".bn-body") || box), 1600)}`
@@ -4719,7 +4801,7 @@
         clearTimeout(hintTimer);
         hintTimer = setTimeout(() => hint.classList.remove("on"), 2600);
       } else if (!cancel && d.cur) {
-        openQA(d.cur.loc, d.cur.ctx, d.cur.quote);
+        openQA(d.cur.loc, d.cur.ctx, d.cur.quote, d.cur.at);
       }
     }
     fab.addEventListener("pointerdown", e => {
