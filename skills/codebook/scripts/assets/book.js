@@ -937,8 +937,6 @@
     if (refsPop.style.display === "block" && !refsPop.contains(e.target)) {
       closeRefsPop();
     }
-    const askLine = e.target.closest && e.target.closest(".ask-line-btn[data-ask-line]");
-    if (askLine) { e.preventDefault(); e.stopPropagation(); openCodeQA(askLine.dataset.askLine, askLine.closest(".code-line")); return; }
     const addNoteBtn = e.target.closest && e.target.closest(".add-note-btn[data-add-note]");
     if (addNoteBtn) { e.preventDefault(); e.stopPropagation(); openNoteEditor({ mode: "add", lineEl: addNoteBtn.closest(".code-line"), lineKey: addNoteBtn.dataset.addNote }); return; }
     const copyRefBtn = e.target.closest && e.target.closest("[data-copy-ref]");
@@ -1388,7 +1386,7 @@
     }
   }
 
-  // Body text appended by 「✏️ 写入电子书」 is tagged .cb-added[data-add-id] by the server; give it a 🗑.
+  // Body text appended by 「写入电子书」 is tagged .cb-added[data-add-id] by the server; give it a 🗑.
   function initAddedBlocks(root) {
     root.querySelectorAll(".cb-added[data-add-id]").forEach(blk => {
       if (blk.querySelector(":scope > .cb-added-tools")) return;
@@ -2066,7 +2064,7 @@
   const bar = document.getElementById("progress-bar");
   window.addEventListener("scroll", () => { const h = document.documentElement; bar.style.width = Math.min(100, Math.max(0, (h.scrollTop / (h.scrollHeight - h.clientHeight || 1)) * 100)) + "%"; }, { passive: true });
 
-  // ===== Inline Multi-Turn Copilot CLI Q&A (Mode 2) =====
+  // ===== Multi-turn Copilot CLI Q&A (codebook.py serve), in floating windows =====
   let copilotStatus = { available: false, checked: false, reason: "当前为离线静态模式（未通过 codebook.py serve 启动）。请运行：python3 codebook.py serve <books目录>" };
   const statusEl = document.getElementById("copilot-status");
   async function checkBackend() {
@@ -2091,6 +2089,7 @@
       const noteEditOn = !!(data.can_note_edit || data.can_edit || data.spec);
       copilotStatus.can_note_edit = noteEditOn;
       document.body.classList.toggle("can-note-edit", noteEditOn);
+      document.body.classList.toggle("cb-copilot", !!data.available);
       if (data.available) {
         statusEl.className = "online";
         const modeTxt = data.can_edit ? "问答 + 编辑" : "实时问答";
@@ -2308,51 +2307,170 @@
     }
   }
 
-  function insertQABox(anchorEl, locationLabel, contextText, initialQuote) {
-    const next = anchorEl.nextElementSibling;
-    if (next && next.classList.contains("qa-box") && next.dataset.loc === locationLabel) {
-      next.classList.remove("collapsed");
-      const ta = next.querySelector(".qa-input");
-      if (initialQuote && ta && !ta.value) ta.value = `关于「${initialQuote.slice(0, 80)}」：`;
-      if (ta) ta.focus();
-      return next;
+  // Q&A windows: one per place asked about (a paragraph the Copilot button was let go on, a
+  // selection), floating on #cb-pop over the page, so an answer stays in view while the reader
+  // follows its links. The title bar drags a window, its edges and corners resize it, – folds it to
+  // the bar. The geometry of the last window moved or resized is kept for the next ones
+  // (localStorage, every book).
+  const QA_GEOM_KEY = "codebook:qa-geom", QA_MIN_W = 300, QA_MIN_H = 200;
+  const QA_ICON = {
+    min: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+    close: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
+    chat: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M2.8 3h10.4c.44 0 .8.36.8.8v6.4c0 .44-.36.8-.8.8H8.6l-3.1 2.6V11H2.8a.8.8 0 0 1-.8-.8V3.8c0-.44.36-.8.8-.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>',
+    send: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 12.5v-9M4 7.5l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  };
+  const qaWins = [];  // the open windows, back to front
+  function qaFront(win) {
+    const i = qaWins.indexOf(win);
+    if (i >= 0) qaWins.splice(i, 1);
+    qaWins.push(win);
+    qaWins.forEach((w, k) => { w.style.zIndex = String(9700 + k); });
+  }
+  function qaPlace(win) {
+    const g = win.qaGeom;
+    win.style.left = Math.round(g.x) + "px";
+    win.style.top = Math.round(g.y) + "px";
+    win.style.width = Math.round(g.w) + "px";
+    win.style.height = Math.round(g.h) + "px";
+  }
+  function qaSave(win) {
+    const g = win.qaGeom;
+    try {
+      localStorage.setItem(QA_GEOM_KEY, JSON.stringify({ x: Math.round(g.x), y: Math.round(g.y), w: Math.round(g.w), h: Math.round(g.h) }));
+    } catch (_) { /* no storage */ }
+  }
+  // part of the title bar stays on screen
+  function qaKeep(g) {
+    const [vw, vh] = vvSize();
+    return { ...g, x: Math.min(Math.max(g.x, 64 - g.w), vw - 64), y: Math.min(Math.max(g.y, 0), vh - 36) };
+  }
+  // a new window: the kept geometry (else the bottom right, above the Copilot and 返回上一处 buttons),
+  // off the windows open there, inside the view
+  function qaNewGeom() {
+    const [vw, vh] = vvSize();
+    let g = null;
+    try { g = JSON.parse(localStorage.getItem(QA_GEOM_KEY) || "null"); } catch (_) { /* no storage */ }
+    if (!g || !(g.w > 0 && g.h > 0)) {
+      const w = Math.min(460, vw - 32), h = Math.min(560, vh - 160);
+      g = { x: vw - w - 16, y: vh - h - 128, w, h };
     }
-    const box = document.createElement("div");
-    box.className = "qa-box";
-    box.dataset.loc = locationLabel;
+    const dx = g.x + g.w / 2 > vw / 2 ? -24 : 24, dy = g.y + g.h / 2 > vh / 2 ? -24 : 24;
+    for (let k = 0; k < 12 && qaWins.some(o => Math.abs(o.qaGeom.x - g.x) < 12 && Math.abs(o.qaGeom.y - g.y) < 12); k++) {
+      g = { ...g, x: g.x + dx, y: g.y + dy };
+    }
+    const w = Math.min(g.w, vw - 16), h = Math.min(g.h, vh - 16);
+    return { w, h, x: Math.min(Math.max(8, g.x), vw - w - 8), y: Math.min(Math.max(8, g.y), vh - h - 8) };
+  }
+  // follow the pointer pressed on el: onMove(dx, dy) in CSS px, onEnd() when it is released
+  function qaTrack(e, el, onMove, onEnd) {
+    e.preventDefault();
+    const id = e.pointerId, x0 = e.clientX, y0 = e.clientY;
+    try { el.setPointerCapture(id); } catch (_) { /* not an active pointer */ }
+    const move = ev => { if (ev.pointerId === id) onMove(ev.clientX - x0, ev.clientY - y0); };
+    const end = ev => {
+      if (ev.pointerId !== id) return;
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", end);
+      el.removeEventListener("pointercancel", end);
+      onEnd();
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+  }
+  window.addEventListener("resize", () => qaWins.forEach(w => { w.qaGeom = qaKeep(w.qaGeom); qaPlace(w); }));
+
+  // the question a quote starts; it gives way to the next quote until the reader edits it
+  const qaPrefill = (win, quote) => {
+    const ta = win.querySelector(".qa-input");
+    if (!quote || ta.disabled || (ta.value && ta.value !== win.qaPre)) return;
+    ta.value = win.qaPre = `关于「${quote.slice(0, 80)}」，`;
+    ta.dispatchEvent(new Event("input"));
+  };
+
+  // The window of a place already asked about comes to the front with the new context (what the
+  // reader points at now) and quote.
+  function openQA(locationLabel, contextText, initialQuote) {
+    const open = qaWins.find(w => w.dataset.loc === locationLabel);
+    if (open) {
+      open.classList.remove("min");
+      qaFront(open);
+      open.qaCtx = contextText;
+      qaPrefill(open, initialQuote);
+      const ta = open.querySelector(".qa-input");
+      if (!ta.disabled) ta.focus({ preventScroll: true });
+      return open;
+    }
+    const on = copilotStatus.available;
+    const win = document.createElement("div");
+    win.className = "qa-win";
+    win.dataset.loc = locationLabel;
+    win.setAttribute("role", "dialog");
+    win.setAttribute("aria-label", "Copilot 问答 · " + locationLabel);
     const messages = [];
-    const warnHtml = copilotStatus.available
-      ? ""
-      : `<div class="qa-warn">⚠️ <strong>实时问答当前不可用</strong>：${escHtml(copilotStatus.reason || "未连接 codebook.py serve 后台或本机未安装/登录 copilot CLI。")}<br/>启用方式：<code>python3 codebook.py serve &lt;books目录&gt;</code>（需先安装并 <code>/login</code> 本机 <code>copilot</code> CLI）。</div>`;
-    box.innerHTML = `
-      <div class="qa-head">
-        <span class="qa-loc">💬 Copilot 问答 · ${escHtml(locationLabel)}</span>
-        <div class="qa-head-btns">
-          <button class="qa-mini-btn qa-toggle">收起</button>
-          <button class="qa-mini-btn qa-close">✕ 关闭</button>
-        </div>
-      </div>
-      ${warnHtml}
-      <div class="qa-msgs"></div>
-      <div class="qa-input-row">
-        <textarea class="qa-input" rows="2" placeholder="${copilotStatus.available ? "输入疑问，或输入改书指令点击「✏️ 写入电子书」..." : "当前未连接 Copilot CLI 后台（见上方启用提示）"}" ${copilotStatus.available ? "" : "disabled"}></textarea>
-        <div class="qa-action-bar">
-          <span class="qa-hint">Enter 发送 · Shift+Enter 换行</span>
+    const warnHtml = on ? "" : `<div class="qa-warn">实时问答不可用：${escHtml(copilotStatus.reason || "未连接 codebook.py serve 后台，或本机 copilot CLI 未安装 / 未登录。")}<br/>启用：<code>python3 codebook.py serve &lt;books目录&gt;</code>，本机 <code>copilot</code> CLI 需已安装并 <code>/login</code>。</div>`;
+    win.innerHTML = `<div class="qa-body">
+        <div class="qa-head" title="拖动移动 · 双击收起">
+          <span class="qa-loc" title="${escHtml(locationLabel)}"><b>Copilot</b>${escHtml(locationLabel)}</span>
+          <button class="qa-ic qa-min" type="button" title="收起">${QA_ICON.min}</button>
+          <button class="qa-ic qa-close" type="button" title="关闭">${QA_ICON.close}</button>
+        </div>${warnHtml}
+        <div class="qa-msgs" data-empty="${on ? "就这一处提问；「写入电子书」把结论写进书里" : ""}"></div>
+        <div class="qa-foot">
+          <textarea class="qa-input" rows="2" placeholder="${on ? "问点什么…（Enter 发送，Shift+Enter 换行）" : "未连接 Copilot"}" ${on ? "" : "disabled"}></textarea>
           <div class="qa-actions">
-            <button class="qa-send" ${copilotStatus.available ? "" : "disabled"}>发送</button>
-            <button class="qa-edit-btn" title="${copilotStatus.can_edit ? "让 Copilot 修改 spec.json 并自动重新生成本电子书（留空则自动提炼上方对话沉淀到此处）" : "该书目录下需有 spec.json 才能开启"}" ${copilotStatus.available ? "" : "disabled"}>✏️ 写入电子书</button>
+            <button class="qa-edit-btn" type="button" title="${copilotStatus.can_edit ? "让 Copilot 改 spec.json 并重新生成本书；输入框留空时，把上面的对话提炼后写到这一处" : "该书目录下需有 spec.json 才能写入"}" ${on ? "" : "disabled"}>写入电子书</button>
+            <button class="qa-send" type="button" title="发送（Enter）" aria-label="发送" ${on ? "" : "disabled"}>${QA_ICON.send}</button>
           </div>
         </div>
-      </div>`;
-    anchorEl.insertAdjacentElement("afterend", box);
-    const msgsEl = box.querySelector(".qa-msgs");
-    const ta = box.querySelector(".qa-input");
-    const sendBtn = box.querySelector(".qa-send");
-    const editBtn = box.querySelector(".qa-edit-btn");
-    if (initialQuote && copilotStatus.available) ta.value = `关于「${initialQuote.slice(0, 80)}」，`;
-    box.querySelector(".qa-close").onclick = () => box.remove();
-    const tog = box.querySelector(".qa-toggle");
-    tog.onclick = () => { const c = box.classList.toggle("collapsed"); tog.textContent = c ? "展开" : "收起"; };
+      </div>${["n", "e", "s", "w", "ne", "se", "sw", "nw"].map(d => `<i class="qa-rz qa-rz-${d}" data-rz="${d}"></i>`).join("")}`;
+    win.qaGeom = qaNewGeom();
+    win.qaCtx = contextText;
+    qaPlace(win);
+    vvLayer.appendChild(win);
+    qaFront(win);
+    const head = win.querySelector(".qa-head");
+    const msgsEl = win.querySelector(".qa-msgs");
+    const ta = win.querySelector(".qa-input");
+    const sendBtn = win.querySelector(".qa-send");
+    const editBtn = win.querySelector(".qa-edit-btn");
+    const fold = () => win.classList.toggle("min");
+    win.querySelector(".qa-min").onclick = fold;
+    win.querySelector(".qa-close").onclick = () => {
+      qaWins.splice(qaWins.indexOf(win), 1);
+      win.remove();
+    };
+    win.addEventListener("pointerdown", () => qaFront(win), true);
+    head.addEventListener("dblclick", e => { if (!e.target.closest("button")) fold(); });
+    head.addEventListener("pointerdown", e => {
+      if (e.button !== 0 || e.target.closest("button")) return;
+      const g0 = win.qaGeom;
+      qaTrack(e, head, (dx, dy) => {
+        win.qaGeom = qaKeep({ ...g0, x: g0.x + dx, y: g0.y + dy });
+        qaPlace(win);
+      }, () => qaSave(win));
+    });
+    win.querySelectorAll(".qa-rz").forEach(zone => zone.addEventListener("pointerdown", e => {
+      if (e.button !== 0) return;
+      const d = zone.dataset.rz, g0 = win.qaGeom;
+      const mw = Math.min(QA_MIN_W, g0.w), mh = Math.min(QA_MIN_H, g0.h);
+      qaTrack(e, zone, (dx, dy) => {
+        const [vw, vh] = vvSize(), g = { ...g0 };
+        if (d.includes("e")) g.w = Math.max(mw, Math.min(g0.w + dx, Math.max(g0.w, vw - g0.x)));
+        if (d.includes("s")) g.h = Math.max(mh, Math.min(g0.h + dy, Math.max(g0.h, vh - g0.y)));
+        if (d.includes("w")) { g.x = Math.min(Math.max(Math.min(0, g0.x), g0.x + dx), g0.x + g0.w - mw); g.w = g0.x + g0.w - g.x; }
+        if (d.includes("n")) { g.y = Math.min(Math.max(Math.min(0, g0.y), g0.y + dy), g0.y + g0.h - mh); g.h = g0.y + g0.h - g.y; }
+        win.qaGeom = g;
+        qaPlace(win);
+      }, () => qaSave(win));
+    }));
+    // the box grows with what is typed, up to its max-height
+    function fitInput() {
+      ta.style.height = "auto";
+      ta.style.height = Math.min(ta.scrollHeight, 160) + "px";
+    }
+    ta.addEventListener("input", fitInput);
+    qaPrefill(win, initialQuote);
 
     function setBusy(busy) {
       sendBtn.disabled = busy;
@@ -2369,33 +2487,35 @@
       uDiv.textContent = q;
       msgsEl.appendChild(uDiv);
       ta.value = "";
+      fitInput();
       const bDiv = document.createElement("div");
-      bDiv.className = "qa-msg qa-msg-bot";
-      bDiv.textContent = "⏳ Copilot 思考中...";
+      bDiv.className = "qa-msg qa-msg-bot qa-wait";
+      bDiv.textContent = "思考中…";
       msgsEl.appendChild(bDiv);
       msgsEl.scrollTop = msgsEl.scrollHeight;
       setBusy(true);
       try {
-        const data = await runCopilotJob("api/ask", { location: locationLabel, context: contextText, messages }, s => {
-          bDiv.textContent = `⏳ Copilot 思考中... ${s}s`;
+        const data = await runCopilotJob("api/ask", { location: locationLabel, context: win.qaCtx, messages }, s => {
+          bDiv.textContent = `思考中… ${s}s`;
         });
         if (!data.ok) {
           bDiv.className = "qa-msg qa-msg-err";
-          bDiv.textContent = "⚠️ " + (data.error || "请求失败");
+          bDiv.textContent = data.error || "请求失败";
           messages.pop();
         } else {
           messages.push({ role: "assistant", text: data.reply });
+          bDiv.classList.remove("qa-wait");
           bDiv.innerHTML = compileNoteRefsJS(renderMd(data.reply));
           linkifySymbols(bDiv, fileFromLocation(locationLabel));
         }
       } catch (err) {
         bDiv.className = "qa-msg qa-msg-err";
-        bDiv.textContent = "⚠️ 回答渲染失败：" + err.message;
+        bDiv.textContent = "回答渲染失败：" + err.message;
         messages.pop();
       } finally {
         setBusy(false);
         msgsEl.scrollTop = msgsEl.scrollHeight;
-        ta.focus();
+        ta.focus({ preventScroll: true });
       }
     }
 
@@ -2404,7 +2524,7 @@
       if (!copilotStatus.can_edit) {
         const wDiv = document.createElement("div");
         wDiv.className = "qa-msg qa-msg-err";
-        wDiv.innerHTML = "⚠️ 当前未开启改书模式：该书目录下没有 <code>spec.json</code>。";
+        wDiv.innerHTML = "未开启改书：该书目录下没有 <code>spec.json</code>。";
         msgsEl.appendChild(wDiv);
         msgsEl.scrollTop = msgsEl.scrollHeight;
         return;
@@ -2412,51 +2532,53 @@
       let instr = ta.value.trim();
       if (!instr) {
         if (!messages.length) {
-          ta.placeholder = "请先输入修改指令（或先进行一轮问答后再点此沉淀）...";
-          ta.focus();
+          ta.placeholder = "先写修改指令，或先问一轮再点这里沉淀";
+          ta.focus({ preventScroll: true });
           return;
         }
         instr = `请把上方对话中的核心结论提炼精简后，以最合适的形式（如 inline_notes 行间精注、var_meta 变量悬浮、func_deep_dives 函数精注或章节正文）写入电子书对应位置（${locationLabel}）。`;
       }
       const uDiv = document.createElement("div");
       uDiv.className = "qa-msg qa-msg-user";
-      uDiv.textContent = "✏️ [写入电子书] " + instr;
+      uDiv.textContent = "写入电子书：" + instr;
       msgsEl.appendChild(uDiv);
       ta.value = "";
+      fitInput();
       const bDiv = document.createElement("div");
-      bDiv.className = "qa-msg qa-msg-bot";
-      bDiv.textContent = "⏳ Copilot 正在更新 spec.json 并自动重新渲染电子书...";
+      bDiv.className = "qa-msg qa-msg-bot qa-wait";
+      bDiv.textContent = "正在更新 spec.json 并重新渲染…";
       msgsEl.appendChild(bDiv);
       msgsEl.scrollTop = msgsEl.scrollHeight;
       setBusy(true);
       try {
         const data = await runCopilotJob("api/edit", {
           location: locationLabel,
-          context: contextText,
+          context: win.qaCtx,
           messages,
           instruction: instr
         }, s => {
-          bDiv.textContent = `⏳ Copilot 正在更新 spec.json 并自动重新渲染电子书... ${s}s`;
+          bDiv.textContent = `正在更新 spec.json 并重新渲染… ${s}s`;
         });
         if (!data.ok) {
           bDiv.className = "qa-msg qa-msg-err";
-          bDiv.textContent = "⚠️ 写入失败（已自动保持原书不变）：" + (data.error || "请求失败");
+          bDiv.textContent = "写入失败，书保持原样：" + (data.error || "请求失败");
         } else {
           const appliedCount = applyLiveOps(data.ops || []);
+          bDiv.classList.remove("qa-wait");
           bDiv.innerHTML = compileNoteRefsJS(renderMd(data.reply || "已完成更新。"));
           linkifySymbols(bDiv, fileFromLocation(locationLabel));
           const row = document.createElement("div");
           row.className = "qa-status-row";
           const txtSpan = document.createElement("span");
           txtSpan.textContent = appliedCount > 0
-            ? `⚡ 已实时热更新 ${appliedCount} 处（后台已持久化）`
-            : "✓ 已更新 spec.json（后台已持久化）";
+            ? `已热更新 ${appliedCount} 处，已存入 spec.json`
+            : "已存入 spec.json";
           row.appendChild(txtSpan);
           bDiv.appendChild(row);
         }
       } catch (err) {
         bDiv.className = "qa-msg qa-msg-err";
-        bDiv.textContent = "⚠️ 结果处理失败：" + err.message;
+        bDiv.textContent = "结果处理失败：" + err.message;
       } finally {
         setBusy(false);
         msgsEl.scrollTop = msgsEl.scrollHeight;
@@ -2466,10 +2588,10 @@
     sendBtn.onclick = doSend;
     editBtn.onclick = doEdit;
     ta.addEventListener("keydown", e => {
-      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend(); }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(); }
     });
-    if (copilotStatus.available) ta.focus();
-    return box;
+    if (on) ta.focus({ preventScroll: true });
+    return win;
   }
 
   function applyLiveOps(ops) {
@@ -2612,19 +2734,6 @@
     return count;
   }
 
-  function openCodeQA(key, lineEl) {
-    const [rel, ln] = key.split("::");
-    insertQABox(lineEl, `${rel}:L${ln}`, gatherCodeContext(rel, ln), "");
-  }
-  // Q&A on a design doc of the guided tree: the box goes under its card
-  function openDocQA(nid, rowEl) {
-    const n = TREE.nodes[nid];
-    const body = rowEl.querySelector(".doc-body");
-    const ctx = (body ? body.textContent : "").replace(/\s+/g, " ").trim().slice(0, 2400);
-    const where = n && n.rel ? ` · ${n.rel}${n.line ? ":L" + n.line : ""}` : "";
-    insertQABox(rowEl, `${n ? n.title : nid}${where}`, ctx, "");
-  }
-
   // Floating "💬 问 Copilot" pill on text selection
   const selBtn = document.getElementById("sel-ask-btn");
   let selAnchor = null, selQuote = "", selLoc = "", selCtx = "";
@@ -2633,13 +2742,13 @@
     const txt = sel ? sel.toString().trim() : "";
     if (!txt || txt.length < 2) { selBtn.style.display = "none"; return; }
     const node = sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
-    if (!node || node.closest(".qa-box, aside.sidebar")) { selBtn.style.display = "none"; return; }
+    if (!node || node.closest(".qa-win, aside.sidebar")) { selBtn.style.display = "none"; return; }
     const codeLine = node.closest(".code-line");
     const docCard = node.closest(".doc-card, .bn-card");
     if (codeLine) {
-      const btn = codeLine.querySelector(".ask-line-btn[data-ask-line]");
-      if (!btn) return;
-      const [rel, ln] = btn.dataset.askLine.split("::");
+      const view = codeLine.closest(".file-view");
+      if (!view) return;
+      const rel = view.dataset.rel, ln = lineOfRow(codeLine);
       selAnchor = codeLine; selLoc = `${rel}:L${ln}`; selCtx = gatherCodeContext(rel, ln); selQuote = txt;
     } else if (docCard) {
       const row = docCard.closest(".doc-row, .bn-row");
@@ -2661,8 +2770,320 @@
   selBtn.addEventListener("mousedown", e => {
     e.preventDefault();
     selBtn.style.display = "none";
-    if (selAnchor) insertQABox(selAnchor, selLoc, selCtx, selQuote);
+    if (selAnchor) openQA(selLoc, selCtx, selQuote);
   });
+
+  // ===== The Copilot button, above 返回上一处 (serve with copilot: body.cb-copilot). Dragged over the
+  // page it frames the paragraph under the pointer -- a run of code lines between blank lines; a
+  // paragraph, list item, table or figure of a design doc (its title bar: the whole doc); a block
+  // note, a note under a line, the module summary -- and marks what is right under the pointer: a
+  // word of the text, a name of the code, a formula, a label of a figure. Let go, a Q&A window asks
+  // about that paragraph: the context names the word with its sentence (code: line and column) and
+  // the paragraph, and the question starts with 关于「word」. Over a gap of the same paragraph or
+  // doc the last target stays; elsewhere there is none and letting go asks nothing.
+  (function initCopilotFab() {
+    const back = document.getElementById("jump-back-btn");
+    if (!back) return;
+    const fab = document.createElement("button");
+    fab.id = "qa-fab";
+    fab.type = "button";
+    fab.title = "按住拖到一段代码或说明上：框出这一段、标出指着的词，松开就问它";
+    fab.innerHTML = QA_ICON.chat + "<span>Copilot</span>";
+    const hint = document.createElement("div");
+    hint.id = "qa-fab-hint";
+    hint.textContent = "按住它拖到一段代码或说明上，指着要问的词松开";
+    back.after(fab, hint);
+    const frame = document.createElement("div"), marks = document.createElement("div"), ghost = document.createElement("div");
+    frame.id = "qa-pick";
+    frame.innerHTML = '<span class="qa-pick-tag"></span>';
+    marks.id = "qa-pick-word";
+    ghost.id = "qa-ghost";
+    ghost.innerHTML = QA_ICON.chat;
+    vvLayer.append(frame, marks, ghost);
+    const tagEl = frame.firstChild;
+
+    const DOC_BLOCK = "p, li, pre, table, blockquote, .callout, .diagram-box, .flow-card, .algo, h1, h2, h3, h4, h5, h6";
+    const SENT_SCOPE = "td, th, li, p, h1, h2, h3, h4, h5, h6, .diagram-caption, .al-ln, dd, dt, blockquote, pre";
+    const seg = g => (window.Intl && Intl.Segmenter ? new Intl.Segmenter("zh", { granularity: g }) : null);
+    const segWord = seg("word"), segSent = seg("sentence");
+    const squash = s => (s || "").replace(/\s+/g, " ").trim();
+    const cut = (s, n) => (s.length > n ? s.slice(0, n) + "…" : s);
+    // a formula as TeX, without the wrappers of its symbols (symTex)
+    function texOf(kx) {
+      const a = kx.querySelector("annotation");
+      if (!a) return squash(kx.textContent);
+      let t = a.textContent;
+      for (let i; (i = t.search(/\\html(?:Data|Class)\{/)) >= 0;) {
+        const [, j] = braceArg(t, t.indexOf("{", i));
+        const [inner, k] = braceArg(t, j);
+        t = t.slice(0, i) + inner + t.slice(k);
+      }
+      return `$${squash(t)}$`;
+    }
+    // an element's text, formulas as their TeX
+    function plainText(el) {
+      if (!el.querySelector(".katex")) return squash(el.textContent);
+      const c = el.cloneNode(true);
+      c.querySelectorAll(".katex").forEach(k => k.replaceWith(texOf(k)));
+      return squash(c.textContent);
+    }
+    // lines a..b of a file and 6 around them, the asked ones marked >>>
+    function codeRange(rel, a, b) {
+      const lines = sourceLines(rel) || [], out = [];
+      for (let i = Math.max(1, a - 6); i <= Math.min(lines.length, b + 6); i++) out.push(`${i >= a && i <= b ? ">>> " : "    "}${i}: ${lines[i - 1]}`);
+      return out.join("\n");
+    }
+    // the length of the text of scope before (node, k)
+    function textBefore(scope, node, k) {
+      const r = document.createRange();
+      r.setStart(scope, 0);
+      r.setEnd(node, k);
+      return r.toString().length;
+    }
+    // [start, end) of the word (code: the name) around index k of a text, or null
+    function wordAt(text, k, code) {
+      if (!code && segWord) {
+        for (const s of segWord.segment(text)) {
+          if (k < s.index + s.segment.length) return s.isWordLike ? [s.index, s.index + s.segment.length] : null;
+        }
+        return null;
+      }
+      const re = /[A-Za-z0-9_]/;
+      if (!re.test(text[k] || "")) return null;
+      let a = k, b = k + 1;
+      while (a > 0 && re.test(text[a - 1])) a--;
+      while (b < text.length && re.test(text[b])) b++;
+      return [a, b];
+    }
+    // what is right under (x, y) in el: a formula, a label of a figure or a word of a text node ->
+    // { text, rects (client), node + k (a word: its text node and start) or at (the element) }
+    function wordUnder(el, x, y, code) {
+      const kx = el.closest(".katex");
+      if (kx) return { text: texOf(kx), rects: [kx.getBoundingClientRect()], at: kx };
+      if (el.closest("svg")) {
+        const t = el.closest("text");
+        return t && squash(t.textContent) ? { text: squash(t.textContent), rects: [t.getBoundingClientRect()], at: t } : null;
+      }
+      let node = null, off = 0;
+      if (document.caretPositionFromPoint) {
+        const p = document.caretPositionFromPoint(x, y);
+        if (p) [node, off] = [p.offsetNode, p.offset];
+      } else if (document.caretRangeFromPoint) {
+        const r = document.caretRangeFromPoint(x, y);
+        if (r) [node, off] = [r.startContainer, r.startOffset];
+      }
+      if (!node || node.nodeType !== 3 || !el.contains(node)) return null;
+      // the caret is between characters: the one whose box holds the pointer
+      const r = document.createRange();
+      for (const k of [off, off - 1]) {
+        if (k < 0 || k >= node.length) continue;
+        r.setStart(node, k);
+        r.setEnd(node, k + 1);
+        const b = r.getBoundingClientRect();
+        if (x < b.left - 1 || x > b.right + 1 || y < b.top - 1 || y > b.bottom + 1) continue;
+        const w = wordAt(node.data, k, code);
+        if (!w) return null;
+        r.setStart(node, w[0]);
+        r.setEnd(node, w[1]);
+        return { text: node.data.slice(w[0], w[1]), rects: Array.from(r.getClientRects()), node, k: w[0] };
+      }
+      return null;
+    }
+    // the sentence of the word inside within (a table cell, list item, paragraph... of it)
+    function sentenceOf(w, within) {
+      if (!w) return "";
+      const from = w.node ? w.node.parentElement : w.at;
+      let scope = from && from.closest(SENT_SCOPE);
+      if (!scope || !within.contains(scope)) scope = within;
+      if (!w.node || scope.querySelector(".katex")) return plainText(scope);
+      const at = textBefore(scope, w.node, w.k);
+      if (segSent) {
+        for (const s of segSent.segment(scope.textContent)) if (at < s.index + s.segment.length) return squash(s.segment);
+      }
+      return squash(scope.textContent);
+    }
+    const pointed = (w, sent) => (w ? `所指：「${w.text}」` + (sent && sent !== w.text ? `\n所在句子：${cut(sent, 400)}` : "") + "\n" : "");
+
+    // code: the lines around the pointed one up to blank lines (60 at most)
+    function pickCode(line, el, x, y, rel) {
+      const blank = l => !squash((l.querySelector(".lc") || l).textContent);
+      if (blank(line)) return null;
+      const next = (l, up) => {
+        for (let s = up ? l.previousElementSibling : l.nextElementSibling; s; s = up ? s.previousElementSibling : s.nextElementSibling) {
+          if (s.classList.contains("nb-annot")) continue;
+          return s.classList.contains("code-line") && !blank(s) ? s : null;
+        }
+        return null;
+      };
+      let first = line, last = line;
+      for (let n = 1, up = true, down = true; n < 60 && (up || down);) {
+        const p = up && next(first, true);
+        if (p) { first = p; n++; } else up = false;
+        const q = down && n < 60 && next(last, false);
+        if (q) { last = q; n++; } else down = false;
+      }
+      const ln = lineOfRow(line), a = lineOfRow(first), b = lineOfRow(last), lc = line.querySelector(".lc");
+      const w = lc && lc.contains(el) ? wordUnder(el, x, y, true) : null;
+      const col = w && w.node ? textBefore(lc, w.node, w.k) + 1 : 0;
+      const src = ((sourceLines(rel) || [])[ln - 1] || "").trim();
+      return {
+        els: [first, last], clip: line.closest(".src-body"),
+        keep: e => { const l = e.closest(".code-line"); return !!l && l.parentElement === first.parentElement && blank(l); },
+        loc: a === b ? `${rel}:L${a}` : `${rel}:L${a}-L${b}`,
+        tag: `L${ln}` + (w ? ` · ${cut(w.text, 40)}` : ""),
+        word: w, quote: w ? w.text : "",
+        ctx: (w ? `所指：${rel} 第 ${ln} 行第 ${col} 列的「${w.text}」` : `所指：${rel} 第 ${ln} 行`)
+          + `\n该行：${src}\n所在代码段（>>> 标出段内各行）：\n${codeRange(rel, a, b)}`,
+      };
+    }
+    // a design doc: the block under the pointer; its title bar or anything else outside the body: all of it
+    function pickDoc(card, el, x, y, rel) {
+      const row = card.closest(".doc-row"), n = row && TREE.nodes[row.dataset.node];
+      const title = n ? n.title : squash((card.querySelector(".doc-title") || card).textContent);
+      const where = n && n.rel ? `${n.rel}${n.line ? ":L" + n.line : ""}` : rel;
+      const body = card.querySelector(".doc-body");
+      const all = cut(plainText(body || card), 1600);
+      const keep = e => card.contains(e);
+      const blk = body && body.contains(el) ? el.closest(DOC_BLOCK) : null;
+      if (!blk || !body.contains(blk)) {
+        if (body && body.contains(el)) return null;  // between two blocks
+        return { els: [card], keep, loc: `${title} · ${where}`, tag: "整段设计说明", word: null, quote: "", ctx: `设计说明「${title}」（${where}）：${all}` };
+      }
+      const cap = blk.classList.contains("diagram-box") && blk.querySelector(".diagram-caption");
+      const para = blk.classList.contains("diagram-box")
+        ? `${cap ? squash(cap.textContent) : "图"}（图中文字：${Array.from(blk.querySelectorAll("svg text")).map(t => squash(t.textContent)).filter(Boolean).join(" · ")}）`
+        : plainText(blk);
+      const snip = cut(cap ? squash(cap.textContent) : para, 16);
+      const w = wordUnder(el, x, y, false);
+      return {
+        els: [blk], keep, loc: `${title} · ${where} · 「${snip}」`,
+        tag: w ? `「${cut(w.text, 30)}」` : `「${snip}」`,
+        word: w, quote: w ? w.text : "",
+        ctx: pointed(w, sentenceOf(w, blk)) + `所在段落：${cut(para, 1600)}\n所在设计说明「${title}」（${where}）：${all}`,
+      };
+    }
+    // a block note, a note under a line or the module summary: all of it
+    function pickNote(box, el, x, y, rel) {
+      let loc, head, code = "";
+      if (box.classList.contains("bn-card")) {
+        const row = box.closest(".bn-row"), a = +row.dataset.from, b = +row.dataset.to;
+        const title = squash((box.querySelector(".bn-title") || box).textContent);
+        loc = `${title} · ${rel}:L${a}-L${b}`;
+        head = `段落注释「${title}」`;
+        code = codeRange(rel, a, b);
+      } else if (box.classList.contains("nb-annot")) {
+        const note = SHORT_NOTES[box.dataset.noteBox] || [];
+        const ln = +((note[2] || "").split("::")[1] || 0), title = note[0] || "精注";
+        loc = `${title} · ${rel}${ln ? ":L" + ln : ""}`;
+        head = `行间精注「${title}」`;
+        code = ln ? codeRange(rel, ln, ln) : "";
+      } else {
+        loc = `模块说明 · ${rel}`;
+        head = "模块说明";
+      }
+      const w = wordUnder(el, x, y, false);
+      return {
+        els: [box], keep: e => box.contains(e), loc,
+        tag: w ? `「${cut(w.text, 30)}」` : head,
+        word: w, quote: w ? w.text : "",
+        ctx: pointed(w, sentenceOf(w, box)) + `${head}：${cut(plainText(box.querySelector(".bn-body") || box), 1600)}`
+          + (code ? `\n它讲的代码（>>> 标出的行）：\n${code}` : ""),
+      };
+    }
+    function pick(el, x, y) {
+      const view = el.closest(".file-view");
+      if (!view || el.closest(".qa-win")) return null;
+      const rel = view.dataset.rel;
+      const card = el.closest(".doc-card");
+      if (card) return pickDoc(card, el, x, y, rel);
+      const note = el.closest(".bn-card, .nb-annot, .mod-card");
+      if (note) return pickNote(note, el, x, y, rel);
+      const line = el.closest(".code-line");
+      return line ? pickCode(line, el, x, y, rel) : null;
+    }
+
+    // the frame around the paragraph (code: cut to the code box), the marks on the word
+    function draw(t) {
+      marks.textContent = "";
+      if (!t) {
+        frame.style.display = marks.style.display = "none";
+        return;
+      }
+      const rs = t.els.map(vvRect);
+      let left = Math.min(...rs.map(r => r.left)), right = Math.max(...rs.map(r => r.right));
+      const top = Math.min(...rs.map(r => r.top)), bottom = Math.max(...rs.map(r => r.bottom));
+      if (t.clip) {
+        const c = vvRect(t.clip);
+        left = Math.max(left, c.left);
+        right = Math.min(right, c.right);
+      }
+      frame.style.cssText = `display:block;left:${left - 4}px;top:${top - 3}px;width:${right - left + 8}px;height:${bottom - top + 6}px`;
+      tagEl.textContent = t.tag;
+      for (const r of t.word ? t.word.rects : []) {
+        const [x0, y0] = vvPoint(r.left, r.top), m = document.createElement("i");
+        m.style.cssText = `left:${x0 - 1}px;top:${y0}px;width:${r.width + 2}px;height:${r.height}px`;
+        marks.appendChild(m);
+      }
+      marks.style.display = t.word ? "block" : "none";
+    }
+    let drag = null;  // { id, x0, y0, x, y, on: moved past the threshold, cur: the target, raf }
+    function update() {
+      drag.raf = 0;
+      const el = document.elementFromPoint(drag.x, drag.y);
+      let t = el ? pick(el, drag.x, drag.y) : null;
+      if (!t && el && drag.cur && drag.cur.keep(el)) t = drag.cur;
+      drag.cur = t;
+      draw(t);
+    }
+    let hintTimer = 0;
+    function finish(cancel) {
+      const d = drag;
+      drag = null;
+      if (d.raf) cancelAnimationFrame(d.raf);
+      draw(null);
+      ghost.style.display = "none";
+      document.documentElement.classList.remove("qa-dragging");
+      if (!d.on) {
+        // a click: how to use it
+        if (cancel) return;
+        hint.classList.add("on");
+        clearTimeout(hintTimer);
+        hintTimer = setTimeout(() => hint.classList.remove("on"), 2600);
+      } else if (!cancel && d.cur) {
+        openQA(d.cur.loc, d.cur.ctx, d.cur.quote);
+      }
+    }
+    fab.addEventListener("pointerdown", e => {
+      if (e.button !== 0 || drag) return;
+      e.preventDefault();
+      try { fab.setPointerCapture(e.pointerId); } catch (_) { /* not an active pointer */ }
+      drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, cur: null, raf: 0 };
+    });
+    fab.addEventListener("pointermove", e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      if (!drag.on) {
+        if (Math.hypot(drag.x - drag.x0, drag.y - drag.y0) < 6) return;
+        drag.on = true;
+        document.documentElement.classList.add("qa-dragging");
+        hint.classList.remove("on");
+        tip.style.display = "none";
+        selBtn.style.display = "none";
+      }
+      const [gx, gy] = vvPoint(drag.x, drag.y);
+      ghost.style.cssText = `display:flex;left:${gx + 18}px;top:${gy + 18}px`;
+      if (!drag.raf) drag.raf = requestAnimationFrame(update);
+    });
+    fab.addEventListener("pointerup", e => { if (drag && e.pointerId === drag.id) finish(false); });
+    fab.addEventListener("pointercancel", e => { if (drag && e.pointerId === drag.id) finish(true); });
+    fab.addEventListener("lostpointercapture", e => { if (drag && e.pointerId === drag.id) finish(true); });
+    document.addEventListener("keydown", e => { if (e.key === "Escape" && drag) finish(true); });
+    // the wheel scrolls the page under the pointer: pick again
+    document.addEventListener("scroll", () => {
+      if (drag && drag.on && !drag.raf) drag.raf = requestAnimationFrame(update);
+    }, { capture: true, passive: true });
+  })();
 
   // ===== Where the reader is: the tree node at the top of the file (sidebar + bar), saved per book =====
   const barEl = document.getElementById("cb-bar");
@@ -3161,11 +3582,6 @@
       tip.style.display = "none";
       return;
     }
-    const ask = t.closest(".doc-ask[data-ask-doc]");
-    if (ask) {
-      openDocQA(ask.dataset.askDoc, ask.closest(".doc-row"));
-      return;
-    }
     const dh = t.closest(".doc-head");
     if (dh && !t.closest("a, button")) {
       dh.closest(".doc-card").classList.toggle("collapsed");
@@ -3228,7 +3644,7 @@
   }
 
   // ===== Pinch zoom: the notes in the code wrap to the visible area =====
-  // Zoomed in (html.cb-zoomed), design docs, block notes, notes under lines and Q&A boxes span the
+  // Zoomed in (html.cb-zoomed), design docs, block notes and notes under lines span the
   // area visible when a pinch, pan or sideways scroll of the code settles (--vis-l / --vis-r of the
   // file view, from the rows' left), so their lines read without panning sideways. Applied then
   // (anchor: what is at the top of the screen stays where it was) and when another file is shown.
@@ -3248,7 +3664,7 @@
       for (let k = 0; k < 6 && !probe; k++, y += 12) {
         // the innermost element there, in a row (not a gap between rows)
         const el = document.elementFromPoint(vv.offsetLeft + vv.width / 2, y);
-        if (el && sec.contains(el) && el.closest(".code-line, .doc-row, .bn-row, .mod-row, .nb-annot, .qa-box")) probe = el;
+        if (el && sec.contains(el) && el.closest(".code-line, .doc-row, .bn-row, .mod-row, .nb-annot")) probe = el;
       }
       if (probe) top0 = probe.getBoundingClientRect().top;
     }

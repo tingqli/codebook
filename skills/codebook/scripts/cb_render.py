@@ -675,8 +675,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             f'{gutter(rel_path)}<span class="ind">{" " * indent}</span>'
             f'<div class="doc-card"><div class="doc-head" title="点击收起 / 展开这段设计说明">'
             f'<span class="doc-caret"></span><span class="doc-crumbs">{" › ".join(crumbs)}{" › " if crumbs else ""}</span>'
-            f'<span class="doc-title">{html.escape(n["title"])}</span>{refs}'
-            f'<button class="doc-ask" data-ask-doc="{n["id"]}" title="对这段设计说明提问">💬</button></div>'
+            f'<span class="doc-title">{html.escape(n["title"])}</span>{refs}</div>'
             f'{sig}<div class="doc-body">{defer("D" + n["id"], n["doc"])}</div>'
             + (f'<div class="doc-next"><span class="doc-next-k">继续阅读</span>{nxt}</div>' if nxt else "")
             + "</div></div>"
@@ -834,8 +833,9 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             )
             if i in heads:
                 note_pills_html += fold_pill(rel_path, heads[i])[1]
-            ask_btn = (
-                f'<span class="ask-line-btn" data-ask-line="{html.escape(rel_path)}::{i}" title="在此行插入 Copilot 问答">💬</span>'
+            # the gutter: a blank cell (rows have the same, gutter()), ＋ (serve: a note of one's own), line number
+            lead = (
+                '<span class="ask-pad"></span>'
                 f'<span class="add-note-btn" data-add-note="{html.escape(rel_path)}::{i}" title="在此行手动新增精注">＋</span>'
             )
             ly_mark = ly_div = ""
@@ -852,7 +852,7 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
                 if mk.get("cross"):
                     ly_div += ' data-lyxl="1"'
             rows_html.append(
-                f'<div class="code-line" id="L-{fslug}-{i}"{ly_div}>{ask_btn}<span class="ln">{i}</span>{ly_mark}{fbadge}<span class="lc">{hl}</span>{note_pills_html}</div>'
+                f'<div class="code-line" id="L-{fslug}-{i}"{ly_div}>{lead}<span class="ln">{i}</span>{ly_mark}{fbadge}<span class="lc">{hl}</span>{note_pills_html}</div>'
             )
             for _f in closes.get(i, []):
                 rows_html.append("</div>")

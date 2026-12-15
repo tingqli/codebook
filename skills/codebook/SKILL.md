@@ -215,4 +215,4 @@ Tell the user the output HTML path and a one-line preview command with live mult
 ```bash
 python3 $CB serve /tmp/codebook_books --port 8080
 ```
-(A book's `spec.json` enables editing: clicking `✏️ 写入电子书` lets Copilot update it and the HTML is re-rendered automatically; asked from a design doc's `💬`, Copilot can append to that doc.)
+(A book's `spec.json` enables editing: clicking `写入电子书` in a Q&A window lets Copilot update it and the HTML is re-rendered automatically; with the `Copilot` button dragged onto a design doc, Copilot can append to that doc.)
