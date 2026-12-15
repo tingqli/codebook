@@ -29,6 +29,29 @@
   const followOs = () => root.setAttribute("data-theme", darkOs && darkOs.matches ? "dark" : "light");
   followOs();
   if (darkOs && darkOs.addEventListener) darkOs.addEventListener("change", followOs);
+  // 浅色设计说明: the switch in the 目录's header puts the design cards on light paper (html.doc-light).
+  // One setting for every book, remembered like the sidebar's; set before any file is built, and
+  // followed when another open book changes it
+  (function initDocLight() {
+    const sw = document.getElementById("opt-doc-light"), KEY = "codebook:doc-light";
+    let on = false;
+    try { on = localStorage.getItem(KEY) === "1"; } catch (_) {}
+    const apply = () => {
+      root.classList.toggle("doc-light", on);
+      if (sw) sw.checked = on;
+    };
+    apply();
+    if (sw) sw.addEventListener("change", () => {
+      on = sw.checked;
+      try { localStorage.setItem(KEY, on ? "1" : "0"); } catch (_) {}
+      apply();
+    });
+    window.addEventListener("storage", e => {
+      if (e.key !== KEY) return;
+      on = e.newValue === "1";
+      apply();
+    });
+  })();
   const tabCh = document.getElementById("tab-ch"), tabFl = document.getElementById("tab-fl");
   const tocCh = document.getElementById("toc-ch"), tocFl = document.getElementById("toc-fl");
   tabCh.onclick = () => { tabCh.classList.add("active"); tabFl.classList.remove("active"); tocCh.classList.remove("hidden"); tocFl.classList.add("hidden"); };
