@@ -71,6 +71,14 @@
               <span class="row-go">→</span>
             </a>
             </div>
+            <div class="book-group" data-book="gfx1201_flydsl" data-sig="gfx1201_flydsl_book.html:a4852b6aa811e196e97a45bbe0cb2abf09c4a808,spec.json:ea157ae0bcac2f02cebb99c538c37f9437d2945b">
+            <a class="book-row" href="books/gfx1201_flydsl/gfx1201_flydsl_book.html" title="aiter 里为 RDNA4（Radeon RX 9070 XT / Radeon AI PRO R9700）写的 FlyDSL kernel：BF16 / F16 与 FP8 的 flash attention 前向，以及 per-tensor FP8 量化（可选 Hadamard 旋转）。先讲 RDNA4 上反复用到的写法——wave32 的 WMMA 16×16×16、换位相乘、xor-16 行归约、64 KiB 的 LDS 预算、经 VGPR 的协作加载、RDNA 的 V#、V 预取、FP8 打包——再沿每个算子的主流程读代码。8 个文件（4,549 行，aiter c58c3a2dc
+8 文件 · 131 函数悬浮 · 70 精注 · 4.42 MiB">
+              <span class="row-title">RDNA4（gfx1201）FlyDSL 算子精读：flash attention 与 FP8 量化</span>
+              <span class="row-meta">ROCm · aiter · FlyDSL · RDNA4（gfx1201）</span>
+              <span class="row-go">→</span>
+            </a>
+            </div>
             <div class="book-group" data-book="gfx1250_flydsl" data-sig="gfx1250_flydsl_book.html:d90a184be46b9bde230dad938121789f305e23f3,spec.json:93a3c925aa213d524556ec828aeeaa955f0d5734">
             <a class="book-row" href="books/gfx1250_flydsl/gfx1250_flydsl_book.html" title="aiter 里为 MI455X 写的 FlyDSL kernel：FP8 / MXFP4 / BF16 GEMM、MoE grouped GEMM 与 MegaMoE 通信、FMHA prefill、MLA decode、NVFP4 paged decode、DSA 打分，以及量化、RMSNorm、top-k。先单独讲 gfx1250 反复用到的写法——TDM 整块搬运、320 KiB LDS、拆分屏障、cluster 多播、split-K、WMMA 块缩放、pk8 量化、指令预取——再沿每个算子的主流程读代码。25 个文件（19,744 行，aiter c58c3a2dc）全部内嵌。
 25 文件 · 528 函数悬浮 · 190 精注 · 16.45 MiB">
