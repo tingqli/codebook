@@ -2752,7 +2752,11 @@
     const cards = views[rel] ? views[rel].querySelectorAll(".doc-card") : [];
     docsBtn.style.display = cards.length ? "" : "none";
     docsBtn.textContent = cards.length && Array.from(cards).every(c => c.classList.contains("collapsed")) ? "▸ 设计说明" : "▾ 设计说明";
-    document.querySelectorAll("#toc-fl .fl-item").forEach(a => a.classList.toggle("active", a.dataset.file === rel));
+    document.querySelectorAll("#toc-fl .fl-item").forEach(a => {
+      const on = a.dataset.file === rel;
+      a.classList.toggle("active", on);
+      if (on && a.closest(".fl-chn")) a.closest(".fl-chn").classList.add("open");
+    });
     curNode = undefined;
     if (!spyRaf) spyRaf = requestAnimationFrame(spy);
     if (cbDimKick) cbDimKick();
@@ -3088,11 +3092,22 @@
   document.addEventListener("click", e => {
     const t = e.target;
     if (!t.closest) return;
-    const caret = t.closest("#toc-ch .rm-caret");
-    const hroot = t.closest("#toc-ch .rm-htitle");
-    if (caret || hroot) {
-      (caret || hroot).closest(".rm-node").classList.toggle("open");
-      return;
+    // A sidebar row: its twistie, or the whole row when it goes nowhere (the helpers' title, a
+    // chapter), opens or closes it; anywhere else on the row does what its link does
+    const navRow = t.closest("nav.toc .rm-row");
+    if (navRow) {
+      const li = navRow.parentElement;
+      const link = navRow.querySelector("[data-goto-node], [data-goto-helper]");
+      if (li.classList.contains("has-kids") && (!link || t.closest(".rm-caret"))) {
+        li.classList.toggle("open");
+        return;
+      }
+      if (link && !t.closest("[data-goto-node], [data-goto-helper]")) {
+        e.preventDefault();
+        if (link.dataset.gotoNode) goNode(link.dataset.gotoNode, null);
+        else goHelper(+link.dataset.gotoHelper, null);
+        return;
+      }
     }
     const gn = t.closest("[data-goto-node]");
     if (gn) {

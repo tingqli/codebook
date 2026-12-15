@@ -900,7 +900,9 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         for f in covered
     )
 
-    # Sidebar: the guided tree (roadmap, then the helpers) and the files by chapter
+    # Sidebar: the guided tree (roadmap, then the helpers) and the files by chapter, as the rows of
+    # a VS Code explorer: --d is a row's depth (its indent), and every node starts closed but a lone
+    # root, which shows its children as a workspace folder shows its entries
     def tree_html(ids):
         out = ['<ul class="rm-list">']
         for nid in ids:
@@ -908,13 +910,11 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             loc = first_loc(n)
             where = (f"{loc[0]}:{loc[1]}" if loc[1] else loc[0]) if loc else ""
             name, _, desc = n["title"].partition("：")
-            label = (
-                f'<span class="rm-name">{html.escape(name)}</span><span class="rm-desc">{html.escape(desc)}</span>'
-                if desc else f'<span class="rm-name rm-plain">{html.escape(name)}</span>'
-            )
-            cls = "rm-node" + (" has-kids" if n["kids"] else "") + (" open" if n["depth"] < 2 else "") + (" rm-ref" if n["ref"] else "")
+            label = f'<span class="rm-name">{html.escape(name)}</span>' + (f'<span class="rm-desc">{html.escape(desc)}</span>' if desc else "")
+            lone_root = n["depth"] == 0 and len(top_ids) == 1
+            cls = "rm-node" + (" has-kids" if n["kids"] else "") + (" open" if lone_root and n["kids"] else "") + (" rm-ref" if n["ref"] else "")
             out.append(
-                f'<li class="{cls}" data-node="{nid}"><div class="rm-row"><span class="rm-caret"></span>'
+                f'<li class="{cls}" data-node="{nid}" style="--d:{n["depth"]}"><div class="rm-row"><span class="rm-caret"></span>'
                 f'<a class="rm-link" data-goto-node="{nid}" title="{html.escape(where)}">{label}</a></div>'
                 + (tree_html(n["kids"]) if n["kids"] else "") + "</li>"
             )
@@ -929,29 +929,37 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         rel, _, ln_s = h["at"].partition("::")
         s = span_at[(rel, int(ln_s))]
         helper_meta.append({"at": h["at"], "name": s["qname"], "note": _compile_note_refs(h.get("note") or "")})
+        bare = re.split(r"::|\.", s["qname"])[-1]
         helper_items.append(
-            f'<li class="rm-helper" data-helper="{i}"><div class="rm-row"><a class="rm-link" data-goto-helper="{i}">'
-            f'<span class="rm-name">{html.escape(s["qname"].split(".")[-1])}</span>'
-            f'<span class="rm-desc">{html.escape(_plain(h.get("note", ""), 40))}</span></a>'
-            f'<span class="rm-file">{html.escape(rel)}</span></div></li>'
+            f'<li class="rm-helper" data-helper="{i}" style="--d:1"><div class="rm-row"><span class="rm-caret"></span>'
+            f'<a class="rm-link" data-goto-helper="{i}"><span class="rm-name">{html.escape(bare)}</span>'
+            f'<span class="rm-desc">{html.escape(_plain(h.get("note", ""), 40))}</span></a></div></li>'
         )
     toc_tree = tree_html(top_ids) if top_ids else ""
     if helper_items:
         toc_tree += (
-            '<ul class="rm-list rm-helpers"><li class="rm-node has-kids rm-hroot"><div class="rm-row"><span class="rm-caret"></span>'
-            f'<a class="rm-link rm-htitle"><span class="rm-name rm-plain">🧰 辅助 / 公共小函数</span></a><span class="rm-count">{len(helper_items)}</span></div>'
+            '<ul class="rm-list rm-helpers"><li class="rm-node has-kids rm-hroot" style="--d:0"><div class="rm-row"><span class="rm-caret"></span>'
+            f'<a class="rm-link rm-htitle"><span class="rm-name">🧰 辅助 / 公共小函数</span></a><span class="rm-count">{len(helper_items)}</span></div>'
             f'<ul class="rm-list">{"".join(helper_items)}</ul></li></ul>'
         )
-    toc_files = []
+    toc_files = ['<ul class="rm-list fl-tree">']
     for ch in chapters:
-        toc_files.append(
-            f'<div class="fl-ch"><span class="toc-num">{html.escape(ch.get("num", ""))}</span>{html.escape(ch.get("title", ""))}</div>'
-        )
+        items = []
         for f in ch["files"]:
-            toc_files.append(
-                f'<a class="fl-item" data-file="{html.escape(f)}"><span class="fl-name">{html.escape(f)}</span>'
-                f'<span class="fl-n">{file_nlines[f]}</span></a>'
+            fdir, _, base = f.rpartition("/")
+            items.append(
+                f'<li style="--d:1"><a class="rm-row fl-item" data-file="{html.escape(f)}" title="{html.escape(f)}"><span class="rm-caret"></span>'
+                f'<span class="rm-link"><span class="rm-name">{html.escape(base)}</span>'
+                + (f'<span class="rm-desc">{html.escape(fdir)}</span>' if fdir else "")
+                + f'</span><span class="fl-n">{file_nlines[f]}</span></a></li>'
             )
+        toc_files.append(
+            f'<li class="rm-node has-kids fl-chn" style="--d:0"><div class="rm-row"><span class="rm-caret"></span>'
+            f'<span class="rm-link fl-ch"><span class="toc-num">{html.escape(ch.get("num", ""))}</span>'
+            f'<span class="rm-name">{html.escape(ch.get("title", ""))}</span></span><span class="rm-count">{len(ch["files"])}</span></div>'
+            f'<ul class="rm-list">{"".join(items)}</ul></li>'
+        )
+    toc_files.append("</ul>")
     tree_meta = {
         n["id"]: {
             "rel": n["loc"][0] if n["loc"] else "", "line": n["loc"][1] if n["loc"] else 0,

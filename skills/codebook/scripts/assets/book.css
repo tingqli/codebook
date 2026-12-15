@@ -47,41 +47,36 @@
   .sidebar-tabs { display: flex; border-bottom: 1px solid var(--border); }
   .tab-btn { flex: 1; padding: 8px; border: none; background: transparent; color: var(--text-muted); font-size: 12.5px; font-weight: 600; cursor: pointer; border-bottom: 2px solid transparent; }
   .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
-  nav.toc { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 10px 8px 28px; }
+  nav.toc { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 4px 0 28px; }
   nav.toc.hidden { display: none; }
   .toc-num { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); min-width: 22px; }
-  /* 导读: the guided tree (spec roadmap) and the helpers' list; a node opens (.open) to its children */
+  /* 导读 and 文件: the rows of a VS Code explorer. One line each (22 px, cut with an ellipsis), a
+     chevron twistie, 8 px of indent per level (--d, the row's depth), indent guides while the pointer
+     is over the list. Every node starts closed; it opens on its twistie or when the reader goes to
+     it, and the current node's ancestors open with it */
+  nav.toc { --rm-indent: 8px; --rm-row: 22px; --rm-hover: rgba(127, 127, 127, 0.13); --rm-guide: rgba(127, 127, 127, 0.4); }
   .rm-list { list-style: none; margin: 0; padding: 0; }
-  .rm-list .rm-list { padding-left: 13px; margin-left: 7px; border-left: 1px solid var(--border); }
-  .rm-node > .rm-list, .rm-hroot > .rm-list { display: none; }
+  .rm-node > .rm-list { display: none; position: relative; }
   .rm-node.open > .rm-list { display: block; }
-  .rm-row { display: flex; align-items: flex-start; gap: 2px; border-radius: 6px; }
-  .rm-row:hover { background: var(--accent-soft); }
-  .rm-caret { flex: none; width: 16px; height: 22px; display: inline-flex; align-items: center; justify-content: center; color: var(--text-muted); font-size: 10px; cursor: pointer; user-select: none; }
-  .rm-node.has-kids > .rm-row > .rm-caret::before { content: "▸"; }
-  .rm-node.has-kids.open > .rm-row > .rm-caret::before { content: "▾"; }
-  .rm-link { flex: 1; min-width: 0; padding: 3px 6px 3px 2px; color: var(--text); text-decoration: none; cursor: pointer; font-size: 12.8px; line-height: 1.45; }
-  .rm-name { font-family: var(--font-mono); font-size: 12.2px; font-weight: 600; color: var(--text); }
-  .rm-name.rm-plain { font-family: var(--font-sans); font-size: 12.8px; }
-  .rm-desc { color: var(--text-muted); margin-left: 5px; }
-  .rm-ref > .rm-row .rm-name::after { content: " ↗"; color: var(--text-muted); font-weight: 400; }
-  .rm-node.current > .rm-row { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
-  .rm-node.current > .rm-row .rm-name { color: var(--accent); }
-  .rm-helpers { margin-top: 12px; padding-top: 8px; border-top: 1px dashed var(--border); }
-  .rm-hroot > .rm-row .rm-caret::before { content: "▸"; }
-  .rm-hroot.open > .rm-row .rm-caret::before { content: "▾"; }
-  .rm-count { flex: none; margin: 3px 6px 0 0; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
-  .rm-helper .rm-row { padding-left: 4px; }
-  .rm-helper .rm-link { display: flex; flex-direction: column; padding: 2px 4px; }
-  .rm-helper .rm-name { font-weight: 500; }
-  .rm-helper .rm-desc { margin-left: 0; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .rm-file { flex: none; margin: 3px 4px 0 0; font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted); }
-  /* 文件: files by chapter */
-  .fl-ch { display: flex; gap: 6px; margin: 12px 6px 4px; font-size: 12px; font-weight: 700; color: var(--text-muted); }
-  .fl-ch:first-child { margin-top: 2px; }
-  .fl-item { display: flex; justify-content: space-between; gap: 8px; padding: 4px 9px 4px 30px; border-radius: 6px; color: var(--text); text-decoration: none; cursor: pointer; font-family: var(--font-mono); font-size: 12.2px; }
-  .fl-item:hover, .fl-item.active { background: var(--accent-soft); color: var(--accent); }
-  .fl-n { color: var(--text-muted); font-size: 11px; }
+  .rm-node > .rm-list::before { content: ""; position: absolute; top: 0; bottom: 0; left: calc(var(--d, 0) * var(--rm-indent) + 12px); border-left: 1px solid var(--rm-guide); opacity: 0; transition: opacity 0.12s; pointer-events: none; }
+  nav.toc:hover .rm-node > .rm-list::before { opacity: 1; }
+  .rm-row { display: flex; align-items: center; height: var(--rm-row); padding-left: calc(var(--d, 0) * var(--rm-indent) + 4px); color: var(--text); text-decoration: none; cursor: pointer; user-select: none; -webkit-user-select: none; }
+  .rm-row:hover { background: var(--rm-hover); }
+  .rm-caret { flex: none; width: 16px; height: 100%; display: flex; align-items: center; justify-content: center; }
+  .rm-node.has-kids > .rm-row > .rm-caret::before { content: ""; width: 5px; height: 5px; border: solid var(--text-muted); border-width: 0 1.4px 1.4px 0; transform: translateX(-1px) rotate(-45deg); }
+  .rm-node.has-kids.open > .rm-row > .rm-caret::before { transform: translateY(-2px) rotate(45deg); }
+  .rm-link { flex: 1; min-width: 0; padding-right: 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); text-decoration: none; font-size: 13px; line-height: var(--rm-row); }
+  .rm-name { color: var(--text); }
+  .rm-desc { margin-left: 6px; font-size: 12px; color: var(--text-muted); }
+  .rm-ref > .rm-row .rm-name::after { content: " ↗"; color: var(--text-muted); }
+  .rm-node.current > .rm-row, .fl-item.active { background: var(--accent-soft); }
+  .rm-node.current > .rm-row .rm-name, .fl-item.active .rm-name { color: var(--accent); }
+  .rm-helpers { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--border); }
+  .rm-count { flex: none; margin: 0 8px 0 4px; padding: 0 6px; border-radius: 9px; background: rgba(127, 127, 127, 0.2); font-size: 11px; line-height: 16px; color: var(--text-muted); }
+  /* 文件: the chapters as folders, a file as its name and then its directory */
+  .fl-ch .toc-num { display: inline-block; min-width: 0; margin-right: 6px; }
+  .fl-n { flex: none; margin-right: 8px; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
+  @media (pointer: coarse) { nav.toc { --rm-row: 30px; } }
   main.content { margin-left: var(--sidebar-w); flex: 1; min-width: 0; max-width: 1240px; padding: 0 28px 96px; }
   /* the bar over the shown file: its path, where the reader is in the tree, tools */
   #cb-bar {
