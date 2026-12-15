@@ -67,6 +67,7 @@ def main():
     p_srv.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     p_srv.add_argument("--port", type=int, default=8080, help="Bind port (default: 8080)")
     p_srv.add_argument("--model", default="", help="Optional --model passed to copilot CLI")
+    p_srv.add_argument("--no-web", action="store_true", help="Answer without web access (by default Copilot may fetch web pages when an answer needs them)")
     p_srv.set_defaults(func=cmd_serve)
 
     p_idx = sub.add_parser("index", help="Generate GitHub Pages index.html from books/*")

@@ -34,6 +34,8 @@ python3 skills/codebook/scripts/codebook.py serve books --port 8080
 > copilot   # 进入后输入 /login 完成授权
 > ```
 > 如需指定模型，可在 `serve` 后追加 `--model <模型名>`。`serve` 按 `books/<name>/<name>_book.html` + `spec.json` 识别每本书，有 `spec.json` 的书即可在网页中编辑。
+>
+> 问答需要源码以外的资料（官方文档、ISA 手册、LLVM 文档、论文、GitHub……）时，Copilot 会自己上网查（CLI 的 web_fetch，只读公网页面，回环、内网地址它自己就拒绝），答案里注明出处，末尾列出查阅过的网页；目录顶部的状态显示「+ 联网」。写入电子书时不联网。不想让它上网，在 `serve` 后追加 `--no-web`。
 
 修改满意后，直接提交并推送即可同步到其他电脑与 GitHub Pages：
 ```bash

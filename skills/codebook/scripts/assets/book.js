@@ -2092,7 +2092,7 @@
       document.body.classList.toggle("cb-copilot", !!data.available);
       if (data.available) {
         statusEl.className = "online";
-        const modeTxt = data.can_edit ? "问答 + 编辑" : "实时问答";
+        const modeTxt = (data.can_edit ? "问答 + 编辑" : "实时问答") + (data.web ? " + 联网" : "");
         const mdlTxt = data.model && data.model !== "default" ? data.model : "CLI 默认";
         const roTxt = data.src ? " · 源码只读" : "";
         statusEl.textContent = `● ${modeTxt} (${mdlTxt}${roTxt})`;
@@ -2379,6 +2379,17 @@
     el.addEventListener("pointercancel", end);
   }
   window.addEventListener("resize", () => qaWins.forEach(w => { w.qaGeom = qaKeep(w.qaGeom); qaPlace(w); }));
+  // a page Copilot fetched for an answer, as a short link: a search as its words, else host + path
+  function webLink(u) {
+    let x;
+    try { x = new URL(u); } catch (_) { return ""; }
+    if (x.protocol !== "https:" && x.protocol !== "http:") return "";
+    const q = x.searchParams.get("q") || x.searchParams.get("wd") || x.searchParams.get("query");
+    const host = x.hostname.replace(/^www\./, ""), path = x.pathname.length > 1 ? x.pathname : "";
+    let label = q ? `${host} 搜索「${q}」` : host + path;
+    if (label.length > 48) label = label.slice(0, 47) + "…";
+    return `<a href="${escHtml(x.href)}" target="_blank" rel="noopener noreferrer" title="${escHtml(x.href)}">${escHtml(label)}</a>`;
+  }
 
   // the question a quote starts; it gives way to the next quote until the reader edits it
   const qaPrefill = (win, quote) => {
@@ -2507,6 +2518,13 @@
           bDiv.classList.remove("qa-wait");
           bDiv.innerHTML = compileNoteRefsJS(renderMd(data.reply));
           linkifySymbols(bDiv, fileFromLocation(locationLabel));
+          const pages = (data.urls || []).map(webLink).filter(Boolean);
+          if (pages.length) {
+            const web = document.createElement("div");
+            web.className = "qa-web";
+            web.innerHTML = "查阅的网页：" + pages.join("");
+            bDiv.appendChild(web);
+          }
         }
       } catch (err) {
         bDiv.className = "qa-msg qa-msg-err";
