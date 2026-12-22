@@ -1,0 +1,2 @@
+<p>最后一个有效 stage 的最后一对没有后续 MFMA 帮它退休（后面的 stage 被跳过了）。rows ≤ 192 时：对 stage 0、1、2 的末对都执行 FMA，但只在「它就是最后有效 stage」时生效
+（stage 0/1 用 select 保留原值；stage 2 把 scale 选成 0——不能对 0 scale 乘 NaN partial，所以前两者用 select）。然后清零 partial 槽供下一 block 使用。</p>

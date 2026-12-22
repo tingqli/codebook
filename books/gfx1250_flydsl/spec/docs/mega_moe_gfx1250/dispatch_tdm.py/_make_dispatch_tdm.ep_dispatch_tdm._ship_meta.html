@@ -1,0 +1,1 @@
+<p>元数据的每个字段是一段连续的 dword。<a class="line-jump" data-jump="mega_moe_gfx1250/tdm_prims.py::tdm_plan_xfer_4b">tdm_plan_xfer_4b</a> 按源、目的在 128 B 块内的相位拆成头、主体、尾：主体 TDM load 进本 wave 的 tile，再 TDM store 到对端地址；头尾同时由 lane 标量拷贝。每个 token 的元数据是 topk·8 + 4 + scale_stride 字节。</p>

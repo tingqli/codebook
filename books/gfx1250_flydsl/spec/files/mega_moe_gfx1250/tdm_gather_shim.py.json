@@ -1,0 +1,226 @@
+{
+ "mod_doc": "从 FlyDSL 移植的 TDM gather 模式：按行索引搬运（MLA 的 KV gather、MoE 的 EP scatter 都用它）。",
+ "func_docs": {
+  "compute_padding_encoding": {
+   "summary": "按 Triton TDMUtility.cpp 计算 TDM 描述符的 LDS 填充位段：元素数换算成 dword，间隔编码为 log2(间隔 dword)−1（必须是 2 的幂），填充量编码为 dword 数−1；任一为 0 时返回 (0, 0)。",
+   "params": {
+    "pad_interval_elems": "每隔多少元素插一次填充",
+    "pad_amount_elems": "每次填充的元素数",
+    "elem_bits": "元素位宽，默认 16"
+   },
+   "ret": "(encoded_interval, encoded_amount)：两个 Python int",
+   "helper": true
+  },
+  "TDMGatherDescriptor": {
+   "summary": "gather 模式的四个描述符组：dgroup0 地址（4×i32）、dgroup1 配置与维度（8×i32）、dgroup2/3 各 4×i32 存行索引（32 位模式共 8 个，16 位模式共 16 个）。",
+   "helper": true
+  },
+  "_byte_offset_to_i64": {
+   "summary": "把调用者的字节偏移扩成 i64：Python int、index、i64 直接转换，更窄的整数按无符号零扩展。",
+   "params": {
+    "offset": "字节偏移：Python int、index 或整数 IR 值"
+   },
+   "ret": "fx.Int64 或 fx.Uint64 IR 值",
+   "helper": true
+  },
+  "_zero_dgroup_v8i32": {
+   "summary": "生成全零 Vector[8×i32]，作为 5 组 intrinsic 中不用的 group4。",
+   "ret": "Vector[8×i32] IR 值",
+   "helper": true
+  },
+  "make_tensor_gather_descriptor": {
+   "summary": "构建 TDM gather 描述符，按 row_indices 寻址任意行：32 位索引每条指令最多 8 行、16 位最多 16 行。GROUP1 的 s0 放 workgroup_mask / data_size / 填充位，tensor_dim1 是越界界限（硬件丢弃索引 ≥ 它的行），s3 高半为 row_width，s4 为消耗的索引数，s5 为行 stride，s6/s7 为 0。",
+   "params": {
+    "row_indices": "行索引列表（32 位模式至多 8 个，16 位模式至多 16 个）",
+    "row_width": "每行元素数（tile_dim0），row_width × elem_bytes 须为 4 的倍数",
+    "tensor_dim0": "张量最内维长度（元素）",
+    "tensor_dim1": "行数界限（int 或运行时 i32），索引 ≥ 它的行被硬件丢弃",
+    "stride": "行间距（元素）",
+    "elem_bytes": "元素字节数，默认 1",
+    "pad_interval": "LDS 填充间隔（元素），0 为不填充",
+    "pad_amount": "LDS 填充量（元素），0 为不填充",
+    "index_size": "索引位宽 16 或 32",
+    "gather_tile_dim1": "实际消耗的索引数，默认 len(row_indices)；可为运行时值",
+    "workgroup_mask": "GROUP1 s0 低 16 位的 workgroup 掩码（int 或运行时值），默认 0"
+   },
+   "ret": "TDMGatherDescriptor：四个描述符组"
+  },
+  "make_tensor_gather_dgroup0": {
+   "summary": "只构建 gather 描述符的 GROUP0（随每次发射变化的地址部分）：s0 = 1 | 第 30 位索引宽度（32 位索引为 1）| 第 31 位，s1 = LDS 字节地址，s2/s3 = 全局地址低/高 32 位（s3 第 31 位置 1）。拆出来便于把静态的 GROUP1-3 外提。",
+   "params": {
+    "index_size": "索引位宽 16 或 32，决定 s0 第 30 位"
+   },
+   "ret": "Vector[4×i32] IR 值：GROUP0",
+   "helper": true
+  },
+  "tensor_store_gather": {
+   "summary": "发出一条 TDM gather 存储（LDS→global）：rocdl.tensor_store_from_lds 5 组 intrinsic，group2/3 是行索引，group4 全零，把 LDS 中连续的行写到全局内存中索引指定的行。",
+   "params": {
+    "desc": "TDMGatherDescriptor",
+    "cache_policy": "缓存策略，0 时传 None（默认策略）"
+   },
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 45,
+   "needle": "encoded_interval = int(math.log2(interval_dw)) - 1",
+   "title": "填充编码",
+   "body": "间隔以 log2(dword)−1 编码，填充量以 dword−1 编码，与 Triton 一致。"
+  },
+  {
+   "line": 113,
+   "needle": "max_indices = 8 if index_size == 32 else 16",
+   "title": "每条行数",
+   "body": "group2/3 共 8 个 dword：32 位索引放 8 个，16 位索引两两打包放 16 个。"
+  },
+  {
+   "line": 173,
+   "needle": "td1.shrui(fx.Int32(16))",
+   "title": "运行时界限",
+   "body": "tensor_dim1 可为运行时值：硬件丢弃索引 ≥ 它的行，调用者借此屏蔽填充行。"
+  },
+  {
+   "line": 182,
+   "needle": "g1_s4 = fx.Int32(num_indices & 0xFFFF)",
+   "title": "消耗索引数",
+   "body": "s4 的 tile_dim1 决定读 group2/3 的多少个索引；gather_tile_dim1 可缩短有效前缀而保持索引向量不变。"
+  },
+  {
+   "line": 273,
+   "needle": "g0_pred = 1 | (gather_index_bit << 30) | (1 << 31)",
+   "title": "gather 位",
+   "body": "s0 第 0 位使能，第 30 位为 1 表示 32 位索引，第 31 位置 1（普通 2D 的 GROUP0 中此字只有第 0 位）。"
+  },
+  {
+   "line": 291,
+   "needle": "dg4 = _zero_dgroup_v8i32()",
+   "title": "第五组",
+   "body": "tensor_store_from_lds 是 5 组 intrinsic，gather 不用 group4，填零。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    131,
+    162
+   ],
+   "title": "GROUP1 s0 位段",
+   "html": "<p>s0 第 15:0 位 workgroup_mask，第 17:16 位 data_size，第 18 位原子屏障、第 19 位 iterate（gather 中忽略）、第 21 位 early_timeout 均为 0，第 20 位填充使能，第 22 位起填充间隔编码，第 25 位起填充量编码。workgroup_mask 为运行时值时，高位常量与它的低 16 位在运行时相或。</p>"
+  },
+  {
+   "lines": [
+    203,
+    229
+   ],
+   "title": "索引打包",
+   "html": "<p>32 位模式：group2 放索引 0-3，group3 放 4-7，每字一个。16 位模式：每字两个，低半为偶数号、高半为奇数号，group2 放 0-7，group3 放 8-15。不足的位置补 0，实际消耗数由 GROUP1 s4 决定。</p>"
+  },
+  {
+   "lines": [
+    256,
+    282
+   ],
+   "title": "gather GROUP0",
+   "html": "<p>全局基址取自张量指针（ptrtoint）加可选字节偏移；LDS 地址可来自 index 或 FlyDSL 视图，截成 i32。s0 = 1 | 索引宽度位（第 30 位）| 第 31 位；s3 同样置第 31 位。这里没有 <code>readfirstlane</code>。</p>"
+  }
+ ],
+ "vars": {
+  "interval_dw": [
+   "int",
+   "",
+   "填充间隔（dword），须为 2 的幂"
+  ],
+  "amount_dw": [
+   "int",
+   "",
+   "填充量（dword）"
+  ],
+  "max_indices": [
+   "int",
+   "",
+   "每条指令的索引上限：32 位 8 个，16 位 16 个"
+  ],
+  "num_indices": [
+   "int",
+   "",
+   "row_indices 的长度"
+  ],
+  "data_size_code": [
+   "int",
+   "",
+   "log2(elem_bytes)，放在 s0 第 16 位起"
+  ],
+  "pad_enable": [
+   "int",
+   "",
+   "填充使能位（s0 第 20 位）"
+  ],
+  "g1_s0": [
+   "fx.Int32",
+   "",
+   "GROUP1 s0：workgroup_mask、data_size、填充位段"
+  ],
+  "g1_s3": [
+   "fx.Int32",
+   "",
+   "GROUP1 s3：tensor_dim1 高 16 位与 row_width"
+  ],
+  "g1_s4": [
+   "fx.Int32",
+   "",
+   "GROUP1 s4：tile_dim1，即消耗的索引数"
+  ],
+  "g1_s5": [
+   "fx.Int32",
+   "",
+   "GROUP1 s5：行 stride（元素）"
+  ],
+  "_td1_is_runtime": [
+   "bool",
+   "",
+   "tensor_dim1 是否为运行时值"
+  ],
+  "td1": [
+   "fx.Int32",
+   "",
+   "运行时的行数界限"
+  ],
+  "g2_vals": [
+   "list[fx.Int32]",
+   "4",
+   "GROUP2 的 4 个字：索引 0-3（32 位）或 0-7（16 位，两个一字）"
+  ],
+  "g3_vals": [
+   "list[fx.Int32]",
+   "4",
+   "GROUP3 的 4 个字：索引 4-7（32 位）或 8-15（16 位）"
+  ],
+  "glb_base_i64": [
+   "fx.Int64",
+   "",
+   "全局基址加字节偏移"
+  ],
+  "lds_addr_i32": [
+   "fx.Int32",
+   "",
+   "LDS 字节地址"
+  ],
+  "gather_index_bit": [
+   "int",
+   "",
+   "32 位索引为 1，16 位为 0，放在 s0 第 30 位"
+  ],
+  "g0_pred": [
+   "int",
+   "",
+   "GROUP0 s0：第 0 位使能、第 30 位索引宽度、第 31 位置 1"
+  ],
+  "dg4": [
+   "Vector[8×i32]",
+   "",
+   "全零 group4"
+  ]
+ }
+}

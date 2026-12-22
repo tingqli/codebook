@@ -1,0 +1,94 @@
+{
+ "mod_doc": "一次性 all-to-all：数据经 SDMA 写进各 PE 的中转缓冲，完成后用 P2P 原子写到达标志。",
+ "func_docs": {
+  "mori::collective::OneShotAll2allSdmaKernel_body": {
+   "summary": "一次性 all-to-all 的 kernel 体：线程 (j, q) 经 SDMA 把输入第 j 段的第 q 份写进 PE j 的输出第 me 段；等完成后用 P2P 原子通知对方；最后等所有发送方并复位标志。"
+  },
+  "mori::collective::OneShotAll2allSdmaKernel": {
+   "summary": "all-to-all 的 __global__ 包装，转调 kernel 体。",
+   "helper": "__global__ 入口，原样转调 OneShotAll2allSdmaKernel_body；主机按 T 实例化并发射。"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 57,
+   "needle": "const int numQueues = outputTransitMemObj->sdmaNumQueue;",
+   "title": "队列数",
+   "body": "每个对端的队列数，由对称对象决定。"
+  },
+  {
+   "line": 60,
+   "needle": "if (threadLinearId < npes * numQueues) {",
+   "title": "线程数",
+   "body": "需要至少 P·n_q 个线程。"
+  },
+  {
+   "line": 65,
+   "needle": "const size_t sendBytesBase = bytesPerPeer / static_cast<size_t>(numQueues);",
+   "title": "每份字节",
+   "body": "B < n_q 时为 0：0 字节 COPY 会变成 1 GiB。"
+  },
+  {
+   "line": 84,
+   "needle": "dest->peerPtrs[targetPe] + destByteOffset",
+   "title": "写到对端",
+   "body": "PE j 的中转缓冲第 me 段。"
+  },
+  {
+   "line": 95,
+   "needle": "shmem::ShmemQuietThread(targetPe, outputTransitMemObj);",
+   "title": "等本卡计数",
+   "body": "发往 PE j 的每条队列都完成。"
+  },
+  {
+   "line": 99,
+   "needle": "__syncthreads();",
+   "title": "分支内的屏障",
+   "body": "只有 tid < P 的线程到达：HIP 语义下未定义，AMD 上 s_barrier 按 wave 计数才能运行。"
+  },
+  {
+   "line": 100,
+   "needle": "ShmemAtomicSizeNonFetchThreadKernel<application::TransportType::SDMA>(",
+   "title": "通知对端",
+   "body": "SDMA 特化转给 P2P：CU 给 PE j 的 flags[me] 加 1。"
+  },
+  {
+   "line": 115,
+   "needle": "if (spinCount > 10000000) {",
+   "title": "超时",
+   "body": "只打印并继续：可能读到不完整的数据。"
+  },
+  {
+   "line": 125,
+   "needle": "    flags[threadLinearId] = 0;",
+   "title": "复位",
+   "body": "与对端下一轮的加 1 没有顺序：两次调用之间需要跨卡屏障。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    59,
+    90
+   ],
+   "title": "线程 → (目的 PE, 队列) 与偏移",
+   "html": "<p>线程 t 负责目的 j = ⌊t/n_q⌋、队列 q = t mod n_q：从输入第 j 段的第 q 份读，写到 PE j 输出的第 me 段的第 q 份，最后一份拿余数。每个 (j, q) 恰好一个线程，满足单生产者前提。</p>"
+  },
+  {
+   "lines": [
+    92,
+    103
+   ],
+   "title": "完成后才通知",
+   "html": "<p>线程 j 先等发往 PE j 的每条队列的计数（本卡），再用 P2P 原子给 PE j 的 flags[me] 加 1：对方看到标志时数据已经落地。</p>"
+  },
+  {
+   "lines": [
+    105,
+    126
+   ],
+   "title": "等所有发送方，然后复位",
+   "html": "<p>线程 0 依次自旋每个发送方的标志（超时只打印），每轮之后块内同步；最后前 P 个线程把标志清零。清零与对端下一轮的加 1 之间没有顺序，两次调用之间需要跨卡屏障。</p>"
+  }
+ ]
+}

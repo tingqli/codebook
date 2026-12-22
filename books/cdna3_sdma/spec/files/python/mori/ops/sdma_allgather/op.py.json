@@ -1,0 +1,172 @@
+{
+ "mod_doc": "SdmaAllGatherOp：cco SDMA 上的原地 all-gather 算子，start / wait 分两次启动，epoch 在设备上推进。负责窗口、DevComm、kernel 的建立与回收，以及区域检查、有界等待与故障状态。",
+ "func_docs": {
+  "SdmaAllGatherOp": {
+   "summary": "在 cco SDMA 上的原地 all-gather：一个窗口 [控制区 | capacity]，start / wait 两次启动，epoch 在设备上推进（可进 graph）。"
+  },
+  "SdmaAllGatherOp.__init__": {
+   "summary": "检查 world 与 queue，按 分配 → 注册窗口 → 建 DevComm → 编译 四步建立，每步后可选集体表决；任何一步失败都 close 再抛出。",
+   "params": {
+    "self": "算子实例",
+    "comm": "mori.cco Communicator",
+    "agree": "集体表决：传入本 rank 成败，返回是否所有 rank 都成功",
+    "queue": "独占的 SDMA 队列号（0–7）"
+   },
+   "helper": true
+  },
+  "SdmaAllGatherOp.per_rank_vmm": {
+   "summary": "给 Communicator.init 用的 per_rank_vmm：两个窗口的量加 64 MiB，按 2 MiB 取整。",
+   "ret": "int：字节数",
+   "helper": true
+  },
+  "SdmaAllGatherOp._step": {
+   "summary": "执行一步建立；有 agree 时把本 rank 成败交给集体表决，任何 rank 失败都在同一步抛出。",
+   "params": {
+    "self": "算子实例",
+    "fn": "要执行的一步"
+   },
+   "helper": true
+  },
+  "SdmaAllGatherOp._alloc": {
+   "summary": "分配窗口内存，清零控制区，建 buffer 与故障标志的 torch 视图，并同步设备。",
+   "params": {
+    "self": "算子实例"
+   },
+   "helper": true
+  },
+  "SdmaAllGatherOp._register_window": {
+   "summary": "把整块内存注册成窗口（集体操作）。",
+   "params": {
+    "self": "算子实例"
+   },
+   "helper": true
+  },
+  "SdmaAllGatherOp._create_dev_comm": {
+   "summary": "建只要 SDMA 的 DevComm：GDA 连接 NONE，sdma_queue_count = queue + 1。",
+   "params": {
+    "self": "算子实例"
+   }
+  },
+  "SdmaAllGatherOp._load_kernels": {
+   "summary": "确认队列号 queue 存在、全部 rank 在本机，编译 start / wait 的特化版本，并各空跑一次（live = 0）。",
+   "params": {
+    "self": "算子实例"
+   }
+  },
+  "SdmaAllGatherOp._check_open": {
+   "summary": "已关闭则报错。",
+   "params": {
+    "self": "算子实例"
+   },
+   "helper": true
+  },
+  "SdmaAllGatherOp._check_region": {
+   "summary": "检查区域：块大小与 base 16 B 对齐且为正，world 个块放得进 capacity。",
+   "params": {
+    "self": "算子实例"
+   },
+   "helper": true
+  },
+  "SdmaAllGatherOp.region": {
+   "summary": "一次调用的区域的 uint8 视图：rank r 的块在 r·block_bytes。",
+   "params": {
+    "self": "算子实例"
+   },
+   "ret": "torch.Tensor",
+   "helper": true
+  },
+  "SdmaAllGatherOp.start": {
+   "summary": "发起一次 all-gather：在给定流上启动 start kernel（live = 1）。",
+   "params": {
+    "self": "算子实例",
+    "stream": "torch 流（默认当前流）"
+   },
+   "helper": true
+  },
+  "SdmaAllGatherOp.wait": {
+   "summary": "等这次 all-gather 完成：启动 wait kernel，spin_limit 次轮询后放弃并置故障。",
+   "params": {
+    "self": "算子实例",
+    "spin_limit": "放弃前的最多轮询次数",
+    "stream": "torch 流（默认当前流）"
+   },
+   "helper": true
+  },
+  "SdmaAllGatherOp.faulted": {
+   "summary": "是否有 wait 放弃过（粘滞）；要同步设备，别放在热路径上。",
+   "params": {
+    "self": "算子实例"
+   },
+   "ret": "bool",
+   "helper": true
+  },
+  "SdmaAllGatherOp.drain": {
+   "summary": "发起过而没等的那次补一个 wait，让 start 与 wait 的 epoch 保持相等。",
+   "params": {
+    "self": "算子实例"
+   },
+   "helper": true
+  },
+  "SdmaAllGatherOp.self_test": {
+   "summary": "集体自检：每个 rank 填自己的号，跑一次有界 wait 的 all-gather 并核对。",
+   "params": {
+    "self": "算子实例",
+    "spin_limit": "放弃前的最多轮询次数"
+   },
+   "helper": true
+  },
+  "SdmaAllGatherOp.close": {
+   "summary": "有界地等完在途的一次，释放窗口与内存（DevComm 留给通信器）；可重复调用。",
+   "params": {
+    "self": "算子实例"
+   },
+   "helper": true
+  },
+  "SdmaAllGatherOp.__enter__": {
+   "summary": "with 语句：返回自己。",
+   "params": {
+    "self": "算子实例"
+   },
+   "ret": "SdmaAllGatherOp",
+   "helper": true
+  },
+  "SdmaAllGatherOp.__exit__": {
+   "summary": "with 语句结束时 close。",
+   "params": {
+    "self": "算子实例",
+    "exc": "异常信息（忽略）"
+   },
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 143,
+   "needle": "reqs.sdma_queue_count = self.queue + 1",
+   "title": "保证 queue 号存在",
+   "body": "要 queue + 1 条；若通信器上已有 DevComm 定下了更小的 n，下面会报错。"
+  },
+  {
+   "line": 153,
+   "needle": "if self.dev_comm.sdma_num_queue <= self.queue:",
+   "title": "实际的 n",
+   "body": "不是请求的数：第一个要队列的 DevComm 定下它；没开 SDMA、各 rank 要的不同等情况下都是 0。"
+  },
+  {
+   "line": 265,
+   "needle": "torch.cuda.synchronize()  # queued puts still address the window",
+   "title": "先等在途的 put",
+   "body": "释放窗口之前，排在流上的拷贝还会访问它。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    46,
+    57
+   ],
+   "title": "控制区布局与上限",
+   "html": "<p>窗口头 1 KiB 是控制区：READY（0，u32 × P，第 p 个由 rank p 写）、EPOCH（256，start 与 wait 各一个计数）、FAULT（512）。MAX_PEERS = 256 / 4 = 64。等待一次轮询约 120 ns（MI355X），Int32 上限约 4 分钟；自检用 2^23 次，约 1 秒。MAX_SDMA_QUEUES = 8 是 anvil 每对 GPU 的通道上限。</p>"
+  }
+ ]
+}

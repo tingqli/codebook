@@ -1,0 +1,5 @@
+<p>由<b>每个 EP rank 的行数</b>（各卡相同的 <code>counts</code> 列表，或 MegaMoEV2 形式的统一 <code>max_tokens</code>）挑路径：</p>
+<ul>
+<li>两者都不给：policy 允许 hybrid 就走 hybrid（按 split 跑全部 large_M 任务），否则 main；<b>不会选 small_M</b>，也不会用「只跑 main 任务」的规则——它们都需要行数。</li>
+<li>给了：校验后交给 <a class="line-jump" data-jump="routes.py::RoutePolicy.pick">RoutePolicy.pick</a>；<code>prequant</code>（<a class="line-jump" data-jump="mega_moe.py::MegaMoEGfx942.forward_prequant">forward_prequant</a>）没有 small_M。</li>
+</ul>

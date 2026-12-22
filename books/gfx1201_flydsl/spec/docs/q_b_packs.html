@@ -1,0 +1,1 @@
+<p>Q 不进 LDS：每个 lane 按 B 片段的布局直接从显存读 8 个元素（一条 16 B 读），D / 16 个片段整个循环常驻 VGPR；越界的 Q 行读成 0。softmax 系数 c = softmax_scale · log2 e 也在这里算好。</p>

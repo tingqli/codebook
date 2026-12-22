@@ -1,0 +1,107 @@
+{
+ "mod_doc": "NVFP4 索引打分与选择共用的常量与原语：裸的 scale16 WMMA、留在 VGPR 的尺度。",
+ "func_docs": {
+  "sm_scale_log2e": {
+   "summary": "打分内核用的缩放 sm_scale×LOG2E，在 FP32 中相乘，与 ATOM 的 Triton index scorer 的算法一致。",
+   "params": {
+    "sm_scale": "softmax 缩放（Python float）"
+   },
+   "ret": "float：FP32 精度的乘积",
+   "helper": true
+  },
+  "wmma_scale16": {
+   "summary": "发射 v_wmma_scale16_f32_16x16x128_f8f6f4：A 为 fp4 e2m1 配 E4M3 scale（NVFP4 key），B 为 fp8 e4m3 配 E8M0 scale（query），每 16 个收缩值一个 scale，scale 行可选 0/1。FlyDSL 的 WMMAScale atom 写死 E8M0 与行 0，所以这里用原始 ROCDL。",
+   "params": {
+    "a": "A 操作数：fp4 e2m1 key tile（16×128）",
+    "b": "B 操作数：fp8 e4m3 query tile",
+    "c": "累加器：8 个 f32 的向量",
+    "scale_a": "A 的 E4M3 scale（每 16 个收缩值一个字节）",
+    "scale_b": "B 的 E8M0 scale",
+    "row_a": "A 的 scale 行（0 或 1）",
+    "row_b": "B 的 scale 行（0 或 1）"
+   },
+   "ret": "fx.Vector：8 个 f32（16×16 f32 累加 tile 在 wave32 中每 lane 8 个）",
+   "helper": true
+  },
+  "wmma_scale16.attr": {
+   "summary": "把 MLIR 属性文本解析成 ir.Attribute，供 WMMA 的数据格式与 scale 属性使用。",
+   "params": {
+    "text": "MLIR 属性文本，如 #rocdl 矩阵格式"
+   },
+   "ret": "ir.Attribute",
+   "helper": true
+  },
+  "e8m0_scales": {
+   "summary": "把 8 个 E8M0 字节（i64）变成 WMMA scale 操作数：OR 上 varying 右移 31 位（非负数得 0，但编译器折叠不掉），迫使它驻留 VGPR；wave 统一的立即数或 SGPR 对会让 scale 读错（MI455X 实测）。",
+   "params": {
+    "scale_bytes": "8 个 E8M0 字节打包的 Python int（如 E8M0_ONE）",
+    "varying": "任意随 lane 变化的非负 i32，用来阻止常量折叠"
+   },
+   "ret": "fx.Int64：位于 VGPR 的 scale 值",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 19,
+   "needle": "E8M0_ONE = ",
+   "title": "单位 scale",
+   "body": "E8M0 字节 0x7F 表示 2^0；8 个字节拼成一个 i64，作为不缩放时的 WMMA scale 操作数。"
+  },
+  {
+   "line": 25,
+   "needle": "np.float32(sm_scale) * np.float32(LOG2E)",
+   "title": "FP32 相乘",
+   "body": "在 FP32 而非 Python 双精度中相乘，与 ATOM Triton 实现逐位一致。"
+  },
+  {
+   "line": 52,
+   "needle": "wmma_matrix_scale_format e4m3",
+   "title": "NVFP4 的 scale",
+   "body": "A（key）的 scale 是 E4M3 格式，这正是 FlyDSL 的 WMMAScale atom 不支持、需要原始 ROCDL 的原因。"
+  },
+  {
+   "line": 68,
+   "needle": "varying >> 31",
+   "title": "强制 VGPR",
+   "body": "非负 i32 右移 31 位恒为 0，但编译器无法证明，于是结果留在 VGPR；否则统一的 scale 会成为立即数或 SGPR 对而读错。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    40,
+    58
+   ],
+   "title": "原始 WMMA scale16 调用",
+   "html": "<p>直接调用 <code>rocdl.wmma_scale16_f32_16x16x128_f8f6f4</code>：A 为 <code>fp4_e2m1</code>，B 为 <code>fp8_e4m3</code>，A 的 scale 为 E4M3、B 的为 E8M0（<code>e8</code>），每 16 个收缩值一个 scale。</p><p>scale 行属性 <code>row0/row1</code> 可选；一个 wave 的第二个 key/query tile 从行 1 读 scale。结果是每 lane 8 个 f32。</p>"
+  }
+ ],
+ "vars": {
+  "WAVE": [
+   "int",
+   "",
+   "wave32 的 lane 数。"
+  ],
+  "INIT_PIN": [
+   "float",
+   "",
+   "开头 init_blocks 个块钉住的分数 1e30。"
+  ],
+  "LOCAL_PIN": [
+   "float",
+   "",
+   "末尾 local_blocks 个块钉住的分数 1e29（排在 init 之后）。"
+  ],
+  "E8M0_ONE": [
+   "int",
+   "",
+   "8 个值为 2^0 的 E8M0 字节（0x7F）。"
+  ],
+  "LOG2E": [
+   "float",
+   "",
+   "log2(e)，从 minimax_m3_index_score 导入。"
+  ]
+ }
+}

@@ -1,0 +1,622 @@
+{
+ "mod_doc": "Small_M（gfx942）：面向 decode 小 batch 的单次 launch 全融合 a8w4 MoE（quant+dispatch、GEMM1、GEMM2、combine），基于 `tasks.py` 计算核。每个本地 expert 固定拥有 `TMAX` 行槽位，路由通过 system-scope 原子加 `run[expert]` 抢槽（无需计数交换、plan 或排序）。Producer 发送行并递增 `done`；所有 WG 由 `run` 推导 m-tile；8 XCD 分片跑 GEMM1/GEMM2 并写回源卡 `cin`；最后一个 WG 给所有 rank 置 `cflag`，随后按 slot 顺序确定性求和进 `out`。Epoch 为 `ctl[SC_EPOCH] + 1`；grid 必须全量常驻 GPU。",
+ "func_docs": {
+  "_bcast_lane": {
+   "summary": "通过 `ds_bpermute` 将 `src_lane` 的 i32 值 `v` 广播到当前 wave 所有 lane。",
+   "params": {
+    "src_lane": [
+     "fx.Int32",
+     "每 lane 各自的源 lane"
+    ]
+   },
+   "ret": "",
+   "helper": "<code>ds_bpermute</code> 广播：每个 lane 取 <code>src_lane</code> 的值（运行时、逐 lane 的源）。"
+  },
+  "_addr": {
+   "summary": "将低 32 位 lo 与高 32 位 hi 拼接为 64-bit 设备地址 Int64。",
+   "ret": "fx.Int64"
+  },
+  "ep_mega_small_kernel": {
+   "summary": "构建 Small_M 单一大核：支持全卡总计 ≤ `TMAX` token；`BM` 为 m-tile 行数，`ARB`/`PF` 为 A tile 字节数与 W 预取深度，`WPC` 为每 CU 工作组数。",
+   "params": {
+    "NUM_CU": [
+     "int",
+     "当前 GPU CU 数量 (304 或 80)"
+    ],
+    "XCDS": [
+     "int",
+     "单卡 XCD 数量 (8 或 4)"
+    ],
+    "WPC": [
+     "int",
+     "Small_M 每 CU 常驻 WG 数"
+    ],
+    "A1_TOKEN": [
+     "bool",
+     "是否启用 per-token 激活量化"
+    ]
+   },
+   "ret": ""
+  },
+  "ep_mega_small_kernel.SharedStorage": {
+   "summary": "Small_M 单大核的 LDS 共享内存结构体（raw: Uint8[LDS_BYTES]）。",
+   "ret": "fx.struct"
+  },
+  "ep_mega_small_kernel.kernel": {
+   "summary": "Small_M 设备端主函数：Producer 量化抢槽 → 全卡等 done → 动态 plan m-tile → 8 XCD 跑 GEMM1/2 → finish → 确定性 Combine。",
+   "params": {
+    "args": [
+     "**kwargs",
+     "SMALL_PARAMS 列出的内核参数"
+    ]
+   },
+   "ret": "None"
+  },
+  "ep_mega_small_kernel.kernel.ctl_at": {
+   "summary": "计算本卡控制块 ctl 中第 i 个 int32 元素的 64-bit 字节地址。",
+   "params": {
+    "i": [
+     "int | fx.Int32",
+     "ctl 中的 i32 下标"
+    ]
+   },
+   "ret": "fx.Int64"
+  },
+  "ep_mega_small_kernel.kernel.to_all": {
+   "summary": "将 wave 0 的 uniform 值 `v` 经 LDS 槽位 `slot` 广播给整个 WG 的所有 wave。",
+   "ret": ""
+  },
+  "ep_mega_small_kernel.kernel.wait_flags": {
+   "summary": "wave 0 轮询等待 `base + s * LINE` 处的全部 `NPES` 个 i32 均等于 `target`。",
+   "params": {
+    "base": [
+     "fx.Int64",
+     "NPES 个标志（每个一条 64 B 行）的首地址"
+    ]
+   },
+   "ret": ""
+  },
+  "ep_mega_small_kernel.kernel.reload": {
+   "summary": "调用 reload_kernargs(SMALL_PARAMS) 重读全部内核参数，降低持久化循环寄存器 spill。",
+   "ret": "dict[str, fx.Value]"
+  },
+  "ep_mega_small_kernel.kernel.load_row": {
+   "summary": "加载第 `t` 个 token 的 BF16 激活行：每 lane 读取 `CH × 2 × 16 B`。",
+   "params": {
+    "x_rs": [
+     "BufferRsrc",
+     "x [n, H] bf16 的描述符"
+    ]
+   },
+   "ret": ""
+  },
+  "ep_mega_small_kernel.kernel.quant_row": {
+   "summary": "将 `load_row` 读出的块量化为每 lane `CH × 16` 个 FP8，并在 `lane < H/128` 中产出对应 128 列组的 f32 scale（数值对齐 `mega_quant_kernel`）。",
+   "ret": ""
+  },
+  "ep_mega_small_kernel.kernel.quant_row_token": {
+   "summary": "将 `load_row` 读出的块按 per-token 尺度量化为每 lane `CH × 16` 个 FP8 及整行 f32 scale。",
+   "ret": ""
+  },
+  "ep_mega_small_kernel.kernel.produce": {
+   "summary": "Producer `bid` 的第 `wave` 个 wave 处理 token `bid + P*wave, +8*P, ...`（将小 batch 分散到多个 CU 上发远端写，避免单 CU 写远端过慢）。",
+   "ret": ""
+  },
+  "ep_mega_small_kernel.kernel.plan": {
+   "summary": "wave 0 读取各本地 expert 的到达行数 `run[e]`，计算每个 expert 的 m-tile 起始编号 `tb[e]` 与总 tile 数 `tb[E_LOCAL]`（每 pass 用 wave scan 处理 64 个 expert）。",
+   "ret": ""
+  },
+  "ep_mega_small_kernel.kernel.locate": {
+   "summary": "由全局 m-tile 编号二分查表定位 `(本地 expert, 有效行数, 固定槽起始行号)`。",
+   "ret": ""
+  },
+  "ep_mega_small_kernel.kernel.gemm1_unit": {
+   "summary": "执行 Small_M 第 u 个 GEMM1 单元：反查 (tile, nb) 与 expert/行号 → 调 tasks.gemm1_task → 递增 SC_TILE 完成计数。",
+   "ret": "None"
+  },
+  "ep_mega_small_kernel.kernel.gemm1_unit.row_base16": {
+   "summary": "计算 Small_M m-tile 内第 row 行在固定槽 rx 中的 16B 单元索引（padding 越界读 0）。",
+   "ret": "fx.Int32"
+  },
+  "ep_mega_small_kernel.kernel.gemm1_unit.srow_of": {
+   "summary": "计算 Small_M m-tile 内第 rr 行在固定槽 rs 中的 scale 索引（padding 越界读 0）。",
+   "params": {
+    "rr": [
+     "fx.Int32",
+     "m-tile 内行号"
+    ]
+   },
+   "ret": "fx.Int32"
+  },
+  "ep_mega_small_kernel.kernel.gemm1_unit.done": {
+   "summary": "GEMM1 完成后由 lane 0 原子递增 ctl[SC_TILE + tile*16]。",
+   "ret": "None"
+  },
+  "ep_mega_small_kernel.kernel.gemm2_unit": {
+   "summary": "执行 Small_M 第 u 个 GEMM2 单元：预取权重/源 ID → 等 SC_TILE >= NG → 调 tasks.gemm2_task 并 scatter 写入源卡 cin。",
+   "ret": "None"
+  },
+  "ep_mega_small_kernel.kernel.gemm2_unit.row_base16": {
+   "summary": "计算 Small_M m-tile 内第 row 行在中间激活 a2 中的 16B 单元索引。",
+   "ret": "fx.Int32"
+  },
+  "ep_mega_small_kernel.kernel.gemm2_unit.wait": {
+   "summary": "wave 0 自旋等待当前 m-tile 的全部 NG 个 GEMM1 单元完成（agent scope）。",
+   "ret": "None"
+  },
+  "ep_mega_small_kernel.kernel.gemm2_unit.weights": {
+   "summary": "从预取结果 data[0] 中取出第 mi 个 16 行块对应本 lane 4 行的路由权重。",
+   "ret": "list[fx.Float32]"
+  },
+  "ep_mega_small_kernel.kernel.gemm2_unit.route_loads": {
+   "summary": "在等待 GEMM1 完成前预加载本 lane epilogue 所需的路由权重以及本 wave scatter 所需的源卡 ID。",
+   "ret": ""
+  },
+  "ep_mega_small_kernel.kernel.gemm2_unit.scatter": {
+   "summary": "将 LDS 中的 `[R, NO]` BF16 结果按 wave 交错写出到对应源卡的 `cin[token, slot]`（padding 行越界丢弃）。",
+   "ret": ""
+  },
+  "ep_mega_small_kernel.kernel.run_unit": {
+   "summary": "调度执行第 i 个本地计算单元：先经 _opaque_tx 阻断 hoist，i < n1 跑 GEMM1，否则跑 GEMM2。",
+   "params": {
+    "i": [
+     "fx.Int32",
+     "切片内的单元号"
+    ],
+    "n1": [
+     "fx.Int32",
+     "切片的 GEMM1 单元数"
+    ],
+    "b1": [
+     "fx.Int32",
+     "切片的首个 GEMM1 单元"
+    ],
+    "b2": [
+     "fx.Int32",
+     "切片的首个 GEMM2 单元"
+    ]
+   },
+   "ret": "None"
+  },
+  "ep_mega_small_kernel.kernel.produce_if": {
+   "summary": "仅前 P=16 个 WG 执行 Producer 量化发送，等 vmcnt(0) 后向所有 rank 递增 done 标志。",
+   "ret": "None"
+  },
+  "ep_mega_small_kernel.kernel.finish": {
+   "summary": "递增已完成 GEMM2 的 WG 计数；最后一个退出的 WG 清零本地计数器并向所有 rank 置 `cflag = epoch`。",
+   "params": {
+    "units_t": [
+     "fx.Int32",
+     "m-tile 总数（要清零的 SC_TILE 计数器个数）"
+    ]
+   },
+   "ret": ""
+  },
+  "ep_mega_small_kernel.kernel.combine": {
+   "summary": "将每个 token 所有有效 slot 的 `cin` 行按 slot 顺序求和写入 `out[t]`；WG 0 即使没有 token 也要等全卡 `cflag` 到齐。",
+   "ret": ""
+  },
+  "SmallMRuntime": {
+   "summary": "单卡 Small_M 运行时：每次调用仅启动 1 个 kernel，支持全卡至多 `tmax` 个 token（`tmax=1024, H=4096, top-8` 时约占 196 MB MORI 堆）。",
+   "ret": ""
+  },
+  "SmallMRuntime.check_capacity": {
+   "summary": "拒绝 `tmax > 2^16` 或任意对称缓冲/GEMM2 A 达到 2 GiB 的配置（需保证 32-bit 偏移与 `0x7FFFFFFF` 越界掩码有效）。",
+   "ret": ""
+  },
+  "SmallMRuntime.check_capacity.too_big": {
+   "summary": "检查给定 tmax 下 rx/rs/cin/a2 任一缓冲区是否触及 2 GiB (BUFFER_BYTES_MAX) 上限。",
+   "ret": "bool"
+  },
+  "SmallMRuntime.__init__": {
+   "summary": "初始化单卡 SmallMRuntime：校验容量、集体分配 MORI 对称堆与 peer_table、编译各档位单一大核。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": "None"
+  },
+  "SmallMRuntime.forward": {
+   "summary": "Small_M 前向计算：`x bf16 [T, H]`、`ids int32 / wts f32 [T, topk]`，`max_tokens` 用于选择内核变体，返回输出视图 `bf16 [T, H]`。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": ""
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 90,
+   "needle": "def ep_mega_small_kernel(",
+   "title": "Small_M 单 Launch 全融合（需全卡 Co-residency）",
+   "body": "无 prep/plan！① 16 个 Producer WG 边量化边对目标 <code>run[e]</code> 做 system-scope atomic 抢固定槽位，写完递增 <code>done[src]</code>；② 全卡等 <code>done</code> 到齐后动态由 <code>run</code> 推导 64-row m-tile 列表；③ 8 XCD 分片执行 <code>tasks.py</code> 的 GEMM1/GEMM2，结果写回源卡 <code>cin[tok][slot][H]</code>；④ 最后按 slot 0..topk-1 顺序确定性求和进 <code>out</code>（bitwise 可复现）。"
+  },
+  {
+   "line": 668,
+   "needle": "class SmallMRuntime:",
+   "title": "SmallMRuntime 主机封装",
+   "body": "分配 MORI 对称堆（<code>small_sym_layout</code>）与本地 <code>ctl</code> 控制块，编译固定 grid = <code>NUM_CU * WPC</code> 的单一大核。"
+  },
+  {
+   "line": 348,
+   "needle": "for p in range_constexpr(PLAN_PASSES):",
+   "title": "plan：按 64 个 expert 分批扫描",
+   "body": "wave 0 只有 64 个 lane，本地 expert 可能更多，所以每个 pass 处理一批（<code>PLAN_PASSES = ceil(E_LOCAL/64)</code>，编译期展开）。<code>before</code> 累计此前各 pass 的 m-tile 数，作为本 pass 的起始偏移，把各批局部前缀和串成全局 exclusive scan。"
+  },
+  {
+   "line": 349,
+   "needle": "le = lane0 + p * 64",
+   "title": "expert 分配",
+   "body": "lane <code>l</code> 负责 expert <code>l, l+64, …</code>；<code>le</code> 是本 lane 本 pass 的本地 expert 号。"
+  },
+  {
+   "line": 350,
+   "needle": "e = fx.min(le, fx.Int32(E_LOCAL - 1))",
+   "title": "钳位防越界",
+   "body": "越界 lane 的 expert 号钳到 <code>E_LOCAL-1</code>，保证下面的 load 地址合法，且全 wave 指令一致。"
+  },
+  {
+   "line": 351,
+   "needle": "c = _sys_load_at(sym0 + O_RUN",
+   "title": "读取行数",
+   "body": "以 system scope 读取该 expert 的 <code>run[e]</code>（各 rank 抢槽累加的 token 数）。"
+  },
+  {
+   "line": 352,
+   "needle": "c = (le < E_LOCAL).select(",
+   "title": "有效性与容量截断",
+   "body": "越界 lane 置 0 不贡献 tile；有效 lane 用 <code>min(c, CAP)</code> 截断到容量上限。"
+  },
+  {
+   "line": 353,
+   "needle": "nt = (c + fx.Int32(BM - 1)) // BM",
+   "title": "行数→m-tile 数",
+   "body": "向上取整：<code>nt = ceil(c / BM)</code>，BM=64 行为一个 m-tile。"
+  },
+  {
+   "line": 355,
+   "needle": "for bit in range_constexpr(6):",
+   "title": "Hillis–Steele 前缀和",
+   "body": "6 轮对应 2⁶=64 个 lane。每轮 <code>d=1&lt;&lt;bit</code>，经 <code>_bcast_lane</code> 取 lane <code>l-d</code> 的 <code>inc</code>，仅 <code>lane0 &gt;= d</code> 的 lane 累加（<code>max(lane0-d,0)</code> 避免负下标）。纯寄存器完成，无需 LDS/barrier；6 轮后 <code>inc[l]</code> = lane 0..l 的 nt 之和（inclusive）。"
+  },
+  {
+   "line": 285,
+   "needle": "ri = t * TOPK + lane",
+   "title": "ids/tw 线性下标",
+   "body": "ids 与 tw 的布局为 <code>[n, TOPK]</code>,故第 <code>t</code> 个 token 的第 <code>lane</code> 个专家下标为 <code>t*TOPK+lane</code>。只有 <code>lane &lt; TOPK</code> 的 lane 有效,其余 lane 由后面的 mask 屏蔽。"
+  },
+  {
+   "line": 286,
+   "needle": "g = kl.select(fx.Int32(_ld(ids_rs, ri, mask=kl)), fx.Int32(-1))",
+   "title": "读取全局专家号",
+   "body": "有效 lane 通过带 mask 的 buffer load 读取 token 路由到的全局专家 id;无效 lane(<code>lane ≥ TOPK</code>)取 -1,作为后续 <code>valid</code> 判断的哨兵,避免越界访问。"
+  },
+  {
+   "line": 287,
+   "needle": "wbits = fx.Int32(_ld(tw_rs, ri, mask=kl))",
+   "title": "读取路由权重",
+   "body": "读取该专家的 top-k 路由权重。这里按 Int32 位模式搬运(<code>wbits</code>),不做浮点转换,稍后原样随 token 一起写给远端。同样用 <code>kl</code> mask 防止越界。"
+  },
+  {
+   "line": 288,
+   "needle": "raw = load_row(",
+   "title": "提前加载 token 行 [[small_m.py::228#1|load_row]]",
+   "body": "先发起 hidden 行(<code>H</code> 个 bf16)的加载。其延迟与下面 atomic 的往返延迟重叠,这是隐藏访存延迟的关键手段。"
+  },
+  {
+   "line": 291,
+   "needle": "valid = (g >= 0) & (g < E_GLOBAL)",
+   "title": "合法性判断",
+   "body": "专家 id 必须落在 <code>[0, E_GLOBAL)</code> 内,才视为有效路由。负数(哨兵或被丢弃的 token)和越界值都会被过滤。"
+  },
+  {
+   "line": 292,
+   "needle": "gs = valid.select(g, fx.Int32(0))",
+   "title": "安全专家号",
+   "body": "无效 lane 用 0 代替,保证后续除法、取模和 lane 广播不会产生非法索引。真正的 <code>valid</code> 仍保留,用于屏蔽实际写入或计数。"
+  },
+  {
+   "line": 293,
+   "needle": "dest = gs // E_LOCAL",
+   "title": "目标 rank",
+   "body": "每个 rank 持有 <code>E_LOCAL</code> 个专家,所以全局专家号整除 <code>E_LOCAL</code> 即得到专家所在的 rank(目标 PE)。"
+  },
+  {
+   "line": 294,
+   "needle": "e = gs % E_LOCAL",
+   "title": "本地专家号",
+   "body": "取模得到该专家在目标 rank 内的本地编号,后续用它定位目标 rank 上的 per-expert 计数器和缓冲区。"
+  },
+  {
+   "line": 295,
+   "needle": "lo = _bcast_lane(base_lo, dest)",
+   "title": "广播目标堆基址低位",
+   "body": "前面每个 lane 保存了 rank <code>lane%8</code> 的堆基址。这里用 lane 广播,把每个 lane 的 <code>dest</code> 对应 rank 的基址低 32 位取出来。"
+  },
+  {
+   "line": 296,
+   "needle": "hi = _bcast_lane(base_hi, dest)",
+   "title": "广播目标堆基址高位",
+   "body": "同理取高 32 位。<code>lo</code> 与 <code>hi</code> 合起来构成 64 位远端指针基址,用于后续跨卡 atomic 与 store。"
+  },
+  {
+   "line": 298,
+   "needle": "if valid:",
+   "title": "有效专家才占槽",
+   "body": "仅对合法的全局专家 id(0≤g&lt;E_GLOBAL)发起原子加;无效 lane 不访问远端,<code>slot</code> 保持 0。"
+  },
+  {
+   "line": 299,
+   "needle": "slot = _atomic_add_at(",
+   "title": "远端原子领槽",
+   "body": "对目标卡 <code>O_RUN+e*LINE</code> 处的运行计数器做 fetch-add,返回值即该 token 在专家 e 中的行槽位。"
+  },
+  {
+   "line": 300,
+   "needle": "_addr(lo, hi) + fx.Int64(O_RUN) + fx.Int64(e * LINE),",
+   "title": "计数器地址",
+   "body": "由广播得到的目标卡基址拼成 64 位地址,每个本地专家的计数器独占一条 cache line(<code>LINE</code>),避免伪共享。"
+  },
+  {
+   "line": 302,
+   "needle": "\"one-as\",",
+   "title": "one-as 作用域",
+   "body": "原子操作仅在 one-address-space 范围内保证一致性,开销低于全系统作用域。"
+  },
+  {
+   "line": 304,
+   "needle": "ok = (valid & (slot < CAP)).select(fx.Int32(1), fx.Int32(0))",
+   "title": "容量检查",
+   "body": "槽位超过 <code>CAP</code> 的 token 被丢弃(ok=0),保证写入不越出接收缓冲。"
+  },
+  {
+   "line": 305,
+   "needle": "row = e * CAP + slot",
+   "title": "接收行号",
+   "body": "目标卡接收缓冲按专家分段,行号=专家基址 e*CAP + 原子槽位。"
+  },
+  {
+   "line": 306,
+   "needle": "qs, sv = (quant_row_token if A1_TOKEN else quant_row)(raw, lane)",
+   "title": "发送前量化",
+   "body": "原子往返期间已载入 raw,此处按 A1_TOKEN 选择逐 token 或逐行量化,得到量化数据 qs 与 scale sv,只量化一次供 TOPK 个目的地复用。"
+  },
+  {
+   "line": 307,
+   "needle": "for k in range_constexpr(TOPK):",
+   "title": "TOPK 展开",
+   "body": "编译期展开 TOPK 路;lane k 的信息用 readlane 取为标量,逐个发往各自目标卡。"
+  },
+  {
+   "line": 308,
+   "needle": "if _readlane(ok, k) != 0:",
+   "title": "标量分支",
+   "body": "readlane 使条件成为 wave 统一标量,跳过被丢弃或无效的路由,避免发散。"
+  },
+  {
+   "line": 309,
+   "needle": "rk = fx.Int64(_readlane(row, k))",
+   "title": "行号标量化",
+   "body": "取出第 k 路的行号并升为 64 位,用于后续地址乘法防溢出。"
+  },
+  {
+   "line": 310,
+   "needle": "db = _addr(_readlane(lo, k), _readlane(hi, k))",
+   "title": "目标卡基址",
+   "body": "由第 k 路目标卡的低/高 32 位拼出对端 P2P 缓冲基址。"
+  },
+  {
+   "line": 311,
+   "needle": "rx_rs = _rsrc(db + fx.Int64(O_RX) + rk * H, H)",
+   "title": "激活行描述符 [[protocol.py::46#1]]",
+   "body": ""
+  },
+  {
+   "line": 242,
+   "needle": "for c in range_constexpr(CH):",
+   "title": "分块写出",
+   "body": "每个 lane 每次写 4 字节,CH 个 256 字节块覆盖整行量化激活。"
+  },
+  {
+   "line": 314,
+   "needle": "qs[c], rx_rs, c * 256 + lane * 4, cache_modifier=P2P",
+   "title": "P2P 写激活",
+   "body": "以 P2P 缓存修饰符直接写入对端显存,合并访问,偏移为 c*256+lane*4。"
+  },
+  {
+   "line": 318,
+   "needle": "_rsrc(db + fx.Int64(O_RS) + rk * (G1X * 4), G1X * 4),",
+   "title": "scale 行描述符",
+   "body": "对端 RS 区每行存 G1X 个 fp32 scale,共 G1X*4 字节。"
+  },
+  {
+   "line": 320,
+   "needle": "mask=lane < G1X,",
+   "title": "scale 掩码",
+   "body": "只有前 G1X 个 lane 写 scale,其余 lane 不参与。"
+  },
+  {
+   "line": 323,
+   "needle": "sid = (k << 24) | (a[\"me\"] << 16) | t",
+   "title": "来源编码",
+   "body": "把 topk 序号、源卡号、token 号打包为 32 位 id,对端据此回写结果。"
+  },
+  {
+   "line": 324,
+   "needle": "first = lane == 0",
+   "title": "首 lane 写标量",
+   "body": "权重与 id 都只有一个 32 位值,仅 lane 0 写入,避免重复写。"
+  },
+  {
+   "line": 326,
+   "needle": "_readlane(wbits, k),",
+   "title": "路由权重",
+   "body": "取第 k 路的路由权重位模式,写入对端 RW 区供组合时使用。"
+  },
+  {
+   "line": 327,
+   "needle": "_rsrc(db + fx.Int64(O_RW) + rk * 4, 4),",
+   "title": "权重槽",
+   "body": "对端 RW 区每行 4 字节,存该行的路由权重。"
+  },
+  {
+   "line": 334,
+   "needle": "_rsrc(db + fx.Int64(O_RID) + rk * 4, 4),",
+   "title": "来源 id 槽",
+   "body": "对端 RID 区每行 4 字节,存 sid,供后续回传定位。"
+  },
+  {
+   "line": 339,
+   "needle": "t = t + P * NW",
+   "title": "token 步进",
+   "body": "按总 wave 数 P*NW 跨步推进,让所有 wave 轮流处理 token。"
+  },
+  {
+   "line": 274,
+   "needle": "n_ = a[\"n\"]",
+   "title": "a[\"n\"]：本 rank 本次调用的 token 数 T",
+   "body": "参考[[small_m.py::72#1|SMALL_PARAMS]] 编译期只固定容量上限 <code>TMAX</code>，实际 token 数每次不同，因此 <code>n</code> 走运行时参数，同一个 kernel 可以复用。",
+   "display": "static"
+  },
+  {
+   "line": 275,
+   "needle": "tab_rs = _rsrc(a[\"stab\"], NPES * 8)",
+   "title": "stab：对称堆对端基址表",
+   "body": "<code>a[\"stab\"]</code> 是 <code>int64[NPES]</code> 的 GPU 张量，由 <code>host.peer_table(self.sym, rank, npes)</code> 生成（<code>small_m.py:723</code>、<code>host.py:89</code>）。第 <code>p</code> 项是<b>本 rank 视角下 rank p 上对称张量 <code>sym</code> 的 P2P 可直接访问地址</b>，来自 mori 的 <code>shmem_ptr_p2p</code>。<br>这里把它包装成 <code>NPES*8</code> 字节的 buffer resource，共 8 个 int64。后续每个 int64 按低、高两个 Int32 读取，<code>lane % NPES</code> 号 lane 持有 rank <code>lane % 8</code> 的堆基址。producer 向对端写 token 时，目标地址就是“基址 + 偏移”。L524/L555 也用 <code>tab[lane0] + O_DONE + me*LINE</code> 对对端 <code>done[me]</code> 做原子加，通知“我已发完”。kernel 内无需再查 shmem 运行时。[[protocol.py::46#1|每个对称堆的内容]]"
+  },
+  {
+   "line": 72,
+   "needle": "SMALL_PARAMS = [",
+   "title": "SMALL_PARAMS：kernarg 列表",
+   "body": "<p>small kernel 的 <b>kernarg 顺序</b>，与 <code>forward</code> 中 <code>host.launch(kernel, x, ids, wts, *bufs, *w, T, rank)</code> 一一对应。除末尾两个 <code>Int32</code> 标量外，其余都是 <b>Int64 设备指针</b>，kernel 内再用 <code>_rsrc</code> / <code>global_typed_ptr</code> 重新解释。</p><ul><li><code>x</code> bf16 <code>[T,H]</code>：输入激活</li><li><code>ids</code> int32 <code>[T,topk]</code>：expert 全局 id</li><li><code>tw</code> fp32 <code>[T,topk]</code>：路由权重（forward 里叫 wts），combine 加权用</li><li><code>out</code> bf16 <code>[tmax,H]</code>：输出，返回 <code>out[:T]</code></li><li><code>sym</code> uint8 一维：对称堆，可 P2P，含 O_RX/O_RS/O_RW/O_RID/O_DONE/O_CFLAG 及 gemm2 回写区</li><li><code>stab</code> int64 <code>[NPES]</code>：各 rank 的 sym 基址表</li><li><code>ctl</code> int32 <code>[SC_TILE+16*tiles]</code>：控制/计数区（SC_EPOCH、run[expert]、tile 计数），初始清零</li><li><code>a2</code> uint8 <code>[rows,I]</code>：gemm1 经 SwiGLU+量化后的 fp8 激活，作 gemm2 的 A</li><li><code>a2s</code> fp32 <code>[rows,I//128]</code>：a2 的 per-128 列 scale</li><li><code>w1</code> uint8(fp4 打包) <code>[E,2I,H//2]</code>：gemm1 权重（gate+up 合并为 2I）</li><li><code>w1s</code> uint8 一维 <code>E·2I·(H//32+4)</code> 字节：fd2 布局 scale，每通道 H//32 个块 scale + 4 字节尾部</li><li><code>w1e</code> int32 <code>[E,2I]</code>：per-channel 指数，取自 w1s 尾部 4 字节</li><li><code>w2</code> uint8(fp4 打包) <code>[E,H,I//2]</code>：gemm2 权重</li><li><code>w2s</code> uint8 一维 <code>E·H·(I//32+4)</code> 字节：同 w1s 布局</li><li><code>w2e</code> int32 <code>[E,H]</code>：gemm2 per-channel 指数</li><li><code>n</code> Int32：实际 token 数 T，用于 buffer resource 范围与 combine 循环边界</li><li><code>me</code> Int32：本 rank 号，用于编码 <code>sid=k<<24|me<<16|t</code> 及定位远端 done/cflag 槽位</li></ul><p>注：E = E_LOCAL = experts // world_size；H/I/topk/E_LOCAL 是编译期常量；权重 dtype 只要求 1 字节且 contiguous（裸字节）；所有缓冲区地址须在 2 GiB 以下（<code>check_capacity</code> 校验）。</p>"
+  },
+  {
+   "line": 283,
+   "needle": "t = bid + wave * P",
+   "title": "token 在 block/wave/lane 上的分布图",
+   "body": "<p><b>token 只由 block(bid) 与 wave 切分</b>:<code>t = bid + wave·P + k·(P·NW)</code>,其中 P=16、NW=8,步长 128。wave 内 64 lane 共同处理同一个 token。</p><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 760 760\" font-family=\"sans-serif\" font-size=\"12\" style=\"max-width:100%;height:auto\"><rect width=\"760\" height=\"760\" fill=\"#fff\"/><text x=\"380\" y=\"22\" text-anchor=\"middle\" font-size=\"15\" font-weight=\"bold\">t = bid + wave·P + k·(P·NW) (P=16, NW=8, 步长 128)</text><text x=\"400\" y=\"46\" text-anchor=\"middle\" fill=\"#555\">① block × wave:每格为第一轮 k=0 的 token 编号</text><g text-anchor=\"middle\"><text x=\"40\" y=\"70\" fill=\"#555\">bid ↓</text><g font-weight=\"bold\" fill=\"#1d4ed8\"><text x=\"110\" y=\"70\">w0</text><text x=\"190\" y=\"70\">w1</text><text x=\"270\" y=\"70\">w2</text><text x=\"350\" y=\"70\">w3</text><text x=\"430\" y=\"70\">w4</text><text x=\"510\" y=\"70\">w5</text><text x=\"590\" y=\"70\">w6</text><text x=\"670\" y=\"70\">w7</text></g><g font-weight=\"bold\"><text x=\"40\" y=\"100\">0</text><text x=\"40\" y=\"136\">1</text><text x=\"40\" y=\"172\">2</text><text x=\"40\" y=\"208\">3</text><text x=\"40\" y=\"244\" fill=\"#999\">⋮</text><text x=\"40\" y=\"280\">15</text></g></g><g fill=\"#dbeafe\" stroke=\"#60a5fa\"><rect x=\"75\" y=\"82\" width=\"70\" height=\"26\"/><rect x=\"155\" y=\"82\" width=\"70\" height=\"26\"/><rect x=\"235\" y=\"82\" width=\"70\" height=\"26\"/><rect x=\"315\" y=\"82\" width=\"70\" height=\"26\"/><rect x=\"395\" y=\"82\" width=\"70\" height=\"26\"/><rect x=\"475\" y=\"82\" width=\"70\" height=\"26\"/><rect x=\"555\" y=\"82\" width=\"70\" height=\"26\"/><rect x=\"635\" y=\"82\" width=\"70\" height=\"26\"/><rect x=\"75\" y=\"118\" width=\"70\" height=\"26\"/><rect x=\"155\" y=\"118\" width=\"70\" height=\"26\"/><rect x=\"235\" y=\"118\" width=\"70\" height=\"26\"/><rect x=\"315\" y=\"118\" width=\"70\" height=\"26\"/><rect x=\"395\" y=\"118\" width=\"70\" height=\"26\"/><rect x=\"475\" y=\"118\" width=\"70\" height=\"26\"/><rect x=\"555\" y=\"118\" width=\"70\" height=\"26\"/><rect x=\"635\" y=\"118\" width=\"70\" height=\"26\"/><rect x=\"75\" y=\"154\" width=\"70\" height=\"26\"/><rect x=\"155\" y=\"154\" width=\"70\" height=\"26\"/><rect x=\"235\" y=\"154\" width=\"70\" height=\"26\"/><rect x=\"315\" y=\"154\" width=\"70\" height=\"26\"/><rect x=\"395\" y=\"154\" width=\"70\" height=\"26\"/><rect x=\"475\" y=\"154\" width=\"70\" height=\"26\"/><rect x=\"555\" y=\"154\" width=\"70\" height=\"26\"/><rect x=\"635\" y=\"154\" width=\"70\" height=\"26\"/><rect x=\"155\" y=\"190\" width=\"70\" height=\"26\"/><rect x=\"315\" y=\"190\" width=\"70\" height=\"26\"/><rect x=\"395\" y=\"190\" width=\"70\" height=\"26\"/><rect x=\"475\" y=\"190\" width=\"70\" height=\"26\"/><rect x=\"555\" y=\"190\" width=\"70\" height=\"26\"/><rect x=\"635\" y=\"190\" width=\"70\" height=\"26\"/><rect x=\"75\" y=\"262\" width=\"70\" height=\"26\"/><rect x=\"155\" y=\"262\" width=\"70\" height=\"26\"/><rect x=\"235\" y=\"262\" width=\"70\" height=\"26\"/><rect x=\"315\" y=\"262\" width=\"70\" height=\"26\"/><rect x=\"395\" y=\"262\" width=\"70\" height=\"26\"/><rect x=\"475\" y=\"262\" width=\"70\" height=\"26\"/><rect x=\"555\" y=\"262\" width=\"70\" height=\"26\"/><rect x=\"635\" y=\"262\" width=\"70\" height=\"26\"/></g><rect x=\"75\" y=\"190\" width=\"70\" height=\"26\" fill=\"#fde68a\" stroke=\"#d97706\" stroke-width=\"2\"/><rect x=\"235\" y=\"190\" width=\"70\" height=\"26\" fill=\"#fde68a\" stroke=\"#d97706\" stroke-width=\"2\"/><g text-anchor=\"middle\"><text x=\"110\" y=\"100\">0</text><text x=\"190\" y=\"100\">16</text><text x=\"270\" y=\"100\">32</text><text x=\"350\" y=\"100\">48</text><text x=\"430\" y=\"100\">64</text><text x=\"510\" y=\"100\">80</text><text x=\"590\" y=\"100\">96</text><text x=\"670\" y=\"100\">112</text><text x=\"110\" y=\"136\">1</text><text x=\"190\" y=\"136\">17</text><text x=\"270\" y=\"136\">33</text><text x=\"350\" y=\"136\">49</text><text x=\"430\" y=\"136\">65</text><text x=\"510\" y=\"136\">81</text><text x=\"590\" y=\"136\">97</text><text x=\"670\" y=\"136\">113</text><text x=\"110\" y=\"172\">2</text><text x=\"190\" y=\"172\">18</text><text x=\"270\" y=\"172\">34</text><text x=\"350\" y=\"172\">50</text><text x=\"430\" y=\"172\">66</text><text x=\"510\" y=\"172\">82</text><text x=\"590\" y=\"172\">98</text><text x=\"670\" y=\"172\">114</text><text x=\"110\" y=\"208\">3</text><text x=\"190\" y=\"208\">19</text><text x=\"270\" y=\"208\">35</text><text x=\"350\" y=\"208\">51</text><text x=\"430\" y=\"208\">67</text><text x=\"510\" y=\"208\">83</text><text x=\"590\" y=\"208\">99</text><text x=\"670\" y=\"208\">115</text><text x=\"110\" y=\"280\">15</text><text x=\"190\" y=\"280\">31</text><text x=\"270\" y=\"280\">47</text><text x=\"350\" y=\"280\">63</text><text x=\"430\" y=\"280\">79</text><text x=\"510\" y=\"280\">95</text><text x=\"590\" y=\"280\">111</text><text x=\"670\" y=\"280\">127</text></g><text x=\"390\" y=\"319\" text-anchor=\"middle\" fill=\"#dc2626\">wave +1 → token +16;bid +1 → token +1;每轮再 +128</text><path d=\"M75 216 L40 340 M145 216 L720 340\" stroke=\"#d97706\" stroke-dasharray=\"4 3\" fill=\"none\"/><rect x=\"30\" y=\"340\" width=\"700\" height=\"400\" rx=\"8\" fill=\"#fffbeb\" stroke=\"#d97706\"/><text x=\"45\" y=\"362\" font-weight=\"bold\" fill=\"#b45309\">② 放大一格(如 bid=3, wave=0 → token 3):wave 内 64 lane 共同处理同一 token</text><text x=\"45\" y=\"388\" font-weight=\"bold\">A. 专家槽:lane &lt; TOPK 才有效(kl)</text><g stroke=\"#b45309\"><rect x=\"45\" y=\"396\" width=\"208\" height=\"24\" fill=\"#fcd34d\"/><rect x=\"253\" y=\"396\" width=\"440\" height=\"24\" fill=\"#e5e7eb\"/></g><text x=\"149\" y=\"412\" text-anchor=\"middle\" font-size=\"11\">lane 0‥7</text><text x=\"473\" y=\"412\" text-anchor=\"middle\" font-size=\"11\" fill=\"#555\">lane TOPK‥63:g=-1,mask 掉</text><text x=\"45\" y=\"440\">lane k 读 ids/tw[t·TOPK+k] → 全局专家 g → dest=g//E_LOCAL、e=g%E_LOCAL</text><text x=\"45\" y=\"458\">lane k 对 dest 的 O_RUN[e] 做远端 atomic_add → slot,得 row=e·CAP+slot</text><text x=\"45\" y=\"476\">每个 lane 预取 rank(lane%8) 堆基址,再用 _bcast_lane(base, dest) 取 dest 基址</text><text x=\"45\" y=\"506\" font-weight=\"bold\">B. 隐藏维 H(所有 64 lane):load_row 与 P2P 发送按 lane 切列</text><g stroke=\"#2563eb\" fill=\"#bfdbfe\"><rect x=\"45\" y=\"514\" width=\"160\" height=\"24\"/><rect x=\"205\" y=\"514\" width=\"160\" height=\"24\"/><rect x=\"365\" y=\"514\" width=\"160\" height=\"24\"/><rect x=\"525\" y=\"514\" width=\"168\" height=\"24\"/></g><g text-anchor=\"middle\" font-size=\"11\"><text x=\"125\" y=\"530\">chunk c=0</text><text x=\"285\" y=\"530\">chunk c=1</text><text x=\"445\" y=\"530\">…</text><text x=\"609\" y=\"530\">chunk c=CH-1</text></g><text x=\"45\" y=\"556\">每个 chunk 内 lane i 负责连续元素 c·1024 + i·16 ..+16,64 lane 覆盖一个 chunk</text><text x=\"45\" y=\"574\">量化后 lane i 写 fp8 的 c·256 + i·4(4 B):64 lane 一次写 256 B,共 CH 次</text><text x=\"45\" y=\"592\">scale:lane &lt; G1X(= H/128 个分组)各写一个 f32 scale</text><text x=\"45\" y=\"622\" font-weight=\"bold\">C. 对 TOPK 个目标逐个发送(编译期展开 k=0..TOPK-1)</text><text x=\"45\" y=\"642\">每个 k:_readlane(ok/row/lo/hi, k) 把 lane k 结果标量化,全 wave 一起把整行 fp8 + scale 写到 rank dest_k</text><text x=\"45\" y=\"660\">权重 wbits[k] 和 token id sid=(k&lt;&lt;24)|(me&lt;&lt;16)|t 仅由 lane==0 写一次</text><rect x=\"45\" y=\"682\" width=\"670\" height=\"46\" rx=\"6\" fill=\"#fff\" stroke=\"#d97706\"/><text x=\"55\" y=\"702\" font-weight=\"bold\">一句话:</text><text x=\"110\" y=\"702\">lane 在「专家维」分工(lane k ↔ 第 k 个专家)做路由和 atomic 占位,</text><text x=\"55\" y=\"720\">在「H 维」分工(lane i ↔ 第 i 段列)做加载、量化和 P2P 写;token 只由 block 和 wave 切分。</text></svg><p><code>_readlane(·, k)</code> 把 lane k 算出的路由结果广播给整个 wave,连接专家维与 H 维。</p>",
+   "display": "below",
+   "trigger": "both",
+   "click": "pin"
+  },
+  {
+   "line": 228,
+   "needle": "def load_row(x_rs, t, lane):",
+   "title": "load_row 的 TV layout",
+   "body": "<p><b>逻辑布局</b>：<code>x_rs</code> 是 <code>[n_tokens, H]</code> 的 bf16 行主序张量；这里以 i32（2 个 bf16）为单位寻址，每次 <code>_ld(..., 4)</code> 读 4 个 i32 = 16 B = 8 个 bf16。一个 wave 一次处理 1 行 token <code>t</code>。</p><p>[[tv:load_row_x|TV layout 图]] <code>raw[c][h][v] = x[t, 1024·c + 16·l + 8·h + v]</code>（l = lane，c &lt; CH，h &lt; 2，v &lt; 8）</p><ul><li><b>Thread 维</b>：lane(0..63)，每 lane 在 chunk 内占连续 16 个 bf16（32 B）。</li><li><b>Value 维</b>：(c, h, v)，每 lane 共 CH×2×8 个值。</li><li>同一个 h 的 load 在 wave 内相邻 lane 间隔 32 B；两个 h 合起来恰好覆盖整个 chunk，缓存行利用充分。</li><li><b>后续量化</b>：<code>quant_row</code> 把 h=0,1 拼成每 lane 16 个 f32，调用 <code>_quant_fp8(vals, 8)</code> 在 8 个相邻 lane 内归约，得到一个 128 列 group 的 scale，每 lane 输出 16 个 fp8（i32x4）。</li><li><code>quant_row_token</code> 则用 <code>_quant_fp8(vals, 64)</code>，在整个 wave 内归约出整行一个 scale。</li></ul>",
+   "display": "below",
+   "trigger": "both",
+   "click": "pin"
+  },
+  {
+   "line": 614,
+   "needle": "u1 = tiles * NG",
+   "title": "u1：gemm1 的总工作单元数",
+   "body": "<b>u1 = tiles * NG</b>：<code>tiles</code> 是 plan() 算出的本卡 token 瓦片总数（读自 LDS 的 <code>L_TB+E_LOCAL</code>），<code>NG</code> 是每个瓦片在 gemm1（gate/up）方向上要处理的单元数。两者相乘即 gemm1 阶段的<b>全部工作单元（unit）总数</b>。后面按 8 份切片：slice c 负责 <code>[c·u1/8, (c+1)·u1/8)</code>，即 <code>b1</code>/<code>n1</code> 的来源。"
+  },
+  {
+   "line": 615,
+   "needle": "u2 = tiles * ND",
+   "title": "u2：gemm2 的总工作单元数",
+   "body": "<b>u2 = tiles * ND</b>：与 u1 对应，<code>ND</code> 是每个瓦片在 gemm2（down）方向上的单元数，u2 即 gemm2 阶段的全部工作单元总数。每个 slice 先做自己的 gemm1 区间 <code>[b1, b1+n1)</code>，再做 gemm2 区间 <code>[b2, b2+n2)</code>，二者合计 <code>nall</code>，共用同一个计数器 <code>SC_HEAD+cand*16</code> 进行领取。"
+  },
+  {
+   "line": 620,
+   "needle": "cand = (home + q) & 7",
+   "title": "cand:当前探测的切片号",
+   "body": "<code>cand</code> 是本轮要处理的任务切片编号。<code>q</code> 从 0 递增,<code>(home+q)&amp;7</code> 在 8 个切片上环形轮转:先做自己的 home 切片(q=0),再依次偷取其他 WG 的切片,做负载均衡。"
+  },
+  {
+   "line": 621,
+   "needle": "b1 = cand * u1 // 8",
+   "title": "b1:切片内 gemm1 起点",
+   "body": "<code>b1</code> 是切片 cand 在 gemm1 单元序列中的起始下标,即把 u1 个 gemm1 单元均分成 8 段后第 cand 段的左端点 <code>cand*u1/8</code>。"
+  },
+  {
+   "line": 622,
+   "needle": "n1 = (cand + 1) * u1 // 8 - b1",
+   "title": "n1:切片内 gemm1 单元数",
+   "body": "<code>n1</code> 是该切片的 gemm1 单元个数,等于右端点 <code>(cand+1)*u1/8</code> 减 <code>b1</code>。unit 序号 i&lt;n1 属于 gemm1,否则属于 gemm2,会传给 <code>run_unit</code> 判断。"
+  },
+  {
+   "line": 623,
+   "needle": "b2 = cand * u2 // 8",
+   "title": "b2:切片内 gemm2 起点",
+   "body": "<code>b2</code> 是切片 cand 在 gemm2 单元序列中的起始下标 <code>cand*u2/8</code>。gemm2 单元排在 gemm1 之后,共用同一个计数器。"
+  },
+  {
+   "line": 624,
+   "needle": "nall = n1 + (cand + 1) * u2 // 8 - b2",
+   "title": "nall:切片总单元数",
+   "body": "<code>nall</code> 是切片 cand 的单元总数,等于 gemm1 数 n1 加 gemm2 数 <code>(cand+1)*u2/8 - b2</code>。计数器取到的序号 i&lt;nall 才有效,否则该切片已被领完,换下一个切片。"
+  },
+  {
+   "line": 625,
+   "needle": "head = ctl_at(SC_HEAD + cand * 16)",
+   "title": "head:切片的领取计数器",
+   "body": "<code>head</code> 是切片 cand 的全局原子计数器地址,每个切片独占 16 个 int32 的间隔,避免伪共享。取到的值是下一个待领单元序号。先用普通 load 探测 <code>head &lt; nall</code>,仍有余量才执行原子加,因为原子操作很慢。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    534,
+    540
+   ],
+   "title": "两级计数：找出最后一个完成的 WG",
+   "html": "<p>WG 按 <code>bid % 8</code> 分 8 组，各组计数器 <code>SC_SUB[g]</code>；把组计数加满的那个 WG 再加 <code>SC_TOP</code>。<code>SC_TOP</code> 的旧值为 7 的 WG 就是全卡最后一个——\n比所有 WG 抢一个计数器的原子冲突少。结果经 <code>to_all</code> 广播给全 WG。</p>"
+  },
+  {
+   "lines": [
+    541,
+    558
+   ],
+   "title": "最后一个 WG：复位、推进 epoch、通知全卡",
+   "html": "<p>复位所有本地计数器（每 tile 的 GEMM1 完成数、切片计数、两级计数）与本卡 <code>run[e]</code>（下一次调用的槽号从 0 开始），写 <code>ctl[SC_EPOCH] = epoch</code>；\n<code>vmcnt(0)</code> 后线程 r 向 rank r 写 <code>cflag[me] = epoch</code>：本卡发往各源卡的 <code>cin</code> 都已落地。</p>"
+  },
+  {
+   "lines": [
+    568,
+    604
+   ],
+   "title": "逐 token：按 slot 顺序在 f32 里累加",
+   "html": "<p>每个 token 的 <code>H/8</code> 个 16 B 单元分给 512 线程（H=5120 时要两趟，第二趟越界的线程 mask 掉）。对 k = 0..topk-1 读 <code>cin[t·topk + k]</code>\n（<code>CM_SYS</code>：越过 L2 读别的卡写的数据），无效路由 mask 为 0；固定顺序累加后转 bf16 写 <code>out[t]</code>。</p>"
+  },
+  {
+   "lines": [
+    606,
+    611
+   ],
+   "title": "Producer → done 栅栏 → plan",
+   "html": "<p>重读 kernarg，线程 <code>&lt; 2·NPES</code> 把各 rank 的堆基址（lo/hi）放进 LDS <code>L_PEER</code>；前 16 个 WG 发送；然后所有 WG 等齐 <code>done[s] == epoch·64</code>，\n本卡的固定槽里就是本次调用全部的行，plan 读 <code>run[e]</code> 得到 m-tile 表。</p>"
+  },
+  {
+   "lines": [
+    612,
+    638
+   ],
+   "title": "8 个切片：先本 XCD 的，再去别的",
+   "html": "<p><code>u1 = tiles·NG</code> 个 GEMM1 单元、<code>u2 = tiles·ND</code> 个 GEMM2 单元各均分成 8 片；切片 c 的单元号 <code>i</code> 由计数器 <code>SC_HEAD[c]</code> 发：\n<code>i &lt; n1</code> 是 GEMM1 单元 <code>b1+i</code>，其余是 GEMM2 单元 <code>b2+i−n1</code>。WG 从自己 XCD 的切片开始；换到别的切片前先普通 load 看计数是否已满，满了不发原子直接跳过。\n领到的号 ≥ nall 表示这一片已发完，换下一片。</p>"
+  },
+  {
+   "lines": [
+    639,
+    643
+   ],
+   "title": "回传落地 → finish → combine",
+   "html": "<p><code>vmcnt(0)</code>：本 WG 所有 GEMM2 回传（写到别的卡的 <code>cin</code>）已完成，才能被 finish 计为完成；之后所有 WG 进入 combine。</p>"
+  }
+ ],
+ "vars": {
+  "stab": [
+   "int64 张量",
+   "[NPES]，GPU 上",
+   "对称堆对端基址表：第 p 项是本 rank 视角下 rank p 的 sym 张量 P2P 地址，用于 kernel 内跨卡寻址"
+  ]
+ }
+}

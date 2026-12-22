@@ -1,0 +1,301 @@
+{
+ "mod_doc": "a8w4 GEMM tile 的 K-loop（W 从 HBM 流式预取入 VGPR 并在寄存器中解码，FP8 A 经 LDS 双缓冲）以及行变体分派。",
+ "func_docs": {
+  "_dispatch_rows": {
+   "summary": "分派到首个探测行已为 padding 的最小行变体（使用递归嵌套 `if`：FlyDSL 中编译期 `if` 接运行期 `elif` 不可靠）。",
+   "params": {
+    "rowv": [
+     "tuple[int]",
+     "行变体（升序，如 16..128）"
+    ],
+    "pads": [
+     "list[fx.Boolean]",
+     "第 i 档是否已够（n_valid ≤ rowv[i]）"
+    ],
+    "run_rows": [
+     "Callable[[int], None]",
+     "生成 R 行变体代码的函数"
+    ]
+   },
+   "ret": "",
+   "helper": "按有效行数挑最小的行变体：<code>pads[i]</code> 为真就跑 <code>rowv[i]</code>，否则递归到下一档（嵌套 if：编译期 if 接运行期 elif 在 FlyDSL 里不可靠）。"
+  },
+  "_dispatch_rows.level": {
+   "summary": "递归构造第 i 层行变体（ROWV）条件分派，避免 compile-time if 接 runtime elif。",
+   "params": {
+    "i": [
+     "int",
+     "当前档位"
+    ]
+   },
+   "ret": "None"
+  },
+  "_dispatch_rows.level._d": {
+   "summary": "第 i 层运行时条件分支闭包：若 pads[i] 为真则执行 rowv[i] 变体，否则进入下一层。",
+   "ret": "None"
+  },
+  "_frag": {
+   "summary": "将 i32 向量 bitcast 为 `n` 个 `elem` 元素的 MFMA 操作数 rmem fragment。",
+   "params": {
+    "v_i32": [
+     "Vector[i32]",
+     "装着操作数字节的 i32 向量"
+    ],
+    "elem": [
+     "fx type",
+     "元素类型（Float8E4M3FNUZ）"
+    ],
+    "n": [
+     "int",
+     "元素个数（8）"
+    ]
+   },
+   "ret": "",
+   "helper": "把 i32 向量 bitcast 成 n 个 elem 的 MFMA 操作数 rmem fragment。"
+  },
+  "_masked_store": {
+   "summary": "条件写入寄存器/LDS 目标张量（仅在 ok 为真时执行 store）。",
+   "params": {
+    "dst": [
+     "Tensor view",
+     "目标（LDS 视图）"
+    ]
+   },
+   "ret": "None"
+  },
+  "_make_core": {
+   "summary": "流式 W K-loop 的 trace 期构建器（fd2 MXFP4 权重在每 32-K 组解码时直接折叠组 scale，调用方在 epilogue 乘每通道指数）。`ctx` 为任务上下文，`cols` 描述当前 wave 负责的 16 列权重块。返回 `run(R, row_base16, hook, pre_a, post_a) -> acc[key][mi]`（MFMA C 布局的 f32x4 rmem，默认 lane L 持行 `(L//16)*4+v`、列 `L%16`，`TR=True` 时转置）。W 预取、下一 A tile 写 LDS 与下下 A tile 读 HBM 穿插在 MFMA 步骤之间；A fragment 与 B 解码均提前 1 步预准备。",
+   "params": {
+    "ctx": [
+     "SimpleNamespace",
+     "task_context 返回的 GEMM 上下文对象"
+    ],
+    "W_ROWS": [
+     "int",
+     "W 的总行数（本卡所有 expert，用于 buffer 描述符长度）"
+    ],
+    "cols": [
+     "list[(key, n0, skey)]",
+     "本 wave 的 16 列 W 块：键、首个 W 行、scale dword 键"
+    ],
+    "NT": [
+     "int",
+     "每 Workgroup 线程数 (512)"
+    ],
+    "arg_w": [
+     "fx.Int64",
+     "fd2 W 的地址"
+    ],
+    "arg_ws": [
+     "fx.Int64",
+     "fd2 W scale 的地址"
+    ],
+    "arg_a": [
+     "fx.Int64",
+     "A（FP8 行）的地址"
+    ],
+    "a_num_bytes": [
+     "fx.Int64",
+     "A 描述符的字节长度（越界读 0）"
+    ],
+    "TR": [
+     "bool",
+     "是否转置 MFMA C 输出布局 (GEMM1=True, GEMM2=False)"
+    ]
+   },
+   "ret": ""
+  },
+  "_make_core.new_wbuf": {
+   "summary": "为单个权重预取槽分配 VGPR 寄存器字典：w (每 key 每 128-K 组 4×i32) 与 s (每 scale key 1×i32)。",
+   "ret": "dict[str, dict]"
+  },
+  "_make_core.load_w": {
+   "summary": "发射第 kt 个 K-tile 的异步权重（BufferCopy128b）与 scale（BufferCopy32b）加载到 VGPR 缓冲 buf。",
+   "params": {
+    "buf": [
+     "dict",
+     "new_wbuf() 的一组 W / scale 寄存器"
+    ]
+   },
+   "ret": "None"
+  },
+  "_make_core.read_w": {
+   "summary": "从 VGPR 预取缓冲读取当前 K-tile 的原始权重 `raw[key, g]`（4×i32，每字 8 个 FP4）与对应 32-K 组 LUT `lut[key, g]`。",
+   "params": {
+    "buf": [
+     "dict",
+     "已发出 load 的一组 W / scale 寄存器"
+    ]
+   },
+   "ret": ""
+  },
+  "_make_core.swz": {
+   "summary": "计算 16B XOR swizzle 后的 LDS 列号 col16 ^ (row & (CH-1))，消除 ds_read_b128 bank conflict。",
+   "params": {
+    "col16": [
+     "fx.Int32",
+     "行内 16 B 列号"
+    ]
+   },
+   "ret": "fx.Int32"
+  },
+  "_make_core.run": {
+   "summary": "执行行数为 R 的完整流式 W K-loop：预取 W、运行 pre_a/post_a、双缓冲 A 经 LDS、主循环 + 尾步延迟 MFMA，返回累加器。",
+   "params": {
+    "hook": [
+     "Callable | None",
+     "K-loop 内每步 MFMA 前触发的缩放钩子"
+    ],
+    "pre_a": [
+     "Callable | None",
+     "首批 A 加载前钩子（wait + scale 加载）"
+    ],
+    "post_a": [
+     "Callable | None",
+     "首批 A 加载发出后钩子（ratio 写 LDS）"
+    ]
+   },
+   "ret": "dict[key, list[rmem f32x4]]"
+  },
+  "_make_core.run.a_sources": {
+   "summary": "在 pre_a（如等待 Producer 到达）之后预计算当前线程每份 A chunk 的全局 16B 单元基址。",
+   "ret": "None"
+  },
+  "_make_core.run.load_a": {
+   "summary": "发射第 kt 个 K-tile 的全局 A 矩阵加载（BufferCopy128b, nt）到 VGPR 中转缓冲 a_regs。",
+   "ret": "None"
+  },
+  "_make_core.run.store_a": {
+   "summary": "将 a_regs 中预取的 A 数据按 XOR swizzle 写入 LDS 双缓冲槽位 slot（0 或 1）。",
+   "ret": "None"
+  },
+  "_make_core.run.read_a2": {
+   "summary": "用单条 `ds_read_b128` 一次读取 16 B = 连续两个 MFMA step（偶数 `s` 与 `s+1`）的 A fragment（配合 16B XOR swizzle 零 bank conflict；拆成两条 b64 反而 2-way 冲突）。",
+   "ret": ""
+  },
+  "_make_core.run.decode_b": {
+   "summary": "将 MFMA step `s` 对应的所有权重 key 解码为 2×i32（8 个 FP8）的 B 操作数字。",
+   "ret": ""
+  },
+  "_make_core.run.mfmas": {
+   "summary": "对当前步骤的所有权重 key 与 M 块 mi 发射 MFMA_16x16x32_FP8（根据 TR 决定是否转置输出）。",
+   "params": {
+    "a_cur": [
+     "list[Vec[i32x2]]",
+     "当前 MFMA step 的 A 操作数字"
+    ],
+    "bws": [
+     "dict[key, Vec[i32x2]]",
+     "当前 MFMA step 解码后的 B 操作数字"
+    ]
+   },
+   "ret": "None"
+  },
+  "_make_core.run.flush_deferred": {
+   "summary": "发射上一个 K-tile 延迟暂存在 a_def/b_def 中的最后一步 MFMA，用于掩盖 barrier 后的 LDS 读延迟。",
+   "ret": "None"
+  },
+  "_make_core.run.tile_step": {
+   "summary": "执行单个 K-tile kt 的全部 4 个 MFMA step，穿插 W 预取、下一 A 写 LDS、下下 A 读 HBM 与提前 1 步解码。",
+   "params": {
+    "p": [
+     "int",
+     "预取双缓冲奇偶槽 (0 或 1)"
+    ],
+    "more_w": [
+     "bool",
+     "是否还要预取 kt+PF 的 W"
+    ],
+    "store_next": [
+     "bool",
+     "是否把 A(kt+1) 写进另一 LDS 槽"
+    ],
+    "load_next2": [
+     "bool",
+     "是否发出 A(kt+2) 的全局读"
+    ]
+   },
+   "ret": "None"
+  },
+  "_make_core.run._k_loop": {
+   "summary": "稳态 K-loop 主循环（每轮展开 2*PF 个 K-tile），结束后由外层补跑尾部剩余 tile。",
+   "ret": "None"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 17,
+   "needle": "def _dispatch_rows(",
+   "title": "嵌套 if 变体分派",
+   "body": "递归生成嵌套 <code>if/else</code> 选出最小 <code>ROWV</code> 变体（规避 FlyDSL 中 compile-time if 接 runtime elif 的 AST 坑）。"
+  },
+  {
+   "line": 51,
+   "needle": "def _make_core(",
+   "title": "流式 W 的双缓冲 K-Loop 构建器",
+   "body": "A 走双缓冲 LDS（带 16B XOR swizzle <code>col16 ^ (row &amp; (CH-1))</code>）；W 直接用 <code>BufferCopy128b</code> 按 <code>PF=2</code> 预取进 VGPR，不占用 LDS。"
+  },
+  {
+   "line": 199,
+   "needle": "def read_a2(",
+   "title": "1 条 ds_read_b128 读两步 MFMA",
+   "body": "配合 16B XOR swizzle，单条 <code>ds_read_b128</code> 零 bank conflict 同时读出 step <code>s</code> 和 <code>s+1</code> 的 A fragment（拆成两条 b64 反而会 2-way 冲突）。"
+  },
+  {
+   "line": 263,
+   "needle": "def flush_deferred(",
+   "title": "延迟最后一步 MFMA 掩盖 Barrier",
+   "body": "每个 K-tile 的最后一步 MFMA 不立即发射，而是推迟到下一个 tile 过完 <code>gpu.barrier()</code> 并发出新的 <code>ds_read_b128</code> 之后再执行，把 LDS 读延迟藏在 MFMA 之下！"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    163,
+    175
+   ],
+   "title": "每线程的 A 块与它在 LDS 中的位置",
+   "html": "<p>一个 K-tile 的 A 是 <code>R 行 × 128 B</code> = <code>R·8</code> 个 16 B 块，512 线程分：线程 tx 负责块 <code>tx + i·512</code>（行 <code>ch / 8</code>、列 <code>ch % 8</code>）。\nLDS 位置用 16 B XOR swizzle：<code>col16 ^ (row &amp; 7)</code>，使 MFMA 模式的 <code>ds_read_b128</code> 无 bank 冲突。越过 R 行的块（最后一批）只写有效行。</p>"
+  },
+  {
+   "lines": [
+    240,
+    252
+   ],
+   "title": "序言：W 先飞，再等 A 的 Producer",
+   "html": "<p>先发出前 PF 个 K-tile 的 W 预取（W 不依赖任何同步），然后才 <code>pre_a()</code>——GEMM1 在这里等 ARRIVED、发 ratio 表的 load；W 的 HBM 延迟就藏在等待之下。\nA 的源地址在 pre_a 之后才计算（<code>row_base16</code> 可能读 Producer 刚写的行），load A(0) → post_a（ratio 表的 store）→ A(0) 写进 LDS 槽 0 → load A(1)。</p>"
+  },
+  {
+   "lines": [
+    254,
+    261
+   ],
+   "title": "延迟一步的 MFMA",
+   "html": "<p>每个 tile 的最后一个 step 的 MFMA 不在本 tile 发，而是存进 <code>a_def / b_def</code>，在下一个 tile 的 barrier 之后发（<code>flush_deferred</code>）：\nbarrier 后新 tile 的 LDS 读要等几十个周期，这些 MFMA 正好填上。第一个 tile 之前没有上一步，用全零补一次。</p>"
+  },
+  {
+   "lines": [
+    270,
+    277
+   ],
+   "title": "barrier 两侧",
+   "html": "<p>barrier 之前只做寄存器上的事：读出预取好的 W 与 LUT、解码 step 0 的 B（不碰 LDS，可以和别的 wave 还在进行的 LDS 写重叠）。<code>lgkmcnt(0)</code> + barrier 后 A(kt) 可见，\n立即发出 step 0/1 的 <code>ds_read_b128</code>，再发上一 tile 延迟的 MFMA 掩盖它们。</p>"
+  },
+  {
+   "lines": [
+    278,
+    306
+   ],
+   "title": "4 个 step 里塞进预取与写 LDS",
+   "html": "<ul><li>step 0（<code>W_STEP</code>）：发 <code>kt + PF</code> 的 W 预取到另一组寄存器；</li>\n<li>step 2（<code>ST_STEP</code>）：把寄存器里的 A(kt+1) 写进另一 LDS 槽，发 A(kt+2) 的全局读；</li>\n<li>奇数 step 读下一对 step 的 A（提前一步）；每个 step 先解码下一 step 的 B 再发本 step 的 MFMA，<code>_sched_fence</code> 固定顺序；</li>\n<li>每 128-K 组开头的 step 调 <code>hook</code>（累加器乘 scale 比值）。</li></ul>"
+  },
+  {
+   "lines": [
+    315,
+    327
+   ],
+   "title": "主循环与展开的尾部",
+   "html": "<p><code>_k_loop</code> 跑 <code>(KT − KT_REST)/(2·PF) − 1</code> 轮，每轮展开 2·PF 个 tile；最后 <code>2·PF + KT_REST</code> 个 tile 在循环外展开，按位置关掉越界的 W 预取、A 写入与读取。\n最后发出延迟的 MFMA，barrier 确认所有 wave 读完 LDS（调用方的 epilogue 要复用这块 LDS）。</p>"
+  }
+ ]
+}

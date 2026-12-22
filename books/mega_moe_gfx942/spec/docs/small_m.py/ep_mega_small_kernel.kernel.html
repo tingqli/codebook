@@ -1,0 +1,34 @@
+<p>设备端主函数 <code>kernel</code> 由一串闭包组成（下面的树节点），真正的执行顺序写在函数末尾 <a class="line-jump" data-jump="small_m.py::606">L606</a> 起的十几行里：</p>
+<div class="diagram-box">
+      <svg class="diagram" viewBox="0 0 840 165" width="840" height="165">
+        <defs><marker id="arr-s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/></marker></defs>
+        <text x="16" y="22" font-size="13" font-weight="700" fill="currentColor">Small_M 单次 Launch 全生命周期（固定 TMAX 槽位，无需 prep / plan）</text>
+        <rect x="16" y="42" width="185" height="82" rx="7" fill="#d97706" fill-opacity="0.13" stroke="#d97706"/>
+        <text x="108" y="64" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">① Producer (16 WG)</text>
+        <text x="108" y="83" text-anchor="middle" font-size="10.5" fill="#59636e">量化 x → atomic_add(run[e])</text>
+        <text x="108" y="100" text-anchor="middle" font-size="10.5" fill="#59636e">P2P 写 rx/rs/rw/rid → done++</text>
+        <line x1="201" y1="83" x2="225" y2="83" stroke="#d97706" stroke-width="1.6" marker-end="url(#arr-s)"/>
+
+        <rect x="228" y="42" width="185" height="82" rx="7" fill="#1f6feb" fill-opacity="0.13" stroke="#1f6feb"/>
+        <text x="320" y="64" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">② 动态推导 m-tile</text>
+        <text x="320" y="83" text-anchor="middle" font-size="10.5" fill="#59636e">等全卡 done 到齐</text>
+        <text x="320" y="100" text-anchor="middle" font-size="10.5" fill="#59636e">按 run[e] 切 64-row tile</text>
+        <line x1="413" y1="83" x2="437" y2="83" stroke="#d97706" stroke-width="1.6" marker-end="url(#arr-s)"/>
+
+        <rect x="440" y="42" width="185" height="82" rx="7" fill="#2da44e" fill-opacity="0.13" stroke="#2da44e"/>
+        <text x="532" y="64" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">③ 8-XCD GEMM1/2</text>
+        <text x="532" y="83" text-anchor="middle" font-size="10.5" fill="#59636e">复用 tasks.py 算核</text>
+        <text x="532" y="100" text-anchor="middle" font-size="10.5" fill="#59636e">写回源卡 cin[tok][slot]</text>
+        <line x1="625" y1="83" x2="649" y2="83" stroke="#d97706" stroke-width="1.6" marker-end="url(#arr-s)"/>
+
+        <rect x="652" y="42" width="172" height="82" rx="7" fill="#a371f7" fill-opacity="0.13" stroke="#a371f7"/>
+        <text x="738" y="64" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">④ 确定性 Combine</text>
+        <text x="738" y="83" text-anchor="middle" font-size="10.5" fill="#59636e">等全卡 cflag == epoch</text>
+        <text x="738" y="100" text-anchor="middle" font-size="10.5" fill="#59636e">按 slot 0..k-1 顺序求和</text>
+
+        <text x="16" y="150" font-size="11" fill="#d97706">⚠️ 注意：步骤 ①→②→③→④ 在单 Kernel 内做全局同步，必须全卡 Co-residency（所有 WG 常驻）才不会死锁。</text>
+      </svg>
+      <div class="diagram-caption">small_M 一次 launch 的四个阶段</div>
+    </div>
+<p>每个 WG 都完整走一遍这条流程（Producer 只是前 16 个 WG 多做的一步）；阶段之间靠跨卡的 <code>done</code> / <code>cflag</code> 与本卡 <code>ctl</code> 计数器同步，
+所以要求整个 grid 同时驻留。</p>

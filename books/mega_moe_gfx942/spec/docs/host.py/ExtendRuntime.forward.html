@@ -1,0 +1,8 @@
+<pre class="algo" title="\code{ExtendRuntime.forward}：一次调用 5 次 launch">\Input{$\v{x}$（或已量化的 FP8 与 scale）、$\v{ids}$、$\v{wts}$、$\v{Wd}$、$\v{mu}$}
+\Output{$\v{ep.out}[:\v{T}]$，下一次调用前有效}
+\If{$\v{T} &gt; 0$} quant$(\v{x} \to \v{ep.x8}, \v{ep.xs})$；$\v{ep.out} \gets 0$ \Comment{每 wave 一个 (token, 512 列)；per_token 时一个 token}
+\State $a \gets$ args $\cup$ \{$\v{ids}$, routes $= \v{T}k$, main_only $= \v{mu}$\}；prep$(a)$；plan$(a)$
+\State mega$(a$, $\v{ep.x8}, \v{ep.xs}, \v{wts}, \v{Wd})$ \Comment{$\v{T} \ge$ big_tokens 时用缓存 W 的变体}
+\State finish$(\v{ep.ws}$, peer ws, $\v{ep.calls}$, rank$)$ \Comment{全部异步：Host 不等待}
+\Return $\v{ep.out}[:\v{T}]$</pre>
+<p>返回 <code>out[:T]</code>，在下一次调用前有效。</p>

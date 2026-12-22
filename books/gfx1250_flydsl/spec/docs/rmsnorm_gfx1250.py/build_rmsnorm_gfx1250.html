@@ -1,0 +1,1 @@
+<p>y = u / sqrt(mean(u²) + eps)，u = bf16(x · (w + gain_center))，归一化后不再乘增益。grouped MoE 在 GEMM2 之后、MegaMoE 的 combine 之后调它。一个 WG 一行（有 row_map 时一行就是一个 route），线程数是不小于 hidden/8 的 2 的幂（32–256），每次 16 B 读 x 与 w。</p><p>u 只算一次、留在寄存器里；平方和先 wave 内 shuffle_xor，再经 LDS（(wave 数 + 1) × 4 B）由 wave 0 归约，共两次屏障。被跳过的 route 不写分支：它的缓冲描述符长度为 0，同一段代码照跑，读到 0、写被丢弃。</p>

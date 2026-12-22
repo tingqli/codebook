@@ -1,0 +1,566 @@
+{
+ "var_meta": {},
+ "params": {
+  "loc": [
+   "关键字参数",
+   "MLIR 源位置"
+  ],
+  "ip": [
+   "关键字参数",
+   "MLIR 插入点"
+  ],
+  "world_size": "TP 组大小",
+  "device": "本 rank 的 GPU",
+  "exchange_group": "进程组",
+  "inp": "本 rank 的输入",
+  "owner": "组件名",
+  "handle": "句柄",
+  "state": "运行时状态",
+  "rank_data_bytes": "rank_data 字节数",
+  "dtype_name": "数据类型名",
+  "rank": "本端 rank",
+  "device_slot_selection": "是否设备端选槽",
+  "threads": "每个 CTA 的线程数",
+  "signal_ptrs": "各 rank 信号区地址表",
+  "ext_module": [
+   "object",
+   "注入的后端"
+  ],
+  "plan": "准备期计划",
+  "peer_input_ptrs": "必须为 None",
+  "addr": "全局地址",
+  "out": "归一化输出",
+  "epsilon": "RMSNorm 的 epsilon",
+  "channel_id": "语义通道 id",
+  "shard_packs": "每个分片的 pack 数",
+  "slot_bias": "槽相位",
+  "ngpu": "GPU 数",
+  "shape": "张量形状",
+  "residual": "残差",
+  "phase": "阶段名",
+  "weight": "RMSNorm 权重",
+  "eager_buffer_bytes": "每个 eager 槽的容量（B）",
+  "ipc": "CUDA runtime 封装",
+  "max_size": "单次输入字节上限",
+  "device_index": "CUDA 设备号",
+  "slot": [
+   "str",
+   "GPU 地址"
+  ],
+  "parent": [
+   "str",
+   "交换机下游端口地址"
+  ],
+  "a": "累加目标",
+  "b": "加数",
+  "single_channel": "是否单通道",
+  "stream_affine": "是否流亲和",
+  "residual_out": "新残差输出",
+  "transport": "传输方式",
+  "peer_ptrs": "eager 槽或已注册输入的指针表",
+  "register_normalize": "寄存器内归一化",
+  "num_tokens": [
+   "torch.Tensor int32 [1]",
+   "token 数"
+  ],
+  "self_sg": "本卡信号区",
+  "invocation": [
+   "B12xPcieInvocation",
+   "该声明（默认参数绑定）"
+  ],
+  "stream": "CUDA stream",
+  "group": "进程组",
+  "size_packs": "16 B pack 数",
+  "eager_buffer_ptrs0": "各 rank eager 槽 0 地址",
+  "eager_buffer_ptrs1": "各 rank eager 槽 1 地址",
+  "max_concurrent_channels": "可能同时运行的通道数",
+  "accumulator": "FP32 寄存器张量 [pack_elems]",
+  "input_ptr": "本端输入",
+  "index": "全局 pack 下标",
+  "stage_input": "是否暂存",
+  "mode": "搬运模式",
+  "single_cta": "每行一个 CTA",
+  "config": [
+   "HF text config",
+   "模型配置"
+  ],
+  "hash_ids": [
+   "torch.Tensor int64 [n, 24]",
+   "本层行号"
+  ],
+  "reader": "读取器",
+  "dry": [
+   "bool",
+   "只报告，不写寄存器"
+  ],
+  "val": "输入值",
+  "sg": "所有 rank 的信号区指针",
+  "rs": "信号区指针表",
+  "streams": "各卡流",
+  "local_ptr": "本端导出地址",
+  "local_error": "本 rank 初始化错误",
+  "local_cleanup": "原生运行时清理",
+  "transport_policy": [
+   "tuple[bool, bool, bool, bool, bool]",
+   "传输开关"
+  ],
+  "process_group": "进程组别名",
+  "query": [
+   "PcieQuery",
+   "准备期查询"
+  ],
+  "_quarantine": "隔离表，默认绑定模块级 _ABANDONED_PCIE_RUNTIME_QUARANTINE",
+  "dtype": [
+   "torch.dtype",
+   "元素类型"
+  ],
+  "runtime": [
+   "PCIeOneshotAllReduce 或池中的通道",
+   "已建立的 oneshot 运行时"
+  ],
+  "produce": [
+   "Callable[[], None] | None",
+   "预热前写入有限输入数据的回调"
+  ],
+  "reset": [
+   "Callable[[], None] | None",
+   "预热前保存借用缓冲内容的回调"
+  ],
+  "restore": [
+   "Callable[[], None] | None",
+   "预热后还原借用缓冲的回调"
+  ],
+  "owners": [
+   "Sequence[torch.Tensor]",
+   "需要随 PreparedCall 存活的对象"
+  ],
+  "ptr": "设备地址",
+  "count": "字节数",
+  "output_ptr": "本端输出",
+  "grid_x": "CTA 数",
+  "plain_local_slot0": "本端 eager 槽 0",
+  "plain_local_slot1": "本端 eager 槽 1",
+  "input_base": "本端输入基址",
+  "total_packs": "总 pack 数",
+  "hidden_packs": "每行 pack 数",
+  "rows": "行数",
+  "ctas_per_row": "每行 CTA 数",
+  "signal_table_address": "信号区指针表地址",
+  "value": "要写的值",
+  "lo": "放低 16 位的值",
+  "hi": "放高 16 位的值",
+  "blocks": "本次 grid 的 CTA 数",
+  "model_config": [
+   "ModelConfig | None",
+   "模型配置"
+  ],
+  "parallel_config": [
+   "ParallelConfig",
+   "并行配置"
+  ],
+  "vllm_config": [
+   "VllmConfig",
+   "vLLM 配置（未使用）"
+  ],
+  "layout": [
+   "EngramLayout",
+   "Engram 布局"
+  ],
+  "layer": "请求准备的层（未使用）",
+  "indices": [
+   "torch.Tensor int64 [n, 24]",
+   "本层行号"
+  ],
+  "prefix": [
+   "str",
+   "参数名前缀"
+  ],
+  "clear_tail": [
+   "bool",
+   "是否清零 out[prepared:]"
+  ],
+  "token_ids": [
+   "torch.Tensor",
+   "int64 [max_tokens] 原始 token id"
+  ],
+  "query_start_loc": [
+   "torch.Tensor",
+   "int32 [max_seqs+1]"
+  ],
+  "num_seqs": [
+   "torch.Tensor",
+   "int32 [1]"
+  ],
+  "prepared_tokens": "grid 上界",
+  "offset": "该平面首字节在文件中的偏移",
+  "path": "源文件路径",
+  "ids": "本设备上连续的 int64 全局行号"
+ },
+ "symbols": {
+  "ls.g": {
+   "tex": "g",
+   "space": "host",
+   "desc": "一张 NVIDIA GPU 的 BDF（功能 0）",
+   "type": "str",
+   "code": "slot"
+  },
+  "ls.d": {
+   "tex": "d",
+   "space": "host",
+   "desc": "它上游的交换机下行口 BDF（sysfs 父目录）",
+   "type": "str",
+   "code": "parent"
+  },
+  "ls.s": {
+   "tex": "s",
+   "space": "host",
+   "desc": "当前速率 GT/s（current_link_speed）",
+   "type": "float",
+   "code": "cur_s"
+  },
+  "ls.w": {
+   "tex": "w",
+   "space": "host",
+   "desc": "当前宽度（current_link_width）",
+   "type": "int",
+   "code": "cur_w"
+  },
+  "ls.S": {
+   "tex": "S",
+   "space": "host",
+   "desc": "有效最高速率：两端 max_link_speed 取小",
+   "type": "float",
+   "code": "max_s"
+  },
+  "ls.W": {
+   "tex": "W",
+   "space": "host",
+   "desc": "有效最高宽度：两端 max_link_width 取小",
+   "type": "int",
+   "code": "max_w"
+  },
+  "Lock": {
+   "desc": "两端（GPU 与下行口）置 LNKCTL2 bit5 与 LNKCTL bit9",
+   "at": "rtx6kpro/scripts/pcie-link-supervisor.py::lock"
+  },
+  "Unlock": {
+   "desc": "两端目标速率写回 Gen5，清两个禁止位",
+   "at": "rtx6kpro/scripts/pcie-link-supervisor.py::unlock"
+  },
+  "Retrain": {
+   "desc": "只对下行口置 LNKCTL bit5（Retrain Link，自清）",
+   "at": "rtx6kpro/scripts/pcie-link-supervisor.py::retrain"
+  },
+  "Busy": {
+   "desc": "nvidia-smi 利用率 > 20% 视为忙",
+   "at": "rtx6kpro/scripts/pcie-link-supervisor.py::busy"
+  },
+  "EffMax": {
+   "desc": "两端能力取小",
+   "at": "rtx6kpro/scripts/pcie-link-supervisor.py::effective_max"
+  },
+  "PassOnce": {
+   "desc": "一轮巡检",
+   "at": "rtx6kpro/scripts/pcie-link-supervisor.py::pass_once"
+  },
+  "pm.flag": {
+   "tex": "\\mathit{flag}",
+   "space": "sysmem",
+   "desc": "锁页主机内存里的放行标志（cudaHostAlloc Portable）",
+   "type": "volatile int*",
+   "code": "delay_flag"
+  },
+  "DelayKernel": {
+   "desc": "单线程自旋，直到主机把标志置 1",
+   "at": "p2pmark/p2pmark.cu::delay_kernel"
+  },
+  "va.x": {
+   "tex": "x",
+   "space": "hbm",
+   "desc": "要做 AllReduce 的张量（本卡显存，BF16）",
+   "type": "torch.Tensor",
+   "shape": "[rows, hidden]",
+   "code": "inp"
+  },
+  "va.n": {
+   "tex": "n",
+   "space": "host",
+   "desc": "x 的字节数",
+   "type": "int",
+   "shape": "B",
+   "code": "nbytes"
+  },
+  "va.A": {
+   "tex": "A",
+   "space": "const",
+   "desc": "one-shot 上限 VLLM_PCIE_ONESHOT_ALLREDUCE_MAX_SIZE（vLLM 默认 84KB，镜像设 96KB = 98,304 B）",
+   "type": "int",
+   "shape": "B",
+   "code": "allreduce_max_bytes"
+  },
+  "va.R": {
+   "tex": "R",
+   "space": "const",
+   "desc": "融合 add+RMSNorm 上限 VLLM_PCIE_ONESHOT_FUSED_ADD_RMS_NORM_MAX_SIZE（镜像 96KB）",
+   "type": "int",
+   "shape": "B",
+   "code": "fused_max_bytes"
+  },
+  "va.D": {
+   "tex": "D",
+   "space": "const",
+   "desc": "DMA 下限 VLLM_PCIE_DMA_MIN_BYTES（6MB = 6 MiB）",
+   "type": "int",
+   "shape": "B",
+   "code": "_dma.min_bytes"
+  },
+  "va.P": {
+   "tex": "\\mathcal P",
+   "space": "host",
+   "desc": "准备期登记过的计划：(操作, 形状, dtype, 步长, 范数权重) → plan",
+   "type": "dict",
+   "code": "_plan_index"
+  },
+  "RouteInvocation": {
+   "desc": "按声明的元数据选路",
+   "at": "vllm/distributed/device_communicators/b12x_pcie_all_reduce.py::B12xPcieAllReduce._route_invocation"
+  },
+  "ShouldCustomAr": {
+   "desc": "运行期判断这次调用走不走 B12X",
+   "at": "vllm/distributed/device_communicators/b12x_pcie_all_reduce.py::B12xPcieAllReduce.should_custom_ar"
+  },
+  "OneShot": {
+   "desc": "B12X one-shot 运行时（池 → 通道 → kernel）",
+   "code": "PCIeAllReduce.all_reduce",
+   "at": "b12x/comm/pcie/pcie_allreduce.py::PCIeAllReduce.all_reduce"
+  },
+  "NextBackend": {
+   "tex": "",
+   "space": "proc",
+   "desc": "CudaCommunicator 的下一个后端（通常 NCCL）"
+  },
+  "os.x": {
+   "tex": "x",
+   "space": "hbm",
+   "desc": "本端输入（这一层的部分和）",
+   "type": "bf16*",
+   "shape": "P 个 16 B pack",
+   "code": "input_ptr"
+  },
+  "os.y": {
+   "tex": "y",
+   "space": "hbm",
+   "desc": "本端输出（四卡之和）",
+   "type": "bf16*",
+   "shape": "P 个 16 B pack",
+   "code": "output_ptr"
+  },
+  "os.E": {
+   "tex": "E",
+   "space": "hbm",
+   "desc": "eager 暂存槽：上标 (j) 是 rank j 那块 IPC 板里的槽，j ≠ i 时经 PCIe 访问",
+   "type": "bf16*",
+   "shape": "96 KiB",
+   "code": "peer_ptrs[j]"
+  },
+  "os.k": {
+   "tex": "k",
+   "space": "sgpr",
+   "desc": "这次调用用的槽号（0/1 交替）",
+   "type": "u32",
+   "code": "slot"
+  },
+  "os.P": {
+   "tex": "P",
+   "space": "sgpr",
+   "desc": "16 B pack 数 = 字节数 / 16",
+   "type": "i32",
+   "code": "size_packs"
+  },
+  "os.G": {
+   "tex": "G",
+   "space": "sgpr",
+   "desc": "CTA 数（≤ 8）",
+   "type": "i32",
+   "code": "gdim"
+  },
+  "os.T": {
+   "tex": "T",
+   "space": "const",
+   "desc": "每 CTA 线程数（默认 256）",
+   "type": "int",
+   "code": "self._threads"
+  },
+  "os.N": {
+   "tex": "N",
+   "space": "const",
+   "desc": "world size（TP4 时 4）",
+   "type": "int",
+   "code": "self._world_size"
+  },
+  "os.i": {
+   "tex": "i",
+   "space": "const",
+   "desc": "本 rank（编译期常量）",
+   "type": "int",
+   "code": "self._rank"
+  },
+  "os.q": {
+   "tex": "q",
+   "space": "vgpr",
+   "desc": "这个线程处理的 pack 号",
+   "type": "i32",
+   "code": "index"
+  },
+  "os.acc": {
+   "tex": "a",
+   "space": "vgpr",
+   "desc": "FP32 累加器：一个 pack 的 8 个 BF16 通道",
+   "type": "f32×8",
+   "code": "accumulator"
+  },
+  "Barrier": {
+   "desc": "跨卡屏障：线程 τ < N 与 rank τ 做 ArriveWait，前后 sync_threads",
+   "at": "b12x/comm/pcie/_oneshot_cute.py::_OneshotLaunch._multi_gpu_barrier"
+  },
+  "ArriveWait": {
+   "desc": "一条 lane 的感知交替屏障",
+   "at": "b12x/comm/pcie/_cute_intrinsics.py::pcie_arrive_and_wait"
+  },
+  "EpochArrive": {
+   "desc": "所有 CTA 到达后由最后一个推进 graph epoch",
+   "at": "b12x/comm/pcie/_cute_intrinsics.py::graph_epoch_arrive"
+  },
+  "br.C": {
+   "tex": "C",
+   "space": "hbm",
+   "desc": "本端计数器 [CTA][对端]，每 (CTA, 对端) 一个 u32",
+   "type": "u32",
+   "shape": "[36][16]",
+   "code": "self_counter"
+  },
+  "br.F": {
+   "tex": "F",
+   "space": "hbm",
+   "desc": "标志区：上标 (r) 是 rank r 的信号区；[奇偶][CTA][来源 rank]，每格独占 128 B",
+   "type": "u32",
+   "shape": "[2][36][16]",
+   "code": "peer_slot"
+  },
+  "br.v": {
+   "tex": "v",
+   "space": "vgpr",
+   "desc": "这次屏障的序号",
+   "type": "u32",
+   "code": "val"
+  },
+  "br.p": {
+   "tex": "p",
+   "space": "vgpr",
+   "desc": "奇偶 = v & 1",
+   "type": "u32",
+   "code": "parity"
+  },
+  "lp.L": {
+   "tex": "L",
+   "space": "hbm",
+   "desc": "接收区的行：上标 (r) 是 rank r 那块；每 16 B 负载占 32 B（两行）",
+   "type": "u32×4",
+   "code": "plain_local/peer_slot"
+  },
+  "lp.e": {
+   "tex": "e",
+   "space": "sgpr",
+   "desc": "这一轮的 epoch + 2（0、1 保留给“空”）",
+   "type": "u32",
+   "code": "expected_generation"
+  },
+  "eg.c": {
+   "tex": "c",
+   "space": "hbm",
+   "desc": "压缩后的 token 号（经 tokenizer 归一化表，越界或被屏蔽为 −1）",
+   "type": "int64",
+   "shape": "[T]",
+   "code": "compressed"
+  },
+  "eg.H": {
+   "tex": "H",
+   "space": "hbm",
+   "desc": "行号：每 token 24 个头各一个全局行号",
+   "type": "int64",
+   "shape": "[T, 24]",
+   "code": "hash_ids"
+  },
+  "eg.M": {
+   "tex": "M",
+   "space": "const",
+   "desc": "每层 4 个奇数乘子（按滞后 0–3）",
+   "type": "int64",
+   "shape": "[4]",
+   "code": "multipliers"
+  },
+  "eg.pr": {
+   "tex": "p",
+   "space": "const",
+   "desc": "头 h 的子表大小：一个约 1,600 万的素数，全局不重复",
+   "type": "int64",
+   "shape": "[24]",
+   "code": "primes"
+  },
+  "eg.off": {
+   "tex": "o",
+   "space": "const",
+   "desc": "头 h 子表在本层大表里的起始行（前面各素数之和）",
+   "type": "int64",
+   "shape": "[24]",
+   "code": "offsets"
+  },
+  "eg.W": {
+   "tex": "W",
+   "space": "sysmem",
+   "desc": "本卡那一片权重表：RAM 模式在映射的锁页主机内存里（GPU 每读一次都过 PCIe）",
+   "type": "fp8 e4m3",
+   "shape": "[⌈R/TP⌉, 256]",
+   "code": "weight"
+  },
+  "eg.Sc": {
+   "tex": "\\sigma",
+   "space": "sysmem",
+   "desc": "本卡那一片 E8M0 标度：每 32 个值一个字节",
+   "type": "uint8",
+   "shape": "[⌈R/TP⌉, 8]",
+   "code": "scales"
+  },
+  "eg.lo": {
+   "tex": "s_0",
+   "space": "const",
+   "desc": "本卡行区间起点 = rank × ⌈R/TP⌉",
+   "type": "int",
+   "code": "START"
+  },
+  "eg.hi": {
+   "tex": "s_1",
+   "space": "const",
+   "desc": "本卡行区间终点（不含）",
+   "type": "int",
+   "code": "END"
+  },
+  "eg.Y": {
+   "tex": "Y",
+   "space": "hbm",
+   "desc": "staged_rows：每 token 24 头 × 256 列 BF16，不属于本卡的头为 0",
+   "type": "bf16",
+   "shape": "[T, 6144]",
+   "code": "out"
+  },
+  "Hash": {
+   "desc": "Triton _hash：n-gram → 行号",
+   "at": "b12x/sequence/engram/_kernels.py::_hash"
+  },
+  "Lookup": {
+   "desc": "Triton _lookup：行号 → BF16 向量",
+   "at": "b12x/sequence/engram/_kernels.py::_lookup"
+  }
+ },
+ "tv_layouts": {}
+}

@@ -1,0 +1,778 @@
+{
+ "mod_doc": "gfx1250 的持久 MLA decode stage-1（页大小 1、FP8）：TDM gather 进每 wave 5 槽的环，QK、softmax 与上一 tile 的 PV 交织。",
+ "func_docs": {
+  "kv_row_offset": {
+   "summary": "把 KV 行内的数据字节偏移换成 LDS 中带填充的偏移（每 64 B 数据后有 16 B 填充）。",
+   "params": {
+    "data_offset": "行内数据字节偏移（编译期 int）"
+   },
+   "ret": "int：LDS 行内字节偏移",
+   "helper": true
+  },
+  "_softmax_group": {
+   "summary": "一个 16 行组的 online softmax 生成器（多个 yield 点）：按 valid_count 掩码；4 个 n-tile 求行 max 后用 permlanex16 合并两半 lane；惰性重缩放（新 max 比旧 max 大 8·ln2 以上才更新）；exp2 求概率并累加半区部分和；最后用 v_cvt_scalef32_pk8_fp8_f32 把每 n-tile 8 个概率压成 2 dword FP8，作为 PV 的 B 操作数。",
+   "params": {
+    "qk_accs": "本组 4 个 n-tile 的 QK 累加器，各 Vector[8×f32]（lane 的列=头，行=lane_half·8+i 的 token）",
+    "running_max": "本组运行最大值（f32，已乘 score_scale 的自然对数域）",
+    "running_sum": "本组运行和（f32，仅本 16-lane 半区的部分和）",
+    "out": "结果列表，函数把结果追加进去"
+   },
+   "ret": "生成器；[new_max, new_sum, alpha, needs_rescale, P 的 8 个 dword] 追加到 out"
+  },
+  "launch_mla_pagesize1_fp8_fp8": {
+   "summary": "@flyc.jit 主机入口：由编译期头数、MTP 长度求 wave 布局与派生常量，断言 265216 B 的动态 LDS 放得下，定义 kernel，并以 grid=(num_cus,1,1)、block=128 启动持久 kernel。",
+   "params": {
+    "softmax_scale": "softmax 缩放系数（f32）",
+    "num_q_heads": "查询头数（编译期，16/32/64/96/128）",
+    "max_seqlen_q": "每请求最大查询行数（编译期，MTP，≤4）",
+    "causal": "是否因果掩码（编译期 0/1）",
+    "cp_round_robin": "KV token 是否按轮转分布在各 CP rank 上（编译期 0/1）",
+    "write_final_lse": "未切分 item 是否也写最终 LSE（编译期 0/1）",
+    "num_cus": "grid 大小 = worker 数 = work_indptr 长度减 1（编译期）",
+    "lds_size": "每 WG 可用 LDS 字节数（编译期，只用于断言 265216 B 放得下）",
+    "stream": "启动所用的流"
+   }
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel": {
+   "summary": "持久 MLA decode stage-1 kernel（128 线程 = 4 个 wave32）：一个 WG 依次处理 work_indptr 分给它的 work item（一个请求的 1..4 个查询行 × 一段 KV）；4 个 wave 各用 TDM gather 把每个 64-token tile 的 1/4 搬进 LDS 环，各自对自己的 16 或 32 个头行做 QK、online softmax、PV，最后输出 fp32 部分 O 与 LSE（split-KV）或 bf16 最终 O。",
+   "params": {
+    "softmax_scale": "softmax 缩放系数（f32）"
+   },
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel._lds_b128": {
+   "summary": "在 LDS 基址加 byte_offset 处建 4×i32、16 B 对齐的视图，供 b128 读写。",
+   "params": {
+    "byte_offset": "LDS 字节偏移"
+   },
+   "ret": "LDS 视图",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.lds_load_b128": {
+   "summary": "从 LDS 偏移处读 16 B（ds_load_b128）到寄存器。",
+   "params": {
+    "byte_offset": "LDS 字节偏移（16 B 对齐）"
+   },
+   "ret": "Vector[4×i32]",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.lds_address": {
+   "summary": "把 LDS 基址加字节偏移转成 i8 型 LDS 指针（32 位地址），供 add_offset 与 ds_load_tr8_b64 使用。",
+   "params": {
+    "byte_offset": "LDS 字节偏移（可为运行时值）"
+   },
+   "ret": "LDS 指针",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.lds_load_b128_at": {
+   "summary": "从给定的 LDS 指针 base 加编译期偏移读 16 B（ds_load_b128，偏移可进立即数）。",
+   "params": {
+    "base": "LDS 指针（如 K 行基址）",
+    "byte_offset": "相对 base 的字节偏移（编译期）"
+   },
+   "ret": "Vector[4×i32]",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.lds_store_b128": {
+   "summary": "把 4 个 dword 写到 LDS 偏移处（ds_store_b128），epilogue 暂存输出时用。",
+   "params": {
+    "byte_offset": "LDS 字节偏移",
+    "data": "Vector[4×i32]"
+   },
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.when_computing": {
+   "summary": "若有只 gather 的 wave（96 头），把条件与 owns_head_row 相与；所有 wave 都计算时原样返回。",
+   "params": {
+    "condition": "原条件（fx 布尔）"
+   },
+   "ret": "布尔（fx 值）",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.output_chunk_base": {
+   "summary": "epilogue 三块暂存区的 LDS 基址：chunk 0 = 本 wave 段中最后一个 tile 的槽，chunk 2 = 其前一个槽，chunk 1 = KV 环之后的专用尾区（每 wave 8704 B）。",
+   "params": {
+    "chunk": "暂存块号 0/1/2（编译期）",
+    "last_slot": "最后一个 tile 的环槽"
+   },
+   "ret": "LDS 字节偏移",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.kv_quarter_base": {
+   "summary": "本 wave 在 QK 第 step 个 n-tile 读的 1/4 tile 的 LDS 基址：段号 = wave_id XOR step，槽号 = raw_slot；step 0 正是本 wave 自己 gather 的那一段。",
+   "params": {
+    "raw_slot": "环槽 0..4"
+   },
+   "ret": "LDS 字节偏移",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.kv_quarter_token_base": {
+   "summary": "第 step 个 n-tile 在 64-token tile 内的起始 token：(wave_id XOR step)×16，用于掩码计算。",
+   "ret": "fx.Int32",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.load_page_indices": {
+   "summary": "用标量 buffer load 一次读本 wave 负责的 16 个 token 的页号（16 dword 进 SGPR）；越界部分由 num_records 返回 0。",
+   "params": {
+    "tile_start": "tile 起始 token（KV 页表坐标）"
+   },
+   "ret": "(wave_token_start, Vector[16×i32] 页号)",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.build_kv_tile_descriptors": {
+   "summary": "为本 wave 的 16 行构造 2 个 TDM gather 描述符（每个 8 行、32 位索引）：超出 kv_end 的行把索引换成 num_pages 让硬件丢弃；行宽 576 B，LDS 每 64 B 插 16 B 填充，目的地为本 wave 段的 raw_slot 槽；group1 直接复用循环外的模板。",
+   "params": {
+    "page_indices": "(wave_token_start, 16 个页号)",
+    "kv_end": "有效行上界（token 坐标），之后的行被丢弃",
+    "raw_slot": "目标环槽"
+   },
+   "ret": "list[TDMGatherDescriptor]（2 个）"
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.issue_prepared_kv_tile": {
+   "summary": "在两个 sched_barrier 之间连续发出 tensor_load_to_lds（gather 模式），每个 tile 每 wave 2 条。",
+   "params": {
+    "descriptors": "TDMGatherDescriptor 列表"
+   },
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.wait_kv_tile": {
+   "summary": "s_wait_tensorcnt(4)：最多留 2 个 tile（4 条 TDM）在途，即最老的那个 tile 本 wave 的 1/4 已落地。",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.ring_slot_add": {
+   "summary": "环槽加法 (slot+step) 取模 5（step ≤ 5），用 _min_u32 代替除法。",
+   "params": {
+    "slot": "当前环槽 0..4",
+    "step": "前进步数（≤5）"
+   },
+   "ret": "fx.Int32",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.k_tile_base": {
+   "summary": "本 lane 读 K 的 LDS 地址：第 n_tile 个 16-token 子块（段 wave XOR n_tile）中第 lane%16 行（token），再加 lane_half×16 B。",
+   "params": {
+    "n_tile": "n-tile 序号 0..3（编译期）"
+   },
+   "ret": "LDS 指针",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.k_tile_bases": {
+   "summary": "4 个 n-tile 的 K 行基址列表。",
+   "ret": "list[LDS 指针]（4 个）",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.v_tile_bases": {
+   "summary": "PV 读 V 的 4 个 LDS 基址（每个 16-token 子块一个）：lane 指向第 (lane/8)·4 + lane%4 行、列偏移 0 或 8 B，正是 ds_load_tr8_b64 转置读取要求的地址模式。",
+   "params": {
+    "raw_slot": "V 所在 tile 的环槽（上一 tile）"
+   },
+   "ret": "list[LDS 指针]（4 个）",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.load_k_tile": {
+   "summary": "读一个 16-token K 子块中本 lane 的份额：NoPE 4 段 × 4 次 ds_load_b128，加 RoPE 2 次，共 18 次；偏移经 kv_row_offset 跳过填充。",
+   "params": {
+    "k_bases": "各 n-tile 的 K 行基址",
+    "n_tile": "要读的 n-tile 序号（编译期）"
+   },
+   "ret": "(nope_groups：4×4 个 Vector[4×i32]，rope_chunks：2 个)",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.load_first_k": {
+   "summary": "读第 0 个 n-tile（本 wave 自己 gather 的 1/4）的 K，展平为 18 个 Vector[4×i32]，作为循环状态跨 tile 携带。",
+   "params": {
+    "raw_slot": "下一 tile 的环槽"
+   },
+   "ret": "list：18 个 Vector[4×i32]",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.unflatten_k": {
+   "summary": "把展平的 18 个 K 块还原成 (nope_groups, rope_chunks)。",
+   "params": {
+    "flat": "展平的 18 个 K 块"
+   },
+   "ret": "(nope_groups, rope_chunks)",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.load_v_operand": {
+   "summary": "为本 wave 第 d_tile 个 16 维输出列块读 V：对 4 个 16-token 子块各发一条 ds_load_tr8_b64（8 B 转置读），拼成 8 dword 的 V 转置操作数（16 维 × 64 token）。",
+   "params": {
+    "v_bases": "4 个 V 基址（v_tile_bases）",
+    "d_tile": "本 wave 内的输出列块序号（编译期）"
+   },
+   "ret": "Vector[8×i32]",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.stage_v": {
+   "summary": "load_v_operand 的别名，表示提前发出某个 d-tile 的 V 读取。",
+   "params": {
+    "d_tile": "输出列块序号（编译期）"
+   },
+   "ret": "Vector[8×i32]",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.stage_first_v_batch": {
+   "summary": "提前发出前 pv_load_depth 个 d-tile 的 V 读取。",
+   "ret": "dict：d_tile 对应 V 操作数",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.accumulate_pending_pv": {
+   "summary": "用上一 tile 的 FP8 概率 P 与其 V 累加输出：每个 d-tile 发 G 条 v_wmma 16x16x64 fp8（O 转置 += V 转置 · P）；V 以 pv_load_depth 为深度预读并用精确的 s_wait_dscnt 等待；交织模式下每条 WMMA 后推进当前 tile 的 softmax 一步，并在适当位置读下一 tile 的首个 K（tail）、在 V 读完后发 barrier signal（after_reads）。",
+   "params": {
+    "v_bases": "上一 tile 环槽中的 4 个 V 基址",
+    "probability_words": "每组 8 dword 的 FP8 概率（上一 tile 的 P）",
+    "running_outs": "G×d-tile 个 Vector[8×f32] 输出累加器",
+    "interleaved": "要穿插推进的 softmax 生成器，或 None",
+    "staged": "QK 尾部已预读的首批 V，或 None",
+    "tail": "PV 期间或之后执行的回调（读下一 tile 首个 K）",
+    "after_reads": "tail 的 LDS 读之后调用的回调（barrier signal）"
+   },
+   "ret": "更新后的输出累加器列表；有 tail 时为 (outs, tail 结果)",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.qk_schedule": {
+   "summary": "给 QK 段放 sched_group_barrier 提示：每个 n-tile 5 个 WMMA 槽，每槽后穿插 QK_DS_READ_SCHEDULE 个下一 n-tile 的 ds 读；最后一个 n-tile 改为穿插 last_reads 个（V 预读）；G=2 时另一组的 WMMA 紧随其后。",
+   "params": {
+    "n_tiles": "要排的 n-tile 序号序列",
+    "last_reads": "最后一个 n-tile 要穿插的额外 LDS 读数",
+    "reads_first": "为真时先排全部 18 个读再排 WMMA"
+   },
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.compute_qk": {
+   "summary": "算一个 64-token tile 的 QK：每个 16-token n-tile 先发下一 n-tile 的 K 读取，再做 4 段 NoPE（v_wmma 16x16x128 fp8）和 1 段 RoPE（16x16x64）累加到每组 8×f32；第 0 个 n-tile 用携带的 first_k（本 wave 自己的 1/4，无须等 barrier），读远端 1/4 之前调 before_remote（barrier wait），第 0 个 n-tile 后调 after_first（发生产者 TDM），最后一个 n-tile 处调 last_reads 预读 V。",
+   "params": {
+    "raw_slot": "本 tile 的环槽",
+    "q_nope_operands": "G×4 个 Q NoPE 操作数（各 16 dword）",
+    "q_rope_operands": "G 个 Q RoPE 操作数（各 8 dword）",
+    "before_remote": "读其他 wave 段之前的回调（barrier wait）",
+    "after_first": "第 0 个 n-tile 之后的回调（发生产者 TDM）",
+    "last_reads": "(读数, 回调)：最后一个 n-tile 处代替 K 预读的 V 预读",
+    "first_k": "携带的第 0 个 n-tile 的 K（18 块），或 None"
+   },
+   "ret": "每组 4 个 Vector[8×f32]；有 last_reads 时再附带其结果",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.pack_state": {
+   "summary": "把循环状态展平成列表（max、sum、输出累加器、P、页号、环槽、首个 K），作为 FlyDSL 动态循环的携带值。",
+   "params": {
+    "maxes": "每组运行 max",
+    "sums": "每组运行和",
+    "outs": "输出累加器列表",
+    "p_words": "待做 PV 的 FP8 概率",
+    "page_indices": "(起始 token, 页号向量)",
+    "raw_slot": "下一 tile 的环槽",
+    "first_k": "下一 tile 第 0 个 n-tile 的 K"
+   },
+   "ret": "list",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.unpack_state": {
+   "summary": "pack_state 的逆过程，把展平列表还原成带类型的值。",
+   "params": {
+    "state": "展平的状态列表"
+   },
+   "ret": "(maxes, sums, outs, p_words, page_indices, raw_slot, first_k)",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.compute_tile_state": {
+   "summary": "一个 KV tile 的计算全过程：compute_qk（内含 barrier wait、发生产者 TDM、预读上一 tile 的 V）→ 算 valid_count → 非首 tile 时把上一 tile 的 PV 与本 tile 的 softmax 交织执行，结尾读下一 tile 首个 K 并 signal；首 tile 只跑 softmax → 若有 lane 更新了 max，所有输出累加器乘 alpha。",
+   "params": {
+    "kv_start": "item 起始 token（判断是否首 tile）",
+    "attention_end": "本 wave 查询行可见的 KV 上界",
+    "raw_slot": "本 tile 的环槽",
+    "pending_raw_slot": "上一 tile 的环槽（其 V 尚待 PV）",
+    "running_max": "每组运行 max",
+    "running_sum": "每组运行和",
+    "running_outs": "输出累加器",
+    "pending_p": "上一 tile 的 FP8 概率",
+    "mask_bounds": "是否掩码（编译期）",
+    "first_k": "本 tile 第 0 个 n-tile 的 K",
+    "next_first_k": "回调：等 TDM 后读下一 tile 首个 K",
+    "signal_next": "回调：s_barrier_signal",
+    "before_remote": "回调：s_barrier_wait",
+    "after_first": "回调：发生产者 TDM",
+    "anchor": "回调：等待下一批页号"
+   },
+   "ret": "(maxes, sums, outs, p_words, new_first_k)",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.compute_tile_state.softmax": {
+   "summary": "生成本 tile 的多组 softmax 生成器（_softmax_all），结果写入 out。",
+   "params": {
+    "out": "结果列表"
+   },
+   "ret": "生成器",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.process_tile": {
+   "summary": "流水线推进一拍：解包状态，算出生产者槽（raw_slot+3）、上一 tile 槽（raw_slot+4）与下一槽；生产者 tile（3 个 tile 之后）在 item 内、或已流入下一 item 时正常 gather，否则 0 行；预读再下一个生产者的页号；计算 wave 走 compute_tile_state，只 gather 的 wave 只做 barrier wait、发 TDM、等本段、signal。",
+   "params": {
+    "kv_start": "item 起始 token",
+    "kv_end": "item KV 上界",
+    "attention_end": "可见 KV 上界",
+    "state": "展平循环状态",
+    "stream": "(next_in_flight, next_offset, next_kv_end)：跨 item 预取信息",
+    "mask_bounds": "本 tile 是否掩码（编译期）",
+    "gather_only": "是否只 gather 的 wave（编译期）"
+   },
+   "ret": "新的展平状态"
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.process_tile.wait_tile_barrier": {
+   "summary": "s_barrier_wait(-1)：等 4 个 wave 都已 signal（各自的 1/4 已落地、旧槽已读完）。",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.process_tile.issue_producer": {
+   "summary": "用携带的页号为生产者 tile 建 2 个描述符并发 TDM gather，目标为 producer_slot。",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.process_tile.wait_next_page_indices": {
+   "summary": "用 _wait_scalars 在此等待下一批页号的标量加载完成。",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.process_tile.signal_next_tile": {
+   "summary": "s_barrier_signal(-1)：宣告本 wave 已读完旧槽、下一 tile 的本段已落地。",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.process_tile.load_next_first_k": {
+   "summary": "等最老的 TDM tile 落地（tensorcnt ≤ 4）后读下一 tile 中本 wave 那 1/4 的首个 K。",
+   "ret": "list：18 个 Vector[4×i32]",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.process_tile.pack_computed": {
+   "summary": "把 compute_tile_state 的结果与下一批页号、下一环槽一起打包成状态。",
+   "params": {
+    "tile_state": "(maxes, sums, outs, p_words, new_first_k)"
+   },
+   "ret": "展平状态",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.run_tiles": {
+   "summary": "跑一个 item 的所有 tile：除最后一个外用动态 range 循环（是否掩码取决于 mask_every_tile），最后一个 tile 总是带掩码单独处理。",
+   "params": {
+    "state": "初始展平状态",
+    "tiles": "(kv_start, kv_end, full_tile_end, last_tile_start, has_tokens, attention_end, Q 操作数, stream)",
+    "gather_only": "是否只 gather（编译期）"
+   },
+   "ret": "最终的展平状态",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.load_work_info": {
+   "summary": "用两次 4-dword 标量 buffer load 读 work_info_set 的一行（8 个 i32）。",
+   "params": {
+    "work_idx": "work item 序号"
+   },
+   "ret": "2 个 Vector[4×i32]",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.work_field": {
+   "summary": "取 work item 的第 field 个 i32：0 batch、1 partial_qo_loc、2 qo_start、3 qo_end、4 kv_start、5 kv_end、6 kv_offset。",
+   "params": {
+    "work_info": "load_work_info 的结果",
+    "field": "字段号 0..7（编译期）"
+   },
+   "ret": "fx.Int32",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.prologue_kv_range": {
+   "summary": "返回 item 的 (kv_start, kv_end)；没有 item 时区间为空，序幕不搬任何行。",
+   "params": {
+    "has_item": "是否真有该 item"
+   },
+   "ret": "(kv_start, kv_end)",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.load_prologue_page_indices": {
+   "summary": "为序幕的 3 个 tile 预读本 wave 的页号（超出 kv_end 的 tile 改读 kv_start 处，行数由 kv_end 再截）。",
+   "params": {
+    "kv_start": "item KV 起点",
+    "kv_end": "item KV 终点"
+   },
+   "ret": "3 个 (wave_token_start, 页号向量)",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.load_q": {
+   "summary": "读 work item 中本 wave 的 Q：G 组 × 16 头，每个 lane（头 = lane%16，半区 = lane/16）用 buffer_load_dwordx4 读 18 段 16 B，拼成 4 个 16 dword 的 NoPE 操作数与 1 个 8 dword 的 RoPE 操作数；q_pos 越界时读位置 0。",
+   "params": {
+    "work_info": "work item 行（取 qo_start、qo_end）"
+   },
+   "ret": "展平列表：G×4 个 NoPE + G 个 RoPE",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.load_q.q_load_b128": {
+   "summary": "从 Q 的 buffer 资源读 16 B（lane 偏移 + dword）。",
+   "params": {
+    "dword": "相对头组起点的 dword 偏移"
+   },
+   "ret": "Vector[4×i32]",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.split_q": {
+   "summary": "把展平的 Q 放入 rmem 寄存器张量，作为 WMMA 的 B 操作数，整个 item 常驻。",
+   "params": {
+    "q_operands": "load_q 的展平结果"
+   },
+   "ret": "(nope[G][4], rope[G])",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.start_item": {
+   "summary": "启动一个 item：首次调用时预读 3 个 tile 的页号、发 tile 0 的 TDM、读 Q、再发 tile 1 与 2；之后调用时 Q 已预取，仅在 issue_tiles 为真（下一 item 没被流式预取）时补发 3 个序幕 tile。",
+   "params": {
+    "kv_start": "KV 起点",
+    "kv_end": "KV 终点",
+    "start_slot": "item 首个 tile 的环槽",
+    "issue_tiles": "是否发 3 个序幕 tile",
+    "q_operands": "已预取的 Q；None 表示首次调用"
+   },
+   "ret": "Q 操作数（展平列表）",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.start_item.issue_prologue": {
+   "summary": "为指定的序幕 tile 建描述符并发 TDM，目标槽为 start_slot+tile。",
+   "params": {
+    "page_indices": "序幕 tile 的页号列表",
+    "tiles": "要发的序幕 tile 序号"
+   },
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.tiles_of": {
+   "summary": "token 数对应的 64-token tile 数（向上取整，0 个 token 为 0）。",
+   "params": {
+    "tokens": "token 数"
+   },
+   "ret": "fx.Int32",
+   "helper": true
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.write_output": {
+   "summary": "输出 epilogue：累加器乘 scale（1/sum×kv_descale）后按 pass（fp32 每 pass 64 列，bf16 128 列）写进 LDS 的三块轮转暂存区（每行补 16 B），s_wait_dscnt(0) 后每个 wave 发一条 TDM TensorStore 把 (wave_rows × pass_cols) 写回全局；无效 wave 的行数为 0。",
+   "params": {
+    "as_bf16": "为真写 bf16 最终输出，否则写 fp32 部分输出（编译期）",
+    "ptr_out": "输出指针",
+    "tile_base": "该 item 输出首行的元素偏移（i64）",
+    "store_valid": "本 wave 是否写出",
+    "last_slot": "最后一个 tile 的环槽（决定暂存块位置）",
+    "output_accs": "输出累加器（G×d-tile 个 Vector[8×f32]）",
+    "scales": "每组输出缩放 1/sum×kv_descale"
+   }
+  },
+  "launch_mla_pagesize1_fp8_fp8.kernel.write_lse": {
+   "summary": "dv_wave 为 0 的 wave 中低半区 16 个 lane 各写一个头的 LSE 到 ptr_dst[(row_base+q_pos)×头数 + 头]。",
+   "params": {
+    "ptr_dst": "LSE 输出指针",
+    "row_base": "输出行基（partial_qo_loc 或 qo_start）",
+    "q_valid": "本 wave 的查询位置是否有效",
+    "values": "每组 LSE 值"
+   },
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 69,
+   "needle": "QK_DS_READ_SCHEDULE = (4, 4, 4, 3, 3)",
+   "title": "读穿插表",
+   "body": "下一 n-tile 的 18 次 ds_load_b128 分散到本 n-tile 的 5 个 WMMA 之后，读延迟被矩阵运算掩盖。"
+  },
+  {
+   "line": 91,
+   "needle": "KV_ROW_STRIDE = QK_HEAD_DIM + KV_PAD_AMOUNT",
+   "title": "720 B 行距",
+   "body": "TDM 写 LDS 时每 64 B 插 16 B 填充，一个 576 B 的 token 行占 720 B；16 个 lane 同时按行读 16 B 时错开 bank。"
+  },
+  {
+   "line": 203,
+   "needle": "rocdl.cvt_scalef32_pk8_fp8_f32(",
+   "title": "pk8 转 FP8",
+   "body": "一条 v_cvt_scalef32_pk8_fp8_f32 把 8 个 f32 概率（scale 1.0）转成 8 个 e4m3，正好 2 个 dword；惰性重缩放保证 p 不超过 256。"
+  },
+  {
+   "line": 420,
+   "needle": "wave_id ^ const_expr(step)",
+   "title": "XOR 轮转读段",
+   "body": "第 step 个 n-tile 读段 wave XOR step：step 0 是本 wave 自己 gather 的段（只需等自己的 tensorcnt），其余三段要等 barrier。"
+  },
+  {
+   "line": 480,
+   "needle": "is_valid.select(wave_page_indices[row], num_pages)",
+   "title": "越界行丢弃",
+   "body": "超出 kv_end 的行索引换成 num_pages；描述符的 tensor_dim1 就是 num_pages，硬件丢弃这些行，不读也不写 LDS。"
+  },
+  {
+   "line": 599,
+   "needle": "rocdl.ds_load_tr8_b64(",
+   "title": "转置读 V",
+   "body": "ds_load_tr8_b64 按 8 bit 元素转置读取：LDS 中按 token 行存放的 V，读出后每 lane 持有某一输出维的 8 个 token，直接构成 WMMA 的 V 转置操作数。"
+  },
+  {
+   "line": 1359,
+   "needle": "tdm_ops.tensor_wait(1)",
+   "title": "只留尾区 store",
+   "body": "上个 item 已流式预取本 item 时，等到 TDM 只剩 1 条在途：即最后一个输出 store（位于尾区 chunk 1），复用 KV 槽的 chunk 0/2 已写完，可被新生产者覆盖。"
+  },
+  {
+   "line": 1408,
+   "needle": "running_sum = [s + _xor16_f32(s) for s in running_sum]",
+   "title": "延迟合并行和",
+   "body": "KV 循环中行和只在 16-lane 半区内累加，到 item 结束才用一次 permlanex16 合并两半。"
+  },
+  {
+   "line": 1450,
+   "needle": "chunk = (1, 0, 2)[(passes - 1 - out_pass) % 3]",
+   "title": "三块轮转",
+   "body": "输出 pass 在三块暂存区间轮转，并让最后一个 pass 落在尾区 chunk 1，保证留在途中的那条 store 不占 KV 槽。"
+  },
+  {
+   "line": 1520,
+   "needle": "fx.rocdl.cdna5.make_tiled_tdm_atom(",
+   "title": "TDM 写回",
+   "body": "每个 wave 一条 TensorStore（num_warps=1）：LDS 中带填充的 (wave_rows × row_elems) 块，按全局行距 512 写出 pass_cols 列，填充列不落地。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    125,
+    152
+   ],
+   "title": "惰性重缩放",
+   "html": "<p>每 lane 先对自己 8 个 token × 4 个 n-tile 求 max，再用 <code>_xor16_f32</code> 与另一半区合并成整行（整头）max。只有 tile max 超过运行 max 加 8·ln2 时才更新 max 并得到 alpha 小于 1；否则 alpha = exp2(0) = 1，概率最多 2^8 = 256，仍在 e4m3 范围内，省掉大多数 tile 的输出重缩放。</p>"
+  },
+  {
+   "lines": [
+    468,
+    516
+   ],
+   "title": "TDM gather 搬 KV",
+   "html": "<p>页大小 1：每个 token 一页，页号就是 KV 缓存的行号。每个 wave 每 tile 负责 16 行，拆成 2 个 gather 描述符（group2/3 各放 4 个 32 位行索引），目的地是本 wave 段的 <code>raw_slot</code> 槽；行宽 576 B，硬件按 pad 64/16 写出 720 B 行距。group1 对所有描述符相同，直接取循环外模板；<code>wait_kv_tile</code> 用 <code>s_wait_tensorcnt(4)</code> 只等最老的 tile。</p>"
+  },
+  {
+   "lines": [
+    642,
+    688
+   ],
+   "title": "PV 与 softmax 交织",
+   "html": "<p>每个 d-tile：在批次边界预读下一批 8 个 d-tile 的 V（各 4 条 <code>ds_load_tr8_b64</code>），用 <code>s_wait_dscnt</code> 只等当前 d-tile 的 4 条读，然后对 G 组各发一条 16x16x64 fp8 WMMA（<code>O += V·P</code>）。每条 WMMA 后夹在 <code>sched_barrier</code> 之间推进一步本 tile 的 softmax；最后一批开始时（批数为偶数时）插入下一 tile 首个 K 的读取，并在 V 读完后 signal。</p>"
+  },
+  {
+   "lines": [
+    747,
+    800
+   ],
+   "title": "QK n-tile 循环",
+   "html": "<p>对 4 个 16-token n-tile：先发下一 n-tile 的 18 次 K 读（最后一个 n-tile 改为预读上一 tile 的首批 V），清零累加器，NoPE 4 段每段等到对应 4 个 b128 读完（<code>s_wait_dscnt</code> 计数精确到块）再发 G 条 16x16x128 WMMA，RoPE 段发 16x16x64。第 0 个 n-tile 之后执行 <code>after_first</code>：发生产者 tile 的 TDM gather。</p>"
+  },
+  {
+   "lines": [
+    987,
+    1003
+   ],
+   "title": "生产者与环槽",
+   "html": "<p>tile i 占槽 raw_slot：<code>pending_raw_slot</code> = raw+4（tile i−1，PV 还要读它的 V），<code>producer_slot</code> = raw+3（发往 tile i+3，覆盖已用完的 tile i−2）。生产者 tile 超出本 item 时，若 <code>next_in_flight</code> 则用 <code>next_offset</code> 映射到下一 item 的 KV 坐标继续搬，否则行数为 0（空 gather 仍占计数）。同时预读再下一个生产者的页号。</p>"
+  },
+  {
+   "lines": [
+    1336,
+    1371
+   ],
+   "title": "跨 item 流式预取与开局",
+   "html": "<p>本 item 与下一 item 都至少 3 个 tile 时，本 item 最后 3 个 tile 的生产者直接搬下一 item 的前 3 个 tile，item 之间无序幕气泡。开局：如果已被预取，先 <code>tensor_wait(1)</code> 让复用 KV 槽的输出 store 完成；再等首个 tile 本段落地、<code>s_barrier_signal</code>，并以 max=−inf、sum=0、输出 0、首个 K 组成初始状态。</p>"
+  }
+ ],
+ "vars": {
+  "QK_TILE_DS_OPS": [
+   "int",
+   "",
+   "一个 16-token K 子块每 lane 的 ds_load_b128 次数 18（NoPE 16 + RoPE 2）"
+  ],
+  "QK_DS_READ_SCHEDULE": [
+   "tuple",
+   "5 项",
+   "每个 WMMA 槽后穿插的下一 n-tile K 读取数 (4,4,4,3,3)，合计 18"
+  ],
+  "PV_LOAD_DEPTH": [
+   "int",
+   "",
+   "V 预读深度 8 个 d-tile"
+  ],
+  "KV_TILE_TOKENS": [
+   "int",
+   "",
+   "一个 KV tile 64 个 token（页大小 1 即 64 页）"
+  ],
+  "KV_N_TILES": [
+   "int",
+   "",
+   "每 tile 4 个 16-token n-tile"
+  ],
+  "KV_QUARTER_TOKENS": [
+   "int",
+   "",
+   "每个 wave gather 的 1/4 tile = 16 token"
+  ],
+  "TDM_OPS_PER_TILE": [
+   "int",
+   "",
+   "每 tile 每 wave 2 条 TDM gather（每条 8 行）"
+  ],
+  "PACKED_PROB_WORDS": [
+   "int",
+   "",
+   "每 lane 的 FP8 概率 8 dword = 32 个 fp8（64 token × 16 头 / 32 lane）"
+  ],
+  "KV_RING_STAGES": [
+   "int",
+   "",
+   "KV 环 5 槽：上一 tile、当前、2 个在途、1 个新发"
+  ],
+  "KV_ROW_STRIDE": [
+   "int",
+   "",
+   "LDS 中一个 token 行 720 B（576 + 9×16 填充）"
+  ],
+  "KV_QUARTER_SLOT_BYTES": [
+   "int",
+   "",
+   "一个槽中一个 wave 的 1/4 tile：16×720 = 11520 B"
+  ],
+  "KV_SEGMENT_BYTES": [
+   "int",
+   "",
+   "一个 wave 的段：5 槽 × 11520 = 57600 B"
+  ],
+  "KV_RING_BYTES": [
+   "int",
+   "",
+   "4 段 KV 环共 230400 B"
+  ],
+  "KV_PROLOGUE_TILES": [
+   "int",
+   "",
+   "预取深度：生产者领先 3 个 tile"
+  ],
+  "OUTPUT_CHUNK_BYTES": [
+   "int",
+   "",
+   "输出暂存块 32 行 × 272 B = 8704 B"
+  ],
+  "OUTPUT_TAIL_END": [
+   "int",
+   "",
+   "动态 LDS 总量 265216 B（环 + 4 个尾区块）"
+  ],
+  "LAZY_RESCALE_THRESHOLD_LOG2": [
+   "float",
+   "",
+   "惰性重缩放阈值：新 max 超过旧 max 8（以 2 为底）才更新"
+  ],
+  "G": [
+   "Constexpr[int]",
+   "",
+   "每 wave 的 16 行组数（1 或 2）"
+  ],
+  "pv_d_tiles_per_wave": [
+   "Constexpr[int]",
+   "",
+   "每 wave 负责的 16 列输出块数 32/dv_waves"
+  ],
+  "mask_every_tile": [
+   "Constexpr[bool]",
+   "",
+   "causal 且（多查询行或 CP 轮转）时每个 tile 都掩码"
+  ],
+  "score_scale": [
+   "fx.Float32",
+   "",
+   "softmax_scale × q_descale × kv_descale"
+  ],
+  "lds_base": [
+   "LDS 指针",
+   "265216 B",
+   "动态 LDS arena 基址"
+  ],
+  "wave_id": [
+   "fx.Int32（SGPR）",
+   "",
+   "readfirstlane(tid/32)，0..3"
+  ],
+  "lane_half": [
+   "fx.Int32",
+   "",
+   "lane/16：WMMA 累加器行的上下 8 行"
+  ],
+  "head_in_wave": [
+   "fx.Int32",
+   "",
+   "lane%16：组内头号（QK 时也是 K 的 token 行）"
+  ],
+  "dv_wave": [
+   "fx.Int32",
+   "",
+   "本 wave 在输出列方向的序号"
+  ],
+  "q_pos": [
+   "fx.Int32",
+   "",
+   "本 wave 的查询位置（item 内第几行）"
+  ],
+  "head_group": [
+   "fx.Int32",
+   "",
+   "本 wave 首个头组号"
+  ],
+  "owns_head_row": [
+   "fx 布尔或 None",
+   "",
+   "非全员计算时：本 wave 是否计算（96 头时 wave 3 为假）"
+  ],
+  "kv_descriptor_template": [
+   "TDM 描述符",
+   "4 组",
+   "gather 模板，只取其 group1（配置、尺寸、步长、填充）"
+  ],
+  "qk_wmma_k128": [
+   "MMA 原子",
+   "16×16×128",
+   "fp8 WMMA（QK 的 NoPE 段）；qk_wmma_k64 用于 RoPE 段与 PV"
+  ],
+  "qk_accs": [
+   "list[list[Vector[8×f32]]]",
+   "G×4",
+   "每组每 n-tile 的 QK 累加器"
+  ],
+  "running_outs": [
+   "list[Vector[8×f32]]",
+   "G×pv_d_tiles_per_wave",
+   "输出累加器（O 转置，lane 列=头，行=维）"
+  ],
+  "pending_p": [
+   "list[Vector[8×i32]]",
+   "G",
+   "上一 tile 的 FP8 概率，下一 tile 做 PV"
+  ],
+  "producer_slot": [
+   "fx.Int32",
+   "",
+   "本 tile 发 TDM 的目标槽 raw_slot+3"
+  ],
+  "next_in_flight": [
+   "fx 布尔",
+   "",
+   "本 item 末尾的生产者是否直接流入下一 item 的前 3 个 tile"
+  ],
+  "attention_end": [
+   "fx.Int32",
+   "",
+   "本 wave 查询行可见的 KV 上界（causal / CP 截断后）"
+  ],
+  "work_start": [
+   "fx.Int32（SGPR）",
+   "",
+   "本 worker 的首个 work item 序号"
+  ],
+  "last_raw_slot": [
+   "fx.Int32",
+   "",
+   "item 最后一个 tile 的环槽"
+  ]
+ }
+}

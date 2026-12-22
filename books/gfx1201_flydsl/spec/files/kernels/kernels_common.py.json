@@ -1,0 +1,182 @@
+{
+ "mod_doc": "aiter FlyDSL kernel 的公共小工具（各架构共用）：按设备缓存、kernel 命名、原子操作，以及 wave 大小与 FP8 类型的架构判断。",
+ "func_docs": {
+  "ceildiv": {
+   "summary": "向上取整除法，保持 Python int 或 DSL 标量的类型。",
+   "params": {
+    "numer": "被除数",
+    "denom": "除数"
+   },
+   "ret": "商（向上取整）",
+   "helper": true
+  },
+  "per_device_cache": {
+   "summary": "functools.cache 再加上当前设备作为键：编译好的 kernel 装在首次运行它的设备上，多卡进程需要每卡一个启动器。",
+   "params": {
+    "fn": "要缓存的构建函数"
+   },
+   "ret": "被装饰的函数",
+   "helper": true
+  },
+  "per_device_cache.cached": {
+   "summary": "真正的缓存层：键 = (设备, 参数)。",
+   "params": {
+    "device": "设备号",
+    "args": "构建参数",
+    "kwargs": "构建参数"
+   },
+   "ret": "fn 的返回值",
+   "helper": true
+  },
+  "per_device_cache.wrapper": {
+   "summary": "对外的包装：取 torch 当前设备号后查缓存。",
+   "params": {
+    "args": "构建参数",
+    "kwargs": "构建参数"
+   },
+   "ret": "fn 的返回值",
+   "helper": true
+  },
+  "format_kernel_name": {
+   "summary": "把 kernel 名里的 '-' 换成 '_'（负的配置值会产生 '-'，汇编器不认）。",
+   "params": {
+    "name": "kernel 名"
+   },
+   "ret": "str",
+   "helper": true
+  },
+  "kernel_signature": {
+   "summary": "把构建参数拼成 kernel 名后缀（布尔写成 0/1），让每个变体有不同的符号名。",
+   "params": {
+    "params": "名 → 值的构建参数"
+   },
+   "ret": "str",
+   "helper": true
+  },
+  "ord_signed_f32": {
+   "summary": "把 f32 映射成可直接比较的 int32：负数翻转数值位，±0 合一，NaN 排在 +inf 之上（与 torch.topk 一致）。",
+   "ret": "Int32",
+   "helper": true
+  },
+  "uint32_to_int32": {
+   "summary": "把 0..2³²−1 的无符号值换成同位型的有符号 int32。",
+   "params": {
+    "x": "0..2³²−1 的整数"
+   },
+   "ret": "int",
+   "helper": true
+  },
+  "_atomic_rmw_i32": {
+   "summary": "原子读改写的公共部分：memref 迭代器加偏移，调用给定的原子操作。",
+   "params": {
+    "atomic_op": "fx 的原子操作",
+    "val": "操作数"
+   },
+   "ret": "旧值",
+   "helper": true
+  },
+  "atomic_add_i32": {
+   "summary": "int32 原子加，返回旧值。",
+   "params": {
+    "val": "加数"
+   },
+   "ret": "旧值",
+   "helper": true
+  },
+  "atomic_or_i32": {
+   "summary": "int32 原子或，返回旧值。",
+   "params": {
+    "val": "或的位"
+   },
+   "ret": "旧值",
+   "helper": true
+  },
+  "atomic_max_i32": {
+   "summary": "int32 原子取最大值，返回旧值（结果与 lane 服务顺序无关）。",
+   "params": {
+    "val": "比较值"
+   },
+   "ret": "旧值",
+   "helper": true
+  },
+  "pin_i32": {
+   "summary": "用一条空 inline asm 让 value 依赖 deps：由它派生的值不会被提升到 deps 定义之前，减少跨迭代存活与溢出。",
+   "params": {
+    "value": "要固定的值",
+    "deps": "它必须排在其后的值"
+   },
+   "ret": "Int32",
+   "helper": true
+  },
+  "get_warp_size": {
+   "summary": "按架构给出 wave 大小：gfx10 / gfx11 / gfx12（含 gfx1201 与 gfx1250）一律 32，其余（CDNA）64。",
+   "params": {
+    "arch": "架构名（None 时取当前编译目标）"
+   },
+   "ret": "int：32 或 64",
+   "helper": true
+  },
+  "default_f8_type": {
+   "summary": "按架构选 E4M3 类型：gfx95x 与 gfx12x 为 OCP 的 E4M3FN，gfx94x 为 E4M3FNUZ；gfx11（RDNA3）没有 FP8 指令，直接报错。",
+   "ret": "MLIR 类型",
+   "helper": true
+  },
+  "dtype_to_elem_type": {
+   "summary": "dtype 字符串 → MLIR 标量类型（f32 / f16 / bf16）。",
+   "params": {
+    "dtype_str": "'f32' / 'f16' / 'bf16'"
+   },
+   "ret": "类型构造器",
+   "helper": true
+  },
+  "create_llvm_ptr": {
+   "summary": "把整数地址变成给定地址空间的 LLVM 裸指针（原子与 intrinsic 用）。",
+   "params": {
+    "value": "整数地址",
+    "address_space": "1（全局）、3（LDS）或 fx.AddressSpace"
+   },
+   "ret": "LLVM 指针",
+   "helper": true
+  },
+  "stream_ptr_to_async_token": {
+   "summary": "把流指针包成 gpu 方言的 async token（launch 用）。",
+   "params": {
+    "stream_ptr_value": "流指针",
+    "loc": "MLIR 位置",
+    "ip": "插入点"
+   },
+   "ret": "async token",
+   "helper": true
+  },
+  "set_slp_vectorize_once_used": {
+   "summary": "给 JIT 函数设 LLVM 选项 slp-vectorize-once-used（只在当前 FlyDSL 版本有这个选项时设置）。",
+   "params": {
+    "jit_fn": "JIT 函数",
+    "enabled": "选项的值"
+   },
+   "ret": "jit_fn",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 160,
+   "needle": "if arch_l.startswith((\"gfx10\", \"gfx11\", \"gfx12\")):",
+   "title": "RDNA 一律 wave32",
+   "body": "gfx1201（RDNA4）与 gfx1250 都按 wave32 编译；只靠 is_rdna_arch 会把 gfx1250 误判成 wave64。"
+  },
+  {
+   "line": 185,
+   "needle": "if \"gfx95\" in arch or \"gfx12\" in arch:",
+   "title": "OCP E4M3",
+   "body": "gfx12 系列（含 gfx1201）的 FP8 是 OCP 的 E4M3FN，最大 448；MI300 是 FNUZ。"
+  }
+ ],
+ "vars": {
+  "LOG2E": [
+   "float",
+   "1.4427",
+   "log2(e)：exp(x) = exp2(x·log2e)。"
+  ]
+ }
+}

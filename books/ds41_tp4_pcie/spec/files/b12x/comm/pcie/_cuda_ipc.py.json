@@ -1,0 +1,287 @@
+{
+ "mod_doc": "用 ctypes 直接调用进程里已加载的 libcudart：cudaMalloc/Free/Memset/MemcpyAsync 与 CUDA IPC 句柄的导出、打开、关闭。",
+ "func_docs": {
+  "cudaIpcMemHandle_t": {
+   "summary": "CUDA IPC 内存句柄的 ctypes 结构体，内容不透明，代码为它保留 128 字节。本端对自己 cudaMalloc 的缓冲取句柄，以字节形式经 torch.distributed 发给同组各 rank，对端还原成结构体后打开映射。",
+   "ret": "—",
+   "helper": true
+  },
+  "_Function": {
+   "summary": "描述一个要绑定的 cudart 符号：名字、返回类型、参数类型列表。CudaRTLibrary 初始化时据此给 ctypes 函数对象设置 restype / argtypes，保证指针和 size_t 按 64 位传递。",
+   "params": {
+    "name": [
+     "str",
+     "符号名"
+    ],
+    "restype": [
+     "Any",
+     "ctypes 返回类型"
+    ],
+    "argtypes": [
+     "list[Any]",
+     "ctypes 参数类型列表"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "_find_loaded_library": {
+   "summary": "逐行扫描 /proc/self/maps，返回第一条包含 lib_name 的映射行中从第一个斜杠开始的文件路径；进程尚未加载该库时返回 None。用来定位 torch 已经加载的 libcudart。",
+   "params": {
+    "lib_name": "库名片段，如 libcudart"
+   },
+   "ret": "Optional[str]：共享库路径或 None",
+   "helper": true
+  },
+  "CudaRTLibrary": {
+   "summary": "进程内 libcudart 的最小 ctypes 封装，只暴露建立 PCIe P2P 共享缓冲要用的调用：选设备、cudaMalloc / cudaFree / cudaMemset / cudaMemcpyAsync、取 / 打开 / 关闭 IPC 句柄。B12X oneshot 运行时用它分配本端信号区与 eager 暂存 slab、导出句柄、映射对端 slab；非零返回码一律转成 RuntimeError。",
+   "params": {
+    "so_file": [
+     "Optional[str]",
+     "libcudart 路径；None 时从 /proc/self/maps 查找"
+    ]
+   },
+   "ret": "—"
+  },
+  "CudaRTLibrary.__init__": {
+   "summary": "确定 libcudart 路径（默认用进程里已加载的那份，找不到抛 RuntimeError），经类级缓存加载 CDLL，按 _FUNCTIONS 给每个符号设签名，最后取出该路径对应的函数表。",
+   "params": {
+    "so_file": "libcudart 路径；None 时自动查找"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "CudaRTLibrary._check": {
+   "summary": "返回码非 0 时用 cudaGetErrorString 取错误文本并抛 RuntimeError。运行时的共享缓冲建立流程捕获这个异常，再与各 rank 交换失败状态，避免对端卡在句柄交换里。",
+   "params": {
+    "result": "cudart 返回码"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "CudaRTLibrary._void_p": {
+   "summary": "把 Python 整数地址或 c_void_p 统一成 ctypes.c_void_p，供需要指针参数的调用使用。",
+   "ret": "ctypes.c_void_p：同一地址",
+   "helper": true
+  },
+  "CudaRTLibrary.cudaSetDevice": {
+   "summary": "设置调用线程的当前 GPU。运行时在分配共享缓冲之前调用，使 cudaMalloc 和 IPC 句柄都落在本 rank 的 GPU 上。",
+   "params": {
+    "device": "CUDA 设备序号"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "CudaRTLibrary.cudaMalloc": {
+   "summary": "在当前 GPU 上分配 size 字节显存并返回地址。B12X 用它分配要导出 IPC 的 slab（信号区加 eager 暂存槽），这块分配由运行时自己 cudaFree。",
+   "params": {
+    "size": "字节数"
+   },
+   "ret": "int：设备虚拟地址",
+   "helper": true
+  },
+  "CudaRTLibrary.cudaFree": {
+   "summary": "释放 cudaMalloc 得到的本端分配。运行时关闭时先对导入的对端地址调用 cudaIpcCloseMemHandle，再释放本端 slab。",
+   "params": {
+    "ptr": "cudaMalloc 返回的地址"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "CudaRTLibrary.cudaMemset": {
+   "summary": "把从 ptr 起的 count 个字节都设为 value。分配共享缓冲时用 0 填充，信号区的标志和 graph epoch 因此从 0 开始。",
+   "params": {
+    "value": "填充的字节值"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "CudaRTLibrary.cudaMemcpyAsync": {
+   "summary": "在给定流上异步拷贝 count 字节，方向固定为 cudaMemcpyDefault，由统一虚拟地址判断源和目的在哪个设备，对端 IPC 地址也可作为 src / dst。本书收录的源码里没有调用点。",
+   "params": {
+    "dst": "目的地址",
+    "src": "源地址",
+    "stream": "cudaStream_t 的整数值"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "CudaRTLibrary.cudaIpcGetMemHandleBytes": {
+   "summary": "为本端分配取 IPC 句柄，以 bytes（结构体的 128 字节）返回，便于用 torch.distributed 的对象收集发给同组其它 rank。",
+   "params": {
+    "ptr": "本端 cudaMalloc 得到的地址"
+   },
+   "ret": "bytes：句柄字节",
+   "helper": true
+  },
+  "CudaRTLibrary.cudaIpcOpenMemHandleBytes": {
+   "summary": "把对端发来的句柄字节还原成结构体，以 cudaIpcMemLazyEnablePeerAccess 打开，返回对端缓冲在本进程中的设备虚拟地址；长度不对抛 ValueError。GPU MMU 把这个地址翻译到对端 GPU 的 BAR1 窗口：内核对它的 store 成为 PCIe posted 写（MWr），load 成为 non-posted 读（MRd 换 CplD），交换机按地址转发。",
+   "params": {
+    "handle_bytes": "对端 cudaIpcGetMemHandleBytes 的结果"
+   },
+   "ret": "int：对端缓冲在本进程中的设备虚拟地址",
+   "helper": true
+  },
+  "CudaRTLibrary.cudaIpcCloseMemHandle": {
+   "summary": "关闭 cudaIpcOpenMemHandleBytes 映射进来的对端地址。运行时关闭时先对所有导入的对端指针调用它，再 cudaFree 本端 slab。",
+   "params": {
+    "ptr": "打开句柄得到的对端地址"
+   },
+   "ret": "None",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 9,
+   "needle": "import torch  # noqa: F401",
+   "title": "先载入 torch",
+   "body": "导入 torch 让 libcudart 进入进程映射，构造函数才能在 /proc/self/maps 里找到它。"
+  },
+  {
+   "line": 18,
+   "needle": "ctypes.c_byte * 128",
+   "title": "句柄 128 B",
+   "body": "代码按 128 字节保留句柄空间；句柄就以这 128 字节在 rank 之间交换。"
+  },
+  {
+   "line": 29,
+   "needle": "open(\"/proc/self/maps\")",
+   "title": "找已加载的库",
+   "body": "每行是一段内存映射，库文件路径从行内第一个斜杠开始。"
+  },
+  {
+   "line": 69,
+   "needle": "cudaIpcMemHandle_t, ctypes.c_uint",
+   "title": "按值传句柄",
+   "body": "cudaIpcOpenMemHandle 的句柄参数按值传递，第三个参数是打开标志。"
+  },
+  {
+   "line": 121,
+   "needle": "cudaMemcpyDefault = 4",
+   "title": "自动方向",
+   "body": "由统一虚拟地址判断源和目的所在设备，IPC 映射来的对端地址同样适用。"
+  },
+  {
+   "line": 143,
+   "needle": "cudaIpcMemLazyEnablePeerAccess = 1",
+   "title": "按需 peer 访问",
+   "body": "打开时为本 GPU 启用到所属 GPU 的 peer 访问，之后内核可以直接访问这个地址。"
+  },
+  {
+   "line": 147,
+   "needle": "ctypes.byref(ptr), handle",
+   "title": "对端地址",
+   "body": "写回的 ptr 是本进程的设备虚拟地址，MMU 把它映射到对端 GPU 的 BAR1 窗口；对它的 store 是交换机按地址转发的 PCIe MWr。"
+  },
+  {
+   "line": 153,
+   "needle": "funcs[\"cudaIpcCloseMemHandle\"]",
+   "title": "解除映射",
+   "body": "运行时关闭时先对每个导入的对端地址调用它，再 cudaFree 本端 slab。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    38,
+    72
+   ],
+   "title": "cudart 函数签名表",
+   "html": "<p>九个 cudart 入口的 ctypes 签名。<code>cudaIpcGetMemHandle</code> 传结构体指针，由 runtime 写回句柄；<code>cudaIpcOpenMemHandle</code> 的句柄参数按值传递，与 C 原型一致。所有函数返回 <code>cudaError_t</code>，统一交给 <code>_check</code>。</p>"
+  },
+  {
+   "lines": [
+    77,
+    93
+   ],
+   "title": "复用进程内的 libcudart",
+   "html": "<p>不去找 CUDA 安装目录，而是在 <code>/proc/self/maps</code> 里找已映射的 libcudart，也就是 torch 加载的那一份；<code>cudaMalloc</code> 出的缓冲和打开的 IPC 映射因此与 torch 的内核共用同一个 runtime。CDLL 对象和设好签名的函数表缓存在类属性上，所有实例共享。</p>"
+  },
+  {
+   "lines": [
+    139,
+    150
+   ],
+   "title": "打开对端的 IPC 句柄",
+   "html": "<p>先校验长度等于结构体大小（128 B），把字节拷回结构体，再以 <code>cudaIpcMemLazyEnablePeerAccess</code> 打开。返回值是<b>本进程</b>的设备虚拟地址：GPU MMU 把它翻译到对端 GPU 的 BAR1 窗口，内核对它的 store 变成 PCIe MWr（posted 写），交换机按地址转发；load 则是 MRd 换 CplD 的 non-posted 读。</p><p>TP4 默认 pull 路径对这些地址做 <code>ld.global.v4</code> 读取对端暂存数据，屏障标志则是对对端信号区的 <code>.sys</code> store。</p>"
+  }
+ ],
+ "vars": {
+  "cudaError_t": [
+   "ctypes.c_int",
+   "—",
+   "cudart 返回码，0 表示成功"
+  ],
+  "cudaMemcpyKind": [
+   "ctypes.c_int",
+   "—",
+   "拷贝方向枚举"
+  ],
+  "cudaStream_t": [
+   "ctypes.c_void_p",
+   "—",
+   "CUDA 流句柄"
+  ],
+  "internal": [
+   "ctypes.c_byte * 128",
+   "128 B",
+   "IPC 句柄的不透明内容"
+  ],
+  "_FUNCTIONS": [
+   "list[_Function]",
+   "9 项",
+   "要绑定的 cudart 符号及其 ctypes 签名"
+  ],
+  "_LIB_CACHE": [
+   "Dict[str, ctypes.CDLL]",
+   "—",
+   "类级缓存：库路径到 CDLL"
+  ],
+  "_FUNC_CACHE": [
+   "Dict[str, Dict[str, Any]]",
+   "—",
+   "类级缓存：库路径到已设好签名的函数表"
+  ],
+  "so_file": [
+   "str",
+   "路径",
+   "libcudart 共享库路径"
+  ],
+  "lib": [
+   "ctypes.CDLL",
+   "—",
+   "已加载的 libcudart"
+  ],
+  "funcs": [
+   "Dict[str, Any]",
+   "9 项",
+   "本实例使用的函数表"
+  ],
+  "cudaMemcpyDefault": [
+   "int",
+   "—",
+   "值 4：按统一虚拟地址自动判断拷贝方向"
+  ],
+  "cudaIpcMemLazyEnablePeerAccess": [
+   "int",
+   "—",
+   "值 1：打开句柄时按需启用到所属 GPU 的 peer 访问"
+  ],
+  "handle": [
+   "cudaIpcMemHandle_t",
+   "128 B",
+   "IPC 句柄结构体"
+  ],
+  "handle_bytes": [
+   "bytes",
+   "128 B",
+   "从对端收到的句柄字节"
+  ],
+  "ptr": [
+   "ctypes.c_void_p",
+   "设备虚拟地址",
+   "cudaMalloc 或 cudaIpcOpenMemHandle 写回的指针"
+  ]
+ }
+}

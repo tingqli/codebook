@@ -1,0 +1,2 @@
+<p>每 lane 4 行（TR=False）：路由权重 <code>weights(R, data, mi)</code> × <code>fin</code>（<code>ratio4</code> 一次 16 B LDS 读）× 通道因子 × 累加器。barrier 之后（ratio 表 / A 区不再用）
+按 <code>[R, 256]</code> 行主序把 bf16 写进 LDS，再 barrier，交给调用方的 <code>scatter</code>（main：原子加到源卡 out；small_M：写回源卡 cin）。</p>

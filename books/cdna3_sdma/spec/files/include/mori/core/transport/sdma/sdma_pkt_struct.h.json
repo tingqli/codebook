@@ -1,0 +1,141 @@
+{
+ "mod_doc": "SDMA 4.x 命令包的位域结构（COPY_LINEAR、广播、2D、WRITE、FENCE、CONST_FILL、TRAP、POLL_REGMEM、TIMESTAMP、NOP、ATOMIC）与 mori 用到的操作码。",
+ "func_docs": {
+  "SDMA_PKT_COPY_LINEAR": {
+   "summary": "COPY_LINEAR 包（7 dword）：头、count（字节数 − 1）、参数、源地址、目的地址。"
+  },
+  "SDMA_PKT_COPY_BROADCAST": {
+   "summary": "COPY_LINEAR 的广播形式（9 dword）：头置 broadcast，一个源地址、两个目的地址。",
+   "helper": "广播 COPY 的包（9 dword）：头与 COPY_LINEAR 相同但置 broadcast，DW2 保留，然后是源地址和两个目的地址。"
+  },
+  "SDMA_PKT_WRITE_UNTILED": {
+   "summary": "WRITE_UNTILED 包头（5 dword）：目的地址、dword 数，数据跟在后面。",
+   "helper": "WRITE_UNTILED 的包头（5 dword）：目的地址、dword 数（22 位，存减一）与字节序交换位，数据紧随其后。mori 没有用它。"
+  },
+  "SDMA_PKT_FENCE": {
+   "summary": "FENCE 包（4 dword）：地址与 32 位数据。"
+  },
+  "SDMA_PKT_CONSTANT_FILL": {
+   "summary": "CONSTANT_FILL 包（5 dword）：目的、填充值、字节数。",
+   "helper": "CONSTANT_FILL 包（5 dword）：用 32 位常量填一段内存，fillsize 选填充单位。mori 没有用它。"
+  },
+  "SDMA_PKT_TRAP": {
+   "summary": "TRAP 包（2 dword）：发中断，附 28 位上下文号。",
+   "helper": "TRAP 包（2 dword）：让引擎发中断，带 28 位上下文号；ROCr 用它唤醒等待信号的主机线程。mori 没有用它。"
+  },
+  "SDMA_PKT_POLL_REGMEM": {
+   "summary": "POLL_REGMEM 包（6 dword）：func、mem_poll、地址、值、掩码、间隔与重试次数。"
+  },
+  "SDMA_PKT_TIMESTAMP": {
+   "summary": "TIMESTAMP 包（3 dword）：把引擎时钟写到地址。",
+   "helper": "TIMESTAMP 包（3 dword）：把引擎的时钟写到地址，可在队列里打时间戳。mori 没有用它。"
+  },
+  "SDMA_PKT_NOP": {
+   "summary": "NOP 包：头带 14 位 count，占 count + 1 个 dword。",
+   "helper": "NOP 包：头里 14 位 count 表示后随的 dword 数，整个 NOP 占 count + 1 个 dword；count = 0 的全 0 dword 就是单 dword NOP，回绕补齐正是靠它。"
+  },
+  "SDMA_PKT_ATOMIC": {
+   "summary": "ATOMIC 包（8 dword）：operation、地址、源数据、比较数据、循环间隔。"
+  },
+  "SDMA_PKT_COPY_LARGE_SUB_WINDOW": {
+   "summary": "COPY_LARGE_SUB_WINDOW 包（20 dword）：源 / 目的的地址、x / y / z、pitch、slice pitch 与矩形大小（存减一）。",
+   "helper": "2D 拷贝包（20 dword）：源 / 目的各有地址、x / y / z、pitch、48 位 slice pitch，再加矩形 rect_x / y / z；pitch 与 rect 存减一，slice pitch 与 rect_z 为 0 即二维。"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 31,
+   "needle": "const unsigned int SDMA_OP_NOP = 0;",
+   "title": "NOP",
+   "body": "全 0 dword 就是一个单 dword 的 NOP；placePacket 用它补齐回绕。"
+  },
+  {
+   "line": 44,
+   "needle": "SDMA_SUBOP_COPY_LINEAR_LARGE_SUB_WINDOW = 36",
+   "title": "子操作 36",
+   "body": "只有 SDMA 4.4.x 解码；gfx1250 上 put2d 不定义。"
+  },
+  {
+   "line": 47,
+   "needle": "SDMA_ATOMIC_ADD64 = 47",
+   "title": "ADD64",
+   "body": "写在 ATOMIC 头的 7 位 operation 字段里，不是 sub_op。"
+  },
+  {
+   "line": 63,
+   "needle": "unsigned int count : 30;",
+   "title": "count",
+   "body": "字节数 − 1，30 位：一个包至多 1 GiB；0 − 1 截成 0x3FFFFFFF。"
+  },
+  {
+   "line": 72,
+   "needle": "unsigned int dst_sw : 2;",
+   "title": "sw",
+   "body": "字节序交换（swap）模式；mori 全填 0。"
+  },
+  {
+   "line": 112,
+   "needle": "static_assert(sizeof(SDMA_PKT_COPY_LINEAR) != 7",
+   "title": "恒真的断言",
+   "body": "sizeof 是 28，从不等于 7，这行什么也没检查；本意应是 == 7 * 4。"
+  },
+  {
+   "line": 295,
+   "needle": "unsigned int func : 3;",
+   "title": "func",
+   "body": "0 恒真、1 <、2 ≤、3 =、4 ≠、5 ≥、6 >，比较 (*addr & mask) 与 value。"
+  },
+  {
+   "line": 332,
+   "needle": "unsigned int retry_count : 12;",
+   "title": "retry_count",
+   "body": "0xFFF 表示无限重试。"
+  },
+  {
+   "line": 369,
+   "needle": "unsigned int count : 14;",
+   "title": "NOP 的 count",
+   "body": "后随的 dword 数：NOP 占 count + 1 个 dword。"
+  },
+  {
+   "line": 390,
+   "needle": "unsigned int operation : 7;",
+   "title": "operation",
+   "body": "原子操作号：47 = ADD64。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    31,
+    47
+   ],
+   "title": "操作码与子操作码",
+   "html": "<p>mori 只定义它用到的几个：NOP、COPY、WRITE、FENCE、TRAP、POLL_REGMEM、TIMESTAMP、ATOMIC、CONST_FILL，子操作 COPY_LINEAR（0）与 LARGE_SUB_WINDOW（36），以及 ATOMIC 的 ADD64（47，写在头的 operation 字段）。完整的操作码表见导读树的 COPY_LINEAR 节点。</p>"
+  },
+  {
+   "lines": [
+    50,
+    82
+   ],
+   "title": "COPY_LINEAR 的前三个 dword",
+   "html": "<p>头（op、sub_op、broadcast）、30 位 count（字节数 − 1）和参数 dword（字节序交换等）。用位域联合体表示，填完一个字段后整个 dword 通过 DW_n_DATA 一起写进环。</p>"
+  },
+  {
+   "lines": [
+    287,
+    337
+   ],
+   "title": "POLL_REGMEM 的字段",
+   "html": "<p>头里有 func（3 位比较方式）、mem_poll（轮询内存）和 hdp_flush；之后是地址、比较值、掩码，最后一个 dword 是 16 位间隔与 12 位重试次数（0xFFF 无限）。</p>"
+  },
+  {
+   "lines": [
+    446,
+    478
+   ],
+   "title": "LARGE_SUB_WINDOW：一个包拷一个矩形",
+   "html": "<p>源和目的各有地址、x / y / z、行跨度与 48 位层跨度，最后是矩形大小；跨度与矩形都存减一，层跨度与 rect_z 为 0 时就是二维拷贝。</p>"
+  }
+ ]
+}

@@ -1,0 +1,3 @@
+{
+ "mod_doc": "包入口：重新导出 handles 的 DevComm / Window / CachedWindow / Gda / Sdma、ops 的枚举与 flags 类，以及 bitcode 的查找函数。kernel 里写 import mori.cco.device.flydsl as cco 之后，cco.DevComm、cco.CoopScope 这些名字都从这里来。"
+}

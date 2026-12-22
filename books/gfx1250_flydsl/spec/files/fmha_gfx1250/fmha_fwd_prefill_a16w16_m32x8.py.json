@@ -1,0 +1,962 @@
+{
+ "mod_doc": "gfx1250 的 MHA 前向 prefill（bf16 / fp16）：m32x8 = 8 个 wave32 一个 256 行 Q tile，LO / HI 两半 ping-pong。",
+ "func_docs": {
+  "WarpType": {
+   "summary": "warp 特化角色（编译期 IntEnum）：LO = wave 0..3（领先半，先 GEMM 后 softmax，负责拷 K），HI = wave 4..7（滞后半，先 softmax 后 GEMM，负责拷 V）；gfx1250 上 wave i 与 i+4 共用一个 SIMD，两半反相运行。"
+  },
+  "WarpType.is_lo": {
+   "summary": "判断当前角色是否为 LO（领先半）。",
+   "params": {
+    "self": "WarpType 枚举值"
+   },
+   "ret": "bool",
+   "helper": true
+  },
+  "_wmma": {
+   "summary": "发一条 v_wmma_f32_16x16x32_bf16（a 为 f16 时改用 _f16 版）：C[16×16 f32] = A[16×32] × B[32×16] + C，reuseA/reuseB 关闭。",
+   "params": {
+    "a": "A 操作数：16 个 16 位元素的 WMMA 片段（V^T 或 K）",
+    "b": "B 操作数：16 个 16 位元素的片段（P^T 或 Q^T）",
+    "c": "C 累加器：8×f32"
+   },
+   "ret": "8×f32 原始 IR 向量，可直接作为下一条 WMMA 的 C",
+   "helper": true
+  },
+  "_convert_vectors": {
+   "summary": "把二维列表中的每个向量转换为 dtype；这里用来把 f32 的 P 收窄成 bf16/f16 的 WMMA 操作数。",
+   "params": {
+    "vec_lists": "向量的二维列表（每 q tile 一行）",
+    "dtype": "目标元素类型（bf16/f16）"
+   },
+   "ret": "同形状的二维向量列表",
+   "helper": true
+  },
+  "_softmax": {
+   "summary": "一个 KV tile 的 online softmax 更新，一次处理本 wave 全部 q tile：逐元素做 causal/窗口/尾部掩码，3 路树求行最大并用 permlanex16 与 lane l^16 合并，延迟重缩放判定（ballot），exp2 求 P，树归约求行和并更新分母 d。",
+   "params": {
+    "s_list": "每 q tile 的 S^T 累加器（num_kv_frags 个 8×f32，log2 域）",
+    "m_prev_list": "每 q tile 的旧运行最大值 m（log2 域）",
+    "d_prev_list": "每 q tile 的旧分母 d",
+    "lane_idx": "lane 号；lane//16 决定持有每个 16 行 kv 片段中的哪 8 行",
+    "n_block": "KV tile 宽度（编译期）",
+    "kv_swap_delta": "奇数 wave 交换两半区读取顺序带来的 kv 位置修正（0 或 n_block/2，运行期）",
+    "kv_pos_base": "本 softmax tile 首个 kv 行（批内相对位置）；None 时不掩码",
+    "q_max_list": "每 q tile 的右边界 seq + causal_off + window_right；None 跳过",
+    "q_min_list": "每 q tile 的左边界 seq + causal_off - window_left；None 跳过",
+    "kv_len": "kv 有效长度，用于尾部掩码；None 跳过"
+   },
+   "ret": "(p_list, m_new_list, d_new_list, corr_list, rescale_masks)：P 为每 q tile num_kv_frags 个 8×f32；m/d/corr 每 q tile 一个 f32；rescale_masks 为每 q tile 的 ballot 掩码或 None"
+  },
+  "_softmax.peer": {
+   "summary": "用 permlanex16（选择子 0x76543210 / 0xFEDCBA98，即恒等的跨 16 lane 交换）取 lane l^16 上的值，合并同一 q 行在两个 kv 半区的部分结果。",
+   "params": {
+    "v": "本 lane 的 f32 值"
+   },
+   "ret": "fx.Float32：对端 lane 的值",
+   "helper": true
+  },
+  "_pv_qk_gemm": {
+   "summary": "在一个 LDS→VGPR 环上先做 PV：O^T += V^T·P^T（V 用 ds_load_tr16_b128 转置读），再做 QK：S^T = K·Q^T；每个 V/K 片段只读一次，喂给所有 q tile 的 WMMA 链；整段 WMMA 流期间 s_setprio(2)，结束后 LO 恢复 0、HI 恢复 1。",
+   "params": {
+    "v_emit": "发第 j 条 V 转置 ds_load 的回调（不做 PV 时为 None）",
+    "k_emit": "发第 j 条 K ds_load_b128 的回调（不做 QK 时为 None）",
+    "p_list": "每 q tile 的 bf16/f16 P^T 片段列表（PV 的 B 操作数）",
+    "q_frags_list": "每 q tile 的 Q 片段（qk_hdim/32 个 16 元素向量，QK 的 B 操作数）",
+    "v_hdim": "V 头维（编译期）",
+    "n_block": "KV tile 宽度（编译期）",
+    "warp_type": "WarpType，决定 GEMM 后恢复的优先级（LO 0 / HI 1）",
+    "o_acc_list": "每 q tile 的运行 O 累加器（已乘 corr）；None 表示从 0 开始",
+    "head": "调用方已提前发出的环头 ds_load 列表（长度须为 NP）",
+    "ring": "环中同时存活的 ds_load 数（默认 PVQK_RING=24）",
+    "ring_lag": "环的 WAR 滞后片段数（默认 2），在途深度 NP = ring - 2×lag",
+    "vld_per_frag": "每个 V 片段的转置 load 数（16 位元素时为 2）",
+    "phase": "'pvqk'、'pv' 或 'qk'：只做哪一段",
+    "tap": "按片段序号插入 TDM 拷贝的回调（_tdm_tap 生成），可为 None"
+   },
+   "ret": "(out_list, s_acc_list)：每 q tile d_tiles 个 O 累加器与 num_kv_frags 个 S^T 累加器（均为 8×f32）"
+  },
+  "_pv_qk_gemm.emit": {
+   "summary": "环的统一发射回调：前 num_vld 条是 V 转置 load，之后接 K 的 ds_load_b128。",
+   "params": {
+    "j": "扁平 load 序号（V 在前、K 在后）"
+   },
+   "ret": "一条 ds_load 结果向量",
+   "helper": true
+  },
+  "_pv_qk_gemm.consume": {
+   "summary": "消费片段 i：PV 段把 V 片段与对应的 P 片段拼成操作数，对每个 q tile 做 WMMA 累加到 O；QK 段把 K 片段与该 d tile 的 Q 片段做 WMMA，d tile 0 时从零累加器开始。",
+   "params": {
+    "i": "片段序号（先 V 片段后 K 片段）",
+    "parts": "该片段的 ds_load 结果（2 个 8 元素向量）"
+   },
+   "helper": true
+  },
+  "_pv_qk_gemm.dies": {
+   "summary": "在 PV 最后一行 d tile 的片段处，把该片段用到的 P 操作数交给环一起释放，使随后补充 K 读取时的 WAR 距离与环内一致。",
+   "params": {
+    "i": "片段序号"
+   },
+   "ret": "该片段处死亡的 P 片段列表，或空元组",
+   "helper": true
+  },
+  "_build_managers": {
+   "summary": "构造 Q/K/V staging 管理器：分页时 Q 用 QManagerV2、K/V 用 TDM gather 版；否则 USE_TDM_LOADER 选 V2（TDM）或 V1（cluster_load_async）。只构造对象，不发 IR。",
+   "params": {
+    "paged": "PagedSpec 或 None；非 None 时 K/V 用 TDM gather 管理器"
+   },
+   "ret": "(q_mgr, k_mgr, v_mgr)",
+   "helper": true
+  },
+  "_attention_prologue": {
+   "summary": "多 tile 核心的序言（只 trace 一次）：求本 lane 的 (kv_head, q 头, seq)，建管理器与 12-chunk LDS 映射，用 TDM 把 Q 拷进每 wave 私有 LDS 区，求本 WG 的 KV tile 范围，构造首 tile 描述符（LO 拷 K、HI 拷 V，落物理槽 0）并在读 Q 前发出，清零逻辑槽 0 的 V 区，读 Q 进 VGPR（已乘 scale·LOG2E），最后 tensor_wait(0) + 全 WG 屏障。",
+   "params": {
+    "paged": "PagedSpec（分页池描述）或 None（稠密 KV）"
+   },
+   "ret": "dict：管理器、LDS 槽函数、kv_swap_delta、tile 范围、kv_policy、计数器深度、q_frags 等，交给 _attention_core_multi_kv_tiles"
+  },
+  "_attention_prologue._k_lds_buf": {
+   "summary": "物理槽 slot_idx 低半 K 区的基址 = lds_base + slot_idx × 52 KB（常量时折叠）。",
+   "params": {
+    "slot_idx": "物理槽号 0..2（int 或 fx.Int32）"
+   },
+   "ret": "fx.Int32 LDS 字节地址",
+   "helper": true
+  },
+  "_attention_prologue._v_lds_buf": {
+   "summary": "物理槽低半 V 区的基址：K 区之后的下一个 26 KB chunk。",
+   "params": {
+    "slot_idx": "物理槽号 0..2"
+   },
+   "ret": "fx.Int32 LDS 字节地址",
+   "helper": true
+  },
+  "_attention_prologue._k_bufs_at": {
+   "summary": "给定槽的低半基址，返回 K 两个半区（相距 156 KB）的写入基址。",
+   "ret": "[低半, 高半] 两个 fx.Int32",
+   "helper": true
+  },
+  "_attention_prologue._v_bufs_at": {
+   "summary": "给定槽的低半基址，返回 V 两个半区的写入基址（基址 + 26 KB，再 + 156 KB）。",
+   "ret": "[低半, 高半] 两个 fx.Int32",
+   "helper": true
+  },
+  "_attention_prologue._split_bufs": {
+   "summary": "读侧排序：奇数 wave 先读高半区、偶数 wave 先读低半区，让奇偶 SIMD 在 GEMM 同一时刻不落在同一组 64 KB 段。",
+   "ret": "两个半区基址的列表",
+   "helper": true
+  },
+  "_attention_prologue._k_lds_bufs": {
+   "summary": "物理槽 K 的读侧基址（经 _split_bufs 按 wave 奇偶排序）。",
+   "ret": "两个 fx.Int32",
+   "helper": true
+  },
+  "_attention_prologue._v_lds_bufs": {
+   "summary": "物理槽 V 的读侧基址（经 _split_bufs 按 wave 奇偶排序）。",
+   "ret": "两个 fx.Int32",
+   "helper": true
+  },
+  "_attention_prologue._tile_row0": {
+   "summary": "tile t 的首行（批内相对位置）；t 被夹到 last_tile_idx，越界预取会重读最后一块。",
+   "ret": "fx.Int32",
+   "helper": true
+  },
+  "_attention_prologue._kv_valid": {
+   "summary": "tile t 的有效行数：最后一块为 tail_valid，其余为 n_block；用标量 select 让它留在 SALU。",
+   "ret": "fx.Int32",
+   "helper": true
+  },
+  "_attention_prologue._k_desc": {
+   "summary": "构造一个 K tile 的拷贝描述符（纯地址计算，async_load 时才发出）：本 wave 只负责 n_block/4 行的一条连续带。",
+   "params": {
+    "slot": "目标槽的低半基址",
+    "valid": "tile 的有效行数（TDM 据此对越界行补零）"
+   },
+   "ret": "BufferOpDescriptor（TDM、TDM gather 或 async）",
+   "helper": true
+  },
+  "_attention_prologue._v_desc": {
+   "summary": "构造一个 V tile 的拷贝描述符，规则同 _k_desc。",
+   "params": {
+    "slot": "目标槽的低半基址",
+    "valid": "tile 的有效行数"
+   },
+   "ret": "BufferOpDescriptor",
+   "helper": true
+  },
+  "_attention_prologue._issue_early": {
+   "summary": "TDM 传输下在读 Q 之前发首 tile 拷贝：LO 发 K、HI 发 V，然后 tensor_wait(本半拷贝数) 只排空先发的 Q 拷贝。",
+   "helper": true
+  },
+  "_attention_prologue._issue_late": {
+   "summary": "读 Q 之后才发的拷贝（仅 V1 传输非空）；HI 在此把常驻优先级设为 s_setprio(1)。",
+   "helper": true
+  },
+  "_hi_tdm_pipeline": {
+   "summary": "为滞后半生成 sched_group_barrier 序列：每条 TDM（掩码 0x800）之间插 8/8/40 条 VALU（0x002），让 TDM 发射穿插进 softmax 的最大值树；少于 2 条时返回空表。",
+   "params": {
+    "tensorcnt": "本描述符的 TDM 拷贝条数"
+   },
+   "ret": "[(mask, count)] 列表",
+   "helper": true
+  },
+  "_tdm_tap": {
+   "summary": "决定描述符怎么发射：多条 TDM 时返回 tap 回调，把第 k 条放到环片段 _TDM_TAP_FRAG[k]（0/1/2/6）处；只有 1 条时返回立即发射函数。",
+   "params": {
+    "desc": "TDM 拷贝描述符"
+   },
+   "ret": "(tap, issue_now)，恰好一个非 None",
+   "helper": true
+  },
+  "_tdm_tap.tap": {
+   "summary": "环片段 i 开头调用：若 i 在映射表中，就发描述符里对应的那一条 tensor_load（async_load_one）。",
+   "params": {
+    "i": "环片段序号"
+   },
+   "helper": true
+  },
+  "_attention_core_multi_kv_tiles": {
+   "summary": "多 KV tile 的 warp 特化主体（LO/HI 各 trace 一次）：初始化 online softmax 状态与 3 个 LDS 槽的 ds 指针，把 tile 流按掩码需要拆成 3 个子循环执行软件流水的 main_loop（GEMM 与 softmax 两半反相），最后选 O 的 LDS 暂存区并排空在途拷贝。",
+   "params": {
+    "return_lse": "编译期 LSE 开关（本函数不用，由序言或尾声使用）",
+    "ptr_O": "O 输出张量（bf16/f16，token × q 头 × v_hdim）（本函数不用，由序言或尾声使用）",
+    "ptr_Q": "Q 张量（token × q 头 × qk_hdim，bf16/f16）（本函数不用，由序言或尾声使用）",
+    "ptr_LSE": "LSE 输出缓冲（fp32；不需要时为占位指针）（本函数不用，由序言或尾声使用）",
+    "softmax_scale": "softmax 缩放（本函数不用，由序言或尾声使用）",
+    "stride_q_seq": "Q 的 token 步长（元素）（本函数不用，由序言或尾声使用）",
+    "stride_o_seq": "O 的 token 步长（元素）（本函数不用，由序言或尾声使用）",
+    "stride_q_head": "Q 的头步长（元素）（本函数不用，由序言或尾声使用）",
+    "stride_o_head": "O 的头步长（元素）（本函数不用，由序言或尾声使用）",
+    "stride_lse_seq": "LSE 的 token 步长（元素）（本函数不用，由序言或尾声使用）",
+    "stride_lse_head": "LSE 的头步长（元素）（本函数不用，由序言或尾声使用）",
+    "lse_base_elems": "本 batch 的 LSE 区起始元素偏移（本函数不用，由序言或尾声使用）",
+    "lse_num_records_bytes": "LSE buffer resource 的字节上界（Int64）（本函数不用，由序言或尾声使用）",
+    "q_start": "本 batch 首个 Q token 在全局张量中的下标（本函数不用，由序言或尾声使用）",
+    "kv_start": "本 batch 首个 K/V token 的下标（分页时为 0）（本函数不用，由序言或尾声使用）",
+    "warp_type": "编译期 WarpType：LO 或 HI，决定主循环相位",
+    "lds_base": "整块 LDS 的基址（fx.Int32，由 _alloc_lds 一次分配）（本函数不用，由序言或尾声使用）",
+    "prologue": "_attention_prologue 返回的字典（管理器、LDS 映射、KV 范围、Q 片段）",
+    "paged": "PagedSpec 或 None（本函数不用，由序言或尾声使用）"
+   },
+   "ret": "_epi_state 扁平列表：每 q tile 的 m、d、O 累加器，再加 o_lds_warp",
+   "helper": true
+  },
+  "_attention_core_multi_kv_tiles._get_kv_desc": {
+   "summary": "本半的预取描述符：LO 返回 K 描述符、HI 返回 V 描述符，写入给定槽。",
+   "params": {
+    "slot": "写入槽的低半基址",
+    "row0": "预取 tile 的首行（批内相对）",
+    "valid": "预取 tile 的有效行数",
+    "page_indices": "分页时本条带的页号（上一体加载、携带而来），否则 None"
+   },
+   "ret": "BufferOpDescriptor",
+   "helper": true
+  },
+  "_attention_core_multi_kv_tiles.main_loop": {
+   "summary": "主循环体（软件流水一拍）。LO：排空屏障 → 补环头 → PV(u-1)+QK(u)（期间插 TDM 预取 K(u+1)）→ 相位屏障 → softmax(u)+重缩放 O → 发下一体环头；HI：TDM 预取 V(u+1) → softmax(u-1)+重缩放 → 环头 → 相位屏障 → PV(u-1)+QK(u) → 排空屏障。最后把 3 个槽的指针左旋一位。",
+   "params": {
+    "tile_idx": "本体的 GEMM tile 号 u（fx.Int32）",
+    "state": "上一轮 yield 的 iter_args：每 q tile 的 m、d、O、P/S 携带，3 槽的 ds 指针与基址，环头，分页页号",
+    "mask_left": "本子循环是否做左边界掩码（None 表示不做）",
+    "mask_right": "本子循环是否做右边界掩码（None 表示不做）",
+    "kv_len": "仅右边界子循环传入，用于尾部掩码；否则 None"
+   },
+   "ret": "下一轮 iter_args 的扁平列表"
+  },
+  "_attention_core_multi_kv_tiles.main_loop._k_emit": {
+   "summary": "从本体 K 槽（k_curr，tile u）发第 j 条 ds_load_b128。",
+   "ret": "8 元素向量",
+   "helper": true
+  },
+  "_attention_core_multi_kv_tiles.main_loop._v_emit": {
+   "summary": "从本体 V 槽（v_curr，tile u-1）发第 j 条 ds_load_tr16_b128 转置读。",
+   "params": {
+    "j": "V load 序号"
+   },
+   "ret": "8 元素向量",
+   "helper": true
+  },
+  "_attention_core_multi_kv_tiles.main_loop._issue_head": {
+   "summary": "发出环头 load [first, last)，接在已携带过来的 load 之后；每凑满一个 V 片段插一个 sched_barrier 钉住位置。",
+   "params": {
+    "emit": "单条 load 的发射回调",
+    "first": "起始 load 序号",
+    "last": "结束 load 序号（不含）",
+    "carried": "上一体已发出并携带过来的 load"
+   },
+   "ret": "环头 load 列表",
+   "helper": true
+  },
+  "_attention_core_multi_kv_tiles.main_loop._vk_emit": {
+   "summary": "环头的发射：序号小于 _num_vld 时取 V，之后取 K（两个槽都已驻留）。",
+   "params": {
+    "j": "环头内的扁平 load 序号"
+   },
+   "ret": "一条 ds_load 结果",
+   "helper": true
+  },
+  "_attention_core_multi_kv_tiles.main_loop._pvqk_head": {
+   "summary": "补齐本体的环头：前 _num_head_carry 条来自上一体（LO 在上一体末尾发出，首体的在循环前发出），其余直到 _num_prefetch 在此发出。",
+   "ret": "长度为 _num_prefetch 的 load 列表",
+   "helper": true
+  },
+  "_attention_core_multi_kv_tiles.main_loop._softmax_phase": {
+   "summary": "对本体的 softmax tile 调 _softmax（按子循环的掩码开关给出 q_max/q_min，以 kv_tile_start 为基），再按 corr 重缩放 O；延迟重缩放开启时把各 q tile 的 ballot 做 OR，只有某行最大值上升超过阈值才进入统一分支做乘法。",
+   "params": {
+    "s_in": "本 softmax tile 的 S^T 累加器（每 q tile num_kv_frags 个 8×f32）",
+    "o_in": "运行 O 累加器（每 q tile d_tiles 个 8×f32）",
+    "anchor": "需要在 softmax 末尾等待的 SGPR 值（分页页号），可为空"
+   },
+   "ret": "(p_list 为 f32, m_new_list, d_new_list, o_resc_list)",
+   "helper": true
+  },
+  "_attention_core_multi_kv_tiles.main_loop._softmax_phase._maybe_rescale_all": {
+   "summary": "@flyc.jit 运行期分支：do_rescale 为真时逐向量做 O × corr，否则原样返回。",
+   "params": {
+    "o_flat_in": "所有 q tile 的 O 向量扁平列表",
+    "corr_flat": "与之对应的 corr 广播向量",
+    "do_rescale": "运行期布尔：各行 ballot 的 OR 非零"
+   },
+   "ret": "O 向量扁平列表",
+   "helper": true
+  },
+  "_attention_core_multi_kv_tiles.main_loop._phase_barrier": {
+   "summary": "LO/HI 交接点：两侧 sched_barrier 钉住划分；仅当 qk_hdim ≥ 256 且不是双边窗口时额外放一个裸 s_barrier。",
+   "helper": true
+  },
+  "_attention_core_multi_kv_tiles._run_tiles": {
+   "summary": "@flyc.jit 生成一个 scf.for：tile 从 lo 到 hi（不含），每轮调用 main_loop 并 yield 新状态。",
+   "params": {
+    "state": "初始 iter_args 列表",
+    "lo_i32": "起始 tile 号（fx.Int32）",
+    "hi_i32": "结束 tile 号（不含）",
+    "mask_left": "传给 main_loop 的左掩码开关（None 关闭）",
+    "mask_right": "传给 main_loop 的右掩码开关（None 关闭）",
+    "kv_len": "尾部掩码用的 kv_len 或 None"
+   },
+   "ret": "循环结束后的状态列表",
+   "helper": true
+  },
+  "_attention_core_one_kv_tile": {
+   "summary": "整个注意力带只占 1 个 KV tile 时的核心：8 个 wave 共用一份 trace，无循环、无槽轮转；LO 拷 K、HI 拷 V 到物理槽 0，读 Q 后一次 fence，再做 QK → softmax（kv_pos_base 为 0）→ PV，O 暂存到 Q 用过的槽 1/2。",
+   "params": {
+    "return_lse": "编译期 LSE 开关（本函数不用，由尾声使用）",
+    "ptr_O": "O 输出张量（bf16/f16，token × q 头 × v_hdim）（由尾声写出）",
+    "ptr_LSE": "LSE 输出缓冲（fp32；不需要时为占位指针）（由尾声写出）",
+    "stride_o_seq": "O 的 token 步长（元素）（由尾声使用）",
+    "stride_o_head": "O 的头步长（元素）（由尾声使用）",
+    "stride_lse_seq": "LSE 的 token 步长（元素）（由尾声使用）",
+    "stride_lse_head": "LSE 的头步长（元素）（由尾声使用）",
+    "lse_base_elems": "本 batch 的 LSE 区起始元素偏移（由尾声使用）",
+    "lse_num_records_bytes": "LSE buffer resource 的字节上界（Int64）（由尾声使用）",
+    "paged": "不用（分页总走多 tile 核心），仅为共用 kwargs"
+   },
+   "ret": "_epi_state 扁平列表"
+  },
+  "_attention_core_one_kv_tile._split_bufs": {
+   "summary": "单 tile 核心的读侧排序：奇数 wave 先读高半区。",
+   "ret": "两个半区基址的列表",
+   "helper": true
+  },
+  "_attention_core_one_kv_tile._issue_kv": {
+   "summary": "单 tile 核心的拷贝发射：LO 发 K 描述符，HI 发 V 描述符。",
+   "helper": true
+  },
+  "_attention_core_one_kv_tile._k_emit": {
+   "summary": "单 tile 核心：从物理槽 0 的 K 区发第 j 条 ds_load_b128。",
+   "ret": "8 元素向量",
+   "helper": true
+  },
+  "_attention_core_one_kv_tile._v_emit": {
+   "summary": "单 tile 核心：从物理槽 0 的 V 区发第 j 条 ds_load_tr16_b128。",
+   "params": {
+    "j": "V load 序号"
+   },
+   "ret": "8 元素向量",
+   "helper": true
+  },
+  "_store_o_lse": {
+   "summary": "对本 wave 每个 q tile：O 乘 1/d（d 为 0 时置 0），经 OManager 暂存 LDS 后写回全局；可选写 LSE = (m + log2 d)/LOG2E，只由 lane 0..15 写，越界行的偏移改成 0x7FFFFFFF 由 buffer_store 丢弃。",
+   "params": {
+    "o_mgr": "O 暂存/写出管理器（O_VARIANT 为 v2：OManagerV2，TDM store）",
+    "m_list": "每 q tile 的最终 m（log2 域）",
+    "d_list": "每 q tile 的最终分母 d",
+    "o_list": "每 q tile 的 d_tiles 个 8×f32 O 累加器（未归一化）",
+    "d_tiles": "v_hdim / 16",
+    "num_q_tiles": "每 wave 的 q tile 数",
+    "kv_head": "本 WG 的 kv 头号（block_id.y）",
+    "m_tile_idx": "本 WG 的 M tile 号（已按反序映射）",
+    "lane_idx": "lane 号 0..31（wave32）",
+    "o_lds_warp": "本 wave 的 O 暂存 LDS 基址",
+    "seq_idx": "每 q tile 本 lane 的序列位置",
+    "q_head_idx": "每 q tile 本 lane 的 q 头号"
+   },
+   "helper": true
+  },
+  "_epi_state_zeros": {
+   "summary": "为 warp 类型 scf.if 提供类型样板：全零的 m、d、O 与 o_lds_warp=0（两分支都会覆盖它）。",
+   "ret": "_epi_state 扁平列表",
+   "helper": true
+  },
+  "_attention_epilogue": {
+   "summary": "O/LSE 尾声（每个 build 只 trace 一次，位于 warp 类型分支之外）：多 tile 核心先做一次裸屏障会合，再从扁平状态解出 m、d、O 并调 _store_o_lse。",
+   "params": {
+    "epi_state": "核心返回的扁平状态：每 q tile [m, d, O_0..O_{d_tiles-1}]，末尾为 o_lds_warp",
+    "rendezvous": "编译期：是否先做一次裸屏障会合（多 tile 核心为真）"
+   }
+  },
+  "_zero_fill_attention": {
+   "summary": "q_len 大于 0 而 kv_len 为 0 的批：把本 WG 有效行的 O 写 0（256 线程平铺 b128 buffer_store），LSE 写 -inf（有 sink 时写 sink）。",
+   "helper": true
+  },
+  "kv_split_bytes": {
+   "summary": "按当前管理器类算 K、V tile 各自一个半区的字节数：n_block/2 行 × 带填充的行宽（K 填 16 B、V 填 32 B）。",
+   "params": {
+    "n_block": "候选 KV tile 宽度"
+   },
+   "ret": "(K 半区字节, V 半区字节)",
+   "helper": true
+  },
+  "pick_n_block": {
+   "summary": "在 (128, 64) 中选最宽、且 K/V 半区都放得进 26 KB chunk 的 n_block；qk_hdim 大于 128 时跳过 128。",
+   "ret": "int n_block；都放不下时抛 ValueError",
+   "helper": true
+  },
+  "build_fmha_fwd_prefill_a16w16_m32x8": {
+   "summary": "（functools.cache）校验配置，把全部编译期参数闭包进去，按 layout 返回 paged / thd / bshd 三种 @flyc.kernel 之一。",
+   "params": {
+    "layout": "'thd'（varlen）、'bshd'（批）或 'paged'",
+    "n_block": "KV tile 宽度；None 时由 pick_n_block 自动选",
+    "page_size": "paged 时的页大小（2 的幂），其他布局须为 None"
+   },
+   "ret": "flyc.kernel 对象"
+  },
+  "build_fmha_fwd_prefill_a16w16_m32x8.kn_fmha_fwd_prefill_a16w16_m32x8_paged": {
+   "summary": "分页 KV 的 kernel：block_id.z 为 batch，Q 区间来自 qo_indptr，kv_len 由页数与末页长度算出（kv_start=0，页表给池行）；有效 WG 走序言 + LO/HI 分支 + 尾声，kv_len 为 0 时走零填充。",
+   "params": {
+    "ptr_cu_seqlens_q": "qo_indptr：每 batch 的 Q token 区间（int32，batch+1 项）"
+   },
+   "helper": true
+  },
+  "build_fmha_fwd_prefill_a16w16_m32x8.kn_fmha_fwd_prefill_a16w16_m32x8_thd": {
+   "summary": "varlen THD kernel：block_id.z 为 batch，q/kv 区间读 cu_seqlens；空批和超出本序列的 M tile 整体跳过，其余按 ONE_KV_TILE 走单 tile 核心或序言 + LO/HI 核心，再走尾声。",
+   "params": {
+    "max_seqlen_q": "最大 Q 长度（kernel 体内不用，网格按它定）",
+    "max_seqlen_k": "最大 K 长度（kernel 体内不用）"
+   }
+  },
+  "build_fmha_fwd_prefill_a16w16_m32x8.kn_fmha_fwd_prefill_a16w16_m32x8_bshd": {
+   "summary": "批 BSHD kernel：用统一的 seq_len_q / seq_len_k 代替 cu_seqlens（没有临时张量，可安全录入 CUDA graph），token 基址 = batch × seq_len。",
+   "helper": true
+  },
+  "_pick_one_kv_tile": {
+   "summary": "max_seqlen_k ≤ pick_n_block 的结果时为真，即每个 WG 只会看到 1 个 KV tile。",
+   "ret": "bool",
+   "helper": true
+  },
+  "_ensure_thd_kernel": {
+   "summary": "以配置元组为键缓存：构建 thd kernel，包一个 @flyc.jit _launch，设置 LLVM expert scheduling mode 与 waves_per_eu=2，存入 _launch_fns。",
+   "params": {
+    "mask_left": "左窗口有限（编译期）",
+    "mask_right": "右边界有限（causal 或右窗口有限，编译期）"
+   },
+   "helper": true
+  },
+  "_ensure_thd_kernel._launch": {
+   "summary": "thd 启动器：grid = (ceil(max_seqlen_q × gqa / BLOCK_M), num_heads_kv, batch_size)，block = 256 线程。",
+   "params": {
+    "batch_size": "batch 数（grid.z）",
+    "stream": "启动用的流（fx.Stream）"
+   },
+   "helper": true
+  },
+  "_ensure_paged_kernel": {
+   "summary": "同 _ensure_thd_kernel，但构建 paged kernel（one_kv_tile 固定为 False，键里含 page_size）。",
+   "params": {
+    "mask_left": "左窗口有限（编译期）",
+    "mask_right": "右边界有限（causal 或右窗口有限，编译期）",
+    "page_size": "页大小（2 的幂，编译期）"
+   },
+   "helper": true
+  },
+  "_ensure_paged_kernel._launch": {
+   "summary": "paged 启动器：网格与 thd 相同，多传页表相关参数。",
+   "params": {
+    "max_seqlen_k": "最大 K 长度（不传给 kernel）",
+    "batch_size": "batch 数（grid.z）",
+    "stream": "启动用的流（fx.Stream）"
+   },
+   "helper": true
+  },
+  "_ensure_bshd_kernel": {
+   "summary": "同 _ensure_thd_kernel，但构建 bshd kernel。",
+   "params": {
+    "mask_left": "左窗口有限（编译期）",
+    "mask_right": "右边界有限（causal 或右窗口有限，编译期）"
+   },
+   "helper": true
+  },
+  "_ensure_bshd_kernel._launch": {
+   "summary": "bshd 启动器：grid = (ceil(seq_len_q × gqa / BLOCK_M), num_heads_kv, batch_size)，block = 256 线程。",
+   "params": {
+    "batch_size": "batch 数（grid.z）",
+    "stream": "启动用的流（fx.Stream）"
+   },
+   "helper": true
+  },
+  "flash_attn_a16w16_m32x8_supported": {
+   "summary": "纯元数据检查（不分配、不编译）：头维、dtype、GQA 能整除且 supports_gqa_ratio 成立、无 dropout/bias/alibi/attn_probs、sink 为同设备 fp32；paged 模式还检查页池布局。",
+   "params": {
+    "mode": "'varlen'、'batch' 或 'paged'",
+    "q": "Q 张量（看 dtype、头维、头数）",
+    "k": "K 张量或页池",
+    "v": "V 张量或页池",
+    "dropout_p": "须为 0",
+    "window_size": "(左, 右[, 第三项])；有第三项时须为 0",
+    "bias": "须为 None",
+    "alibi_slopes": "须为 None",
+    "sink": "None，或与 q 同设备的 fp32 张量",
+    "block_table": "非 paged 模式须为 None",
+    "return_attn_probs": "须为 False",
+    "kv_indptr": "paged：每 batch 页号区间（int32）",
+    "kv_page_indices": "paged：页号表（int32，末维连续）",
+    "kv_last_page_lens": "paged：每 batch 末页长度（int32）"
+   },
+   "ret": "bool：能否由本 kernel 服务",
+   "helper": true
+  },
+  "flash_attn_varlen_m32x8": {
+   "summary": "varlen THD 主机入口：校验输入，求 gqa、softmax_scale（默认 1/√D）与窗口掩码开关，按需分配 out 与 LSE [nheads_q, total_q]，选 num_q_tiles 与 one_kv_tile，构建/缓存 kernel 并经 _run_compiled 启动。",
+   "params": {
+    "k": "K [total_k, nheads_k, qk_hdim]",
+    "v": "V [total_k, nheads_k, v_hdim]",
+    "cu_seqlens_q": "Q 累计长度（int32，batch+1 项）",
+    "cu_seqlens_k": "K 累计长度（int32，batch+1 项）",
+    "max_seqlen_q": "最大 Q 长度（决定 grid.x 与 num_q_tiles 选择）",
+    "max_seqlen_k": "最大 K 长度（决定是否走单 tile 核心）",
+    "softmax_scale": "softmax 缩放；None 时取 1/√qk_hdim",
+    "return_lse": "是否同时返回 LSE",
+    "num_q_tiles_per_wave": "每 wave q tile 数；None 时由 _pick_num_q_tiles 选 1 或 2"
+   },
+   "ret": "out，或 return_lse 时 (out, lse)"
+  },
+  "flash_attn_paged_m32x8": {
+   "summary": "分页 KV 主机入口：k/v 为页池 [num_blocks, page_size, nheads_k, D]（page_size 为 1 时三维），检查页连续与 2 的幂页大小，as_strided 成 token 行视图后启动 paged kernel。",
+   "params": {
+    "k": "K 页池 [num_blocks, page_size, nheads_k, qk_hdim]（或 page_size=1 的三维）",
+    "v": "V 页池，形状同 k（末维为 v_hdim）",
+    "qo_indptr": "每 batch 的 Q token 区间（int32，batch+1 项）",
+    "kv_indptr": "每 batch 在页号表中的区间（int32）",
+    "kv_page_indices": "页号表（int32）",
+    "kv_last_page_lens": "每 batch 末页有效长度（int32）",
+    "max_seqlen_q": "最大 Q 长度（决定 grid.x）",
+    "max_seqlen_k": "最大 K 长度（传给启动器）",
+    "softmax_scale": "softmax 缩放；None 时取 1/√qk_hdim",
+    "return_lse": "是否同时返回 LSE",
+    "num_q_tiles_per_wave": "每 wave q tile 数；None 时由 _pick_num_q_tiles 选 1 或 2"
+   },
+   "ret": "out，或 return_lse 时 (out, lse)",
+   "helper": true
+  },
+  "flash_attn_batch_m32x8": {
+   "summary": "批 BSHD 主机入口 [B, S, H, D]：空张量在主机侧直接处理（O 清零、LSE 为 -inf 或 sink），否则启动 BSHD kernel；LSE 为 [B, nheads_q, S_q]。",
+   "params": {
+    "q": "Q [B, S_q, nheads_q, qk_hdim]（bf16/fp16）",
+    "k": "K [B, S_k, nheads_k, qk_hdim]",
+    "v": "V [B, S_k, nheads_k, v_hdim]",
+    "softmax_scale": "softmax 缩放；None 时取 1/√qk_hdim",
+    "return_lse": "是否同时返回 LSE",
+    "lse": "可选 LSE 缓冲 [B, nheads_q, S_q]",
+    "num_q_tiles_per_wave": "每 wave q tile 数；None 时由 _pick_num_q_tiles 选 1 或 2"
+   },
+   "ret": "out，或 return_lse 时 (out, lse)",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 216,
+   "needle": "BIG_NEG = -1.0e30",
+   "title": "有限种子",
+   "body": "m 用 -1e30 而不是 -inf 作初值：全掩码行的 m 保持有限，m_prev - m_new 与 exp2 都不会碰到 -inf 减 -inf 产生 NaN。"
+  },
+  {
+   "line": 274,
+   "needle": "reuseA=False, reuseB=False",
+   "title": "关闭复用",
+   "body": "WMMA 的操作数复用位全关；modC 取默认值，返回的 8×f32 直接回灌作下一条的 C。"
+  },
+  {
+   "line": 333,
+   "needle": "sel_lo, sel_hi = _raw(fx.Int32(0x76543210))",
+   "title": "恒等选择子",
+   "body": "permlanex16 的两个选择子取恒等排列 0..15，效果是 lane l 与 l^16 交换：同一 q 行的另一半 kv 正在对端 lane 上。"
+  },
+  {
+   "line": 598,
+   "needle": "rocdl.s_setprio(2)",
+   "title": "抬高优先级",
+   "body": "WMMA 流整段 s_setprio(2)：反相时同 SIMD 的另一半正在跑 softmax VALU，GEMM 这一半要赢得发射仲裁；结束后 LO 回 0、HI 回 1。"
+  },
+  {
+   "line": 813,
+   "needle": "_PHYSICAL_SLOT = [2, 0, 1]",
+   "title": "槽重映射",
+   "body": "Q 占用物理槽 1 的 K chunk（并延伸到槽 2 的低 17 KB），只有物理槽 0 与 Q 不相交；把首 tile 所在的逻辑槽 1 映到物理槽 0，序言就能在读 Q 之前发出首 tile 的拷贝。"
+  },
+  {
+   "line": 834,
+   "needle": "_kv_swap_delta = _is_odd_warp * fx.Int32(n_block // 2)",
+   "title": "半区交换修正",
+   "body": "奇数 wave 先读高半区，于是第 f 个 kv 片段实际是物理片段 f ^ (num_kv_frags/2)；只有掩码需要绝对位置，用 ±n_block/2 修正。"
+  },
+  {
+   "line": 854,
+   "needle": "_q_chunk_sel = (warp_idx & fx.Int32(1))",
+   "title": "SIMD 伙伴分开",
+   "body": "wave w 与 w+4 共用一个 SIMD；按 wave 号最低位异或第 2 位选低/高 chunk，保证这对 wave 的 Q 区落在不同 chunk。"
+  },
+  {
+   "line": 1090,
+   "needle": "_TDM_TAP_FRAG = (0, 1, 2, 6)",
+   "title": "TDM 插点",
+   "body": "多条 TDM 拷贝时第 k 条在环的第 _TDM_TAP_FRAG[k] 个片段开头发出，前三条每片段一条，最后一条更靠后，避免成团压在 WMMA 流前面。"
+  },
+  {
+   "line": 1272,
+   "needle": "Barrier-count filler",
+   "title": "屏障计数填充",
+   "body": "HI 在进入循环前多做一次 fence，与 LO 循环结束后的裸屏障配对，使两半的 s_barrier 次数一致：HI 的排空屏障在体末、LO 的在体首，两者因此在同一体号的边界相遇。"
+  },
+  {
+   "line": 1589,
+   "needle": "_keep_phase_wall = qk_hdim >= 256",
+   "title": "相位墙开关",
+   "body": "必需的只有排空屏障；相位点的 s_barrier 只在 qk_hdim ≥ 256 且非双边窗口时保留（去掉会慢约 4%），编译期常量，两半一致。"
+  },
+  {
+   "line": 1684,
+   "needle": "rotation = list(range(1, N_KV_PP)) + [0]",
+   "title": "槽左旋",
+   "body": "yield 时把 3 个槽的 ds 指针与基址左旋：新槽 0 = tile u（下一体的 PV），新槽 1 = tile u+1，最旧的槽转到写入位置，无需运行期取模。"
+  },
+  {
+   "line": 3060,
+   "needle": "\"amdgpu-expert-scheduling-mode\": ENABLE_SCHED_MODE2",
+   "title": "专家调度模式",
+   "body": "打开 gfx1250 expert scheduling mode 2（DEP_MODE=2，关闭硬件发射互锁），由 LLVM 自行插入依赖覆盖；同时 waves_per_eu 设为 2。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    368,
+    393
+   ],
+   "title": "逐元素掩码",
+   "html": "<p>每个 lane 对自己的 8×num_kv_frags 个分数逐个算 <code>kv_pos</code>（半区基 + 片段×16 + i），超过 <code>min(q_max, kv_len-1)</code>、小于 <code>q_min</code> 或（无右界时）≥ <code>kv_len</code> 的置为 -inf。三个界都是 None 时整段不生成，无掩码子循环因此零开销。</p>"
+  },
+  {
+   "lines": [
+    400,
+    430
+   ],
+   "title": "行最大与延迟重缩放",
+   "html": "<p>树归约后用 <code>peer</code>（permlanex16）合并 l 与 l^16 得整行最大。只有行最大比旧 m 高出 <b>8×LOG2E</b> 时才更新 m（<code>need</code> 逐 lane 选择），<code>ballot</code> 把这个判定汇成 SGPR 掩码供调用方的统一分支；不更新时 corr 恰为 1。</p>"
+  },
+  {
+   "lines": [
+    1003,
+    1053
+   ],
+   "title": "首 tile 发射与序言屏障",
+   "html": "<p>TDM 传输下首 tile 的拷贝放在 <code>_early</code>：LO 发 K、HI 发 V，都写物理槽 0，在读 Q 之前出去；<code>tensor_wait(本半拷贝数)</code> 利用 TDM 计数器按序完成，只排空先发的 Q。中间 <code>_zero_slot</code> 把逻辑槽 0 的 V 区清零，首体 PV 的 P=0 不会遇到 0×NaN。最后 <code>_copy_fence</code> = tensor_wait(0) + gpu.barrier，发布首 tile 并保证所有 wave 都已读完 Q。</p>"
+  },
+  {
+   "lines": [
+    1601,
+    1630
+   ],
+   "title": "滞后半 HI 的一体",
+   "html": "<p>HI 先发下一 tile 的 V 拷贝（<code>sched_group_barrier</code> 把 TDM 穿插进 softmax 的 VALU），再对携带的 S(u-1) 做 softmax 与 O 重缩放；环头在 P 收窄前发出，<code>_keepalive</code> 把 bf16 转换钉在本块。相位点之后做 PV(u-1)+QK(u)，S(u) 作为携带值，体末 <code>_copy_fence</code> 排空自己的 V 拷贝并发布。</p>"
+  },
+  {
+   "lines": [
+    1631,
+    1672
+   ],
+   "title": "领先半 LO 的一体",
+   "html": "<p>LO 先把携带的 f32 P(u-1) 收窄为 bf16，然后过排空屏障（允许 <code>_num_head_carry</code> 条环头 ds_load 在途），补齐环头、发 K(u+1) 的 TDM（多条时由 <code>_tdm_tap</code> 分散进环），做 PV(u-1)+QK(u)。相位点之后做 softmax(u)，期间分页页号的 kmcnt 等待被覆盖；最后从 <code>v_slots[1]</code> 发下一体环头的 20 条 V load。</p>"
+  },
+  {
+   "lines": [
+    1749,
+    1769
+   ],
+   "title": "三段子循环",
+   "html": "<p>tile 流 [start, num_tiles] 拆成三个 <code>scf.for</code>：仅 mask_left 时存在的左边界段、掩码全关的干净段、以及带右边界与 <code>kv_len</code> 尾部掩码的右段。右段终点是 num_tiles+1，多出的一体是死体（QK/softmax 全被掩掉）；iter_args 连续穿过三段，槽轮转不被打断。</p>"
+  },
+  {
+   "lines": [
+    1779,
+    1795
+   ],
+   "title": "O 的 LDS 暂存位置",
+   "html": "<p>O 暂存在循环结束后 <code>slot_of[2]</code> 与 <code>slot_of[0]</code> 的 K chunk：奇偶 wave 分槽，<code>(w&gt;&gt;1)&amp;1</code> 选 0 或 17 KB 偏移，<code>w&gt;&gt;2</code> 选低/高半区。末体的死 tile 拷贝可能仍在途，所以先 <code>_copy_wait</code> 排空本 wave 的拷贝，再由尾声的裸屏障会合。</p>"
+  },
+  {
+   "lines": [
+    2116,
+    2175
+   ],
+   "title": "归一化、O 写回与 LSE",
+   "html": "<p>每个 q tile 的 O 乘 <code>1/d</code>（d 为 0 时乘 0 防 NaN），由 OManager 写进 LDS 后用 TDM store 写回全局，seq ≥ q_len 的行由硬件越界丢弃。LSE = (m + log2 d) / LOG2E，只由 lane 0..15 写（l 与 l^16 结果相同），越界行把字节偏移换成 <code>0x7FFFFFFF</code> 让 buffer_store 丢弃。</p>"
+  }
+ ],
+ "vars": {
+  "BLOCK_M": [
+   "Constexpr[int]",
+   "",
+   "每 WG 的 Q packed 行数 = 16 × num_q_tiles_per_wave × 8；默认 256，num_q_tiles 为 1 时 128"
+  ],
+  "WMMA_N": [
+   "Constexpr[int]",
+   "",
+   "每个 S^T 累加器覆盖的 kv 行数 16"
+  ],
+  "N_KV_PP": [
+   "Constexpr[int]",
+   "",
+   "K|V LDS 槽数 3：V(u-1)、K(u) 和正在写入的 u+1"
+  ],
+  "KV_PRODUCER_WARPS": [
+   "Constexpr[int]",
+   "",
+   "每半的生产者 wave 数 4：每个 wave 拷 n_block/4 行的一条带"
+  ],
+  "PVQK_RING": [
+   "Constexpr[int]",
+   "",
+   "PV+QK 共用 LDS→VGPR 环的存活 load 数 24"
+  ],
+  "PVQK_HEAD_CARRY": [
+   "Constexpr[int]",
+   "",
+   "LO 在体末（softmax 之后）提前发、跨回边携带的环头 load 数上限 20"
+  ],
+  "RESCALE_THRESHOLD": [
+   "Constexpr[float]",
+   "",
+   "延迟重缩放阈值 8（自然对数单位）：行最大上升不超过它就不更新 m"
+  ],
+  "BIG_NEG": [
+   "Constexpr[float]",
+   "",
+   "运行最大值种子 -1e30（有限），全掩码行不会出现 -inf 减 -inf"
+  ],
+  "USE_TDM_LOADER": [
+   "Constexpr[bool]",
+   "",
+   "True：Q/K/V 用 TDM 传输（V2 管理器）；False：cluster_load_async"
+  ],
+  "_SPLIT_STRIDE": [
+   "int",
+   "",
+   "一个 tile 两半区的间距 6 × 26 KB = 156 KB"
+  ],
+  "slot_bytes": [
+   "int",
+   "",
+   "一个槽低半的 K|V 两个 chunk = 52 KB"
+  ],
+  "_PHYSICAL_SLOT": [
+   "list[int]",
+   "[3]",
+   "逻辑槽到物理槽映射 [2, 0, 1]：首 tile（逻辑槽 1）放进与 Q 不相交的物理槽 0"
+  ],
+  "q_lds_warp": [
+   "fx.Int32",
+   "",
+   "本 wave 的 Q 私有 LDS 区基址（物理槽 1 的 K chunk 内，每 wave 17 KB）"
+  ],
+  "_q_chunk_sel": [
+   "fx.Int32",
+   "",
+   "wave 号最低位异或第 2 位：选低半或高半 chunk，使 SIMD 伙伴 w 与 w+4 分在不同 chunk"
+  ],
+  "_kv_swap_delta": [
+   "fx.Int32",
+   "",
+   "奇数 wave 为 n_block/2、偶数为 0：交换半区读顺序后的 kv 位置修正"
+  ],
+  "q_frags": [
+   "list[list[Vector]]",
+   "[num_q_tiles][qk_hdim/32]",
+   "Q 的 WMMA B 操作数（16 个 bf16），已乘 softmax_scale × LOG2E"
+  ],
+  "k_mgr": [
+   "KManagerV2 / KManagerPaged",
+   "",
+   "K 的 LDS 布局、TDM 描述符与 ds_load_b128 读取计划"
+  ],
+  "v_mgr": [
+   "VManagerV2 / VManagerPaged",
+   "",
+   "V 的 LDS 布局、TDM 描述符与 ds_load_tr16_b128 转置读取计划"
+  ],
+  "_kv_ctx": [
+   "ProducerCtx",
+   "",
+   "本 wave 在本半中的生产者序号（warp_idx % 4）与生产者总数"
+  ],
+  "start_tile_idx": [
+   "fx.Int32",
+   "",
+   "本 WG 的首个 KV tile（mask_left 时跳过窗口左侧的整块）"
+  ],
+  "num_tiles": [
+   "fx.Int32",
+   "",
+   "本 WG 的 KV tile 数 = ceil(kv_len_wg / n_block)"
+  ],
+  "last_tile_idx": [
+   "fx.Int32",
+   "",
+   "最后一个 tile（带 kv_len 尾部），预取越界时夹到它"
+  ],
+  "causal_off": [
+   "fx.Int32",
+   "",
+   "kv_len - q_len：底对齐 causal 的对角偏移"
+  ],
+  "_kv_drain": [
+   "tuple[int,int]",
+   "",
+   "(tensorcnt 深度, asynccnt 深度)，0 表示排空、-1 表示不等此计数器"
+  ],
+  "_q_state_slots": [
+   "int",
+   "",
+   "每 q tile 的 iter_args 数 = m、d、O、num_kv_frags 个 P/S"
+  ],
+  "_is_lagging_softmax": [
+   "bool",
+   "",
+   "HI 为真：softmax 比 GEMM 晚一个 tile"
+  ],
+  "carry_prev": [
+   "list[list[Vector]]",
+   "[num_q_tiles][num_kv_frags]",
+   "跨回边携带的 8×f32：LO 为 P(u-1)，HI 为 S(u-1)"
+  ],
+  "o_acc": [
+   "list[list[Vector]]",
+   "[num_q_tiles][d_tiles]",
+   "运行 O 累加器：lane l 元素 si 为 O[q=l%16, d=dt×16+(l//16)×8+si]"
+  ],
+  "s_acc": [
+   "list[list[Vector]]",
+   "[num_q_tiles][num_kv_frags]",
+   "QK 输出 S^T：lane l 元素 i 为 kv=f×16+(l//16)×8+i、q=l%16"
+  ],
+  "m_prev": [
+   "list[fx.Float32]",
+   "[num_q_tiles]",
+   "本 lane 所在 q 行的运行最大值（log2 域）"
+  ],
+  "rescale_masks": [
+   "list[fx.Int32] 或 None",
+   "[num_q_tiles]",
+   "每 q tile 的 ballot：哪些 lane 的行最大上升超过阈值"
+  ],
+  "head_carry": [
+   "list[Vector]",
+   "[_num_head_carry]",
+   "上一体发出、跨回边携带的环头 V load"
+  ],
+  "_num_prefetch": [
+   "int",
+   "",
+   "环的在途深度 NP：load 总数超过 24 时为 24 - 2×2 = 20"
+  ],
+  "_num_head_carry": [
+   "int",
+   "",
+   "LO 携带的环头条数 min(20, NP, V load 数)，HI 为 0"
+  ],
+  "prefetch_desc": [
+   "BufferOpDescriptor",
+   "",
+   "本体为 tile u+1 构造的拷贝描述符：LO 为 K、HI 为 V"
+  ],
+  "clean_lo_idx": [
+   "fx.Int32",
+   "",
+   "无掩码子循环的起点（左边界之后；mask_left 时再后移一体）"
+  ],
+  "clean_hi_idx": [
+   "fx.Int32",
+   "",
+   "无掩码子循环的终点：首个可能需要右掩码的 tile"
+  ],
+  "o_lds_warp": [
+   "fx.Int32",
+   "",
+   "本 wave 暂存 O 的 LDS 基址（循环结束后空闲槽的 K chunk 内）"
+  ],
+  "lane_idx": [
+   "fx.Int32",
+   "",
+   "lane 号 0..31（mbcnt）"
+  ],
+  "warp_idx": [
+   "fx.Int32",
+   "",
+   "wave 号 0..7；小于 4 为 LO，其余为 HI"
+  ],
+  "seq_idx": [
+   "list[fx.Int32]",
+   "[num_q_tiles]",
+   "本 lane 每个 q tile 的序列位置 = packed 行 // gqa"
+  ],
+  "q_head_idx": [
+   "list[fx.Int32]",
+   "[num_q_tiles]",
+   "本 lane 每个 q tile 的 q 头 = kv_head × gqa + packed 行 % gqa"
+  ],
+  "kv_head": [
+   "fx.Int32",
+   "",
+   "本 WG 的 kv 头号 = block_id.y"
+  ],
+  "kv_tile_start": [
+   "fx.Int32",
+   "",
+   "本体 softmax tile 的首个 kv 行（掩码基准）"
+  ],
+  "_keep_phase_wall": [
+   "bool",
+   "",
+   "qk_hdim ≥ 256 且非双边窗口时为真：相位点保留 s_barrier"
+  ],
+  "one_kv_tile": [
+   "bool",
+   "",
+   "max_seqlen_k ≤ n_block 时为真，改用单 tile 核心"
+  ],
+  "num_kv_frags": [
+   "int",
+   "",
+   "n_block / 16：每 q tile 的 S^T 累加器个数"
+  ],
+  "d_tiles": [
+   "int",
+   "",
+   "v_hdim / 16：每 q tile 的 O 累加器个数"
+  ],
+  "_num_vld": [
+   "int",
+   "",
+   "一个 V tile 的转置 load 总数 = d_tiles × (n_block/32) × 2"
+  ]
+ }
+}

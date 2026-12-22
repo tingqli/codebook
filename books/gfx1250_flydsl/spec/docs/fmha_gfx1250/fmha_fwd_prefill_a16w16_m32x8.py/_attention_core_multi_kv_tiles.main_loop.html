@@ -1,0 +1,14 @@
+<pre class="algo" title="\Call{FmhaBody}{}：主循环的一拍（tile u）">\If{LO（wave 0–3）}
+\State $\v{fm.P} \gets \mathrm{bf16}(\v{fm.P})$ \Comment{上一拍 softmax(u−1) 的结果}
+\State \Call{CopyFence}{} \Comment{tile u 的 K、V 已落地且全 WG 可见}
+\State 发 K(u+1) 的 TDM（多条时由 \code{_tdm_tap} 分散到环里）
+\State $\v{fm.O}, \v{fm.S} \gets$ \Call{PvQk}{$\v{fm.P}, \v{fm.V}_{u-1}, \v{fm.K}_u$}
+\State \Call{PhaseBarrier}{}
+\State $\v{fm.P}, \v{fm.m}, \v{fm.d}, \v{fm.O} \gets$ \Call{SoftmaxPhase}{$\v{fm.S}, \v{fm.O}$} \Comment{tile u}
+\Else \Comment{HI（wave 4–7）：晚半拍}
+\State 发 V(u+1) 的 TDM，\code{sched_group_barrier} 把它穿插进 softmax
+\State $\v{fm.P}, \v{fm.m}, \v{fm.d}, \v{fm.O} \gets$ \Call{SoftmaxPhase}{$\v{fm.S}, \v{fm.O}$} \Comment{上一拍留下的 S(u−1)}
+\State \Call{PhaseBarrier}{}
+\State $\v{fm.O}, \v{fm.S} \gets$ \Call{PvQk}{$\mathrm{bf16}(\v{fm.P}), \v{fm.V}_{u-1}, \v{fm.K}_u$}
+\State \Call{CopyFence}{}
+\EndIf</pre><p>两次排空屏障之间，LO 做 GEMM(u) 再 softmax(u)，HI 做 softmax(u−1) 再 GEMM(u)：同一个 SIMD 上的 wave i 与 i+4 一个在 WMMA、一个在 VALU（图见 <a class="line-jump" data-jump="fmha_gfx1250/fmha_fwd_prefill_a16w16_m32x8.py::WarpType">WarpType</a>）。GEMM 期间 s_setprio(2)。循环范围比 tile 数多一拍：第一拍的 PV 乘的是清零的槽，最后一拍的 QK 全被掩掉；范围拆成左边界、无掩码、右边界三段，中间的 tile 不做掩码运算。每拍结束槽指针左旋：新槽 0 = tile u，新槽 1 = u+1。</p>

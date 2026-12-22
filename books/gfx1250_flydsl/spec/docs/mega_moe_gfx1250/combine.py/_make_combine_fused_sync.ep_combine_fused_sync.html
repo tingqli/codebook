@@ -1,0 +1,1 @@
+<p>combine 之前的会合：一个 WG，线程 p 把 i64 phase 系统域写到 peer p 的 xdb 槽 [rank]，再自旋直到本地 xdb[p] ≥ phase（用 ≥：更快的 peer 可能已经进入下一轮）。它按 stream 顺序先于归约完成，归约 kernel 不必再加栅栏；同时把这一轮和下一次 dispatch 隔开。</p>

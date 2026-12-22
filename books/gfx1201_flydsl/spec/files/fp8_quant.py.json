@@ -1,0 +1,90 @@
+{
+ "mod_doc": "FP8 量化的主机入口 flydsl_fp8_quant：架构与形状检查，D64 融合或逐张量两遍，非 2 的幂的 D 补零。",
+ "func_docs": {
+  "_gpu_arch_cached": {
+   "summary": "按设备号缓存 gcnArchName 的基名（如 gfx1201）。",
+   "params": {
+    "index": "设备号"
+   },
+   "ret": "str",
+   "helper": true
+  },
+  "_gpu_arch": {
+   "summary": "某个设备的 gfx 架构名。",
+   "params": {
+    "device": "torch 设备"
+   },
+   "ret": "str",
+   "helper": true
+  },
+  "_validate_quant_buffer_byte_extent": {
+   "summary": "检查每个输入按补齐后的 D 计算的字节数小于 2³²：V# 的 num_records 是 32 位。",
+   "params": {
+    "q": "Q",
+    "k": "K",
+    "v": "V",
+    "head_dim": "原始 D",
+    "native_head_dim": "补齐后的 D"
+   },
+   "ret": "None；超限时抛 ValueError",
+   "helper": true
+  },
+  "flydsl_fp8_quant": {
+   "summary": "gfx1201 原生 FP8 flash attention 的 Q/K/V 量化入口：检查架构、dtype、形状与连续性；D = 64 且三者同形时走一个 WG 三个 wave 的融合 kernel，否则每个张量各做一次两遍量化。rotation 只用于 Q、K（旋转保持 QKᵀ 不变），V 不旋转。",
+   "params": {
+    "q": "Q（bf16 BSHD）",
+    "k": "K",
+    "v": "V",
+    "rotation": "Q、K 是否做 FWHT（默认 True）"
+   },
+   "ret": "(q8, k8, v8, sq, sk, sv)"
+  },
+  "flydsl_fp8_quant.quant_one": {
+   "summary": "量化一个张量：D 为 2 的幂时直接调用；否则补零到下一个 2 的幂、不旋转量化，再切回原宽度。",
+   "params": {
+    "x": "要量化的张量",
+    "do_rotate": "是否旋转"
+   },
+   "ret": "(x_fp8, scale)",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 79,
+   "needle": "if arch != \"gfx1201\":",
+   "title": "只给 gfx1201",
+   "body": "这个量化器服务于 gfx1201 的 FP8 flash attention，其他架构直接拒绝。"
+  },
+  {
+   "line": 101,
+   "needle": "padded_dim = 1 << (head_dim - 1).bit_length()",
+   "title": "补到 2 的幂",
+   "body": "非 2 的幂的 D（如 96、160）补零后用现成的 2 的幂特化，不旋转。"
+  },
+  {
+   "line": 120,
+   "needle": "if head_dim == 64 and q.shape == k.shape == v.shape:",
+   "title": "D64 融合",
+   "body": "Q/K/V 同形且 D = 64：一个 WG 三个 wave 一次处理三个张量的同一行。"
+  },
+  {
+   "line": 141,
+   "needle": "v8, sv = quant_one(v, do_rotate=False)",
+   "title": "V 不旋转",
+   "body": "旋转只为降低 QKᵀ 两侧的离群值；V 直接按自己的尺度量化。"
+  }
+ ],
+ "vars": {
+  "padded_dim": [
+   "int",
+   "2 的幂",
+   "D 向上取到 2 的幂：非 2 的幂的 D 补零后走现成的特化。"
+  ],
+  "_BUFFER_BYTE_EXTENT_LIMIT": [
+   "int",
+   "2³²",
+   "V# num_records 的上限。"
+  ]
+ }
+}

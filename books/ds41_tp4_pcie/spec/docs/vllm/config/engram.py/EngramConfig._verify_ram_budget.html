@@ -1,0 +1,1 @@
+<p>在模型构造之前做：要锁住的字节数加 4 GiB 余量，与本机可用内存比较，不够就抛 <code>ValueError</code>，报错信息里写明“RAM mode never falls back to disk or device storage”。不回落是刻意的：RAM 模式与 disk 模式的延迟差一个数量级，悄悄换模式会让吞吐的变化无从解释。</p><p>通过后把字节数记进 <code>_ram_budget_checked_nbytes</code>：配置序列化到 worker、或草稿模型再校验一次时，同样的大小直接跳过——否则后来的检查会拿“别的 rank 已经锁走一部分之后剩下的内存”去比整张表，把正常的配置判成不够。拿不到可用内存数字时只记警告并放行，这时分配失败会在加载时才暴露。</p>

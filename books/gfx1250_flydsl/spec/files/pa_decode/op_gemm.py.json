@@ -1,0 +1,274 @@
+{
+ "mod_doc": "paged attention decode 的 GEMM 包装：gfx942 / gfx950 的 MFMA 版与 gfx1250 的 WMMA 版。",
+ "func_docs": {
+  "PaDecodeGemm": {
+   "summary": "pa_decode 在 CDNA3/CDNA4（gfx942/gfx950，wave64）上的 MFMA 封装：QK / PV 的 FP8、BF16、MXFP4 缩放 MFMA 与 FP8 打包，由 pipeline.py 的 PaDecodePipeline 使用；gfx1250 没有 MFMA，NVFP4 tile 用下面的 Gfx1250Gemm。",
+   "helper": true
+  },
+  "PaDecodeGemm.__init__": {
+   "summary": "保存 traits（PV_BF16、WIDE_FP8_MFMA、PACKS_PER_MFMA、NCHUNK、N_SUBCHUNKS、NVOPS、IS_GFX950 等编译期开关）。",
+   "params": {
+    "self": "PaDecodeGemm 实例",
+    "traits": "pa_decode 编译期 traits"
+   },
+   "helper": true
+  },
+  "PaDecodeGemm.mfma": {
+   "summary": "对 k_packs 个 i64 操作数 pack 连续累加 MFMA：PV_BF16 时每 pack 一条 mfma_f32_16x16x16bf16_1k（i64 位转成 4×i16）；WIDE_FP8_MFMA 时把 PACKS_PER_MFMA 个 K32 pack 拼成 K128，走 mfma_scale_f32_16x16x128_f8f6f4 且两侧都用单位 E8M0 尺度；否则每 pack 一条 mfma_f32_16x16x32_fp8_fp8。",
+   "params": {
+    "self": "PaDecodeGemm 实例"
+   },
+   "ret": "Vector[4×f32]：wave64 的 16×16 累加器",
+   "helper": true
+  },
+  "PaDecodeGemm.mfma_bf16_k32": {
+   "summary": "gfx950 的 K32 BF16 MFMA：把相邻两个 K16 pack 拼成 8×bf16，A、B 用同一个 K 排列，点积不变而 mfma_f32_16x16x32_bf16 的条数减半。",
+   "params": {
+    "self": "PaDecodeGemm 实例"
+   },
+   "ret": "Vector[4×f32]：累加器",
+   "helper": true
+  },
+  "PaDecodeGemm.qk_bf16_k32": {
+   "summary": "K 块 a（16 token）对一个 M tile 的 N_SUBCHUNKS 个 Q pack 求分数：零累加器出发调用 mfma_bf16_k32。",
+   "params": {
+    "self": "PaDecodeGemm 实例",
+    "q_ops": "该 M tile 的 Q pack 列表",
+    "a": "K 块号（16 token 一块）"
+   },
+   "ret": "fx.Vector[4×f32]：该 K 块的 QK 分数",
+   "helper": true
+  },
+  "PaDecodeGemm.pv_bf16_k32": {
+   "summary": "把 NVOPS 个 V / P pack 的 K32 BF16 MFMA 累加进已重缩放的运行输出 acc。",
+   "params": {
+    "self": "PaDecodeGemm 实例",
+    "acc": "已乘修正因子的运行输出累加器"
+   },
+   "ret": "fx.Vector[4×f32]：更新后的输出累加器",
+   "helper": true
+  },
+  "PaDecodeGemm.fp8_words": {
+   "summary": "把 FP32 向量每 4 个值用两条 cvt_pk_fp8_f32 打成一个 FP8 dword（先写低半字再写高半字）；gfx950 上第一条的旧字给 undef，省掉一次清零。",
+   "params": {
+    "self": "PaDecodeGemm 实例",
+    "vf32": "FP32 向量（长度为 4 的倍数）"
+   },
+   "ret": "fx.Vector[(n/4)×i32]：打包好的 FP8 字",
+   "helper": true
+  },
+  "PaDecodeGemm.qk": {
+   "summary": "对 NCHUNK 个 16-token K 块，各从零累加 N_SUBCHUNKS 个 pack 的 mfma（K 块 a × Q 的 M tile m），每块得到一份分数片段。",
+   "params": {
+    "self": "PaDecodeGemm 实例",
+    "q_ops": "全部 M tile 的 Q pack 列表",
+    "m": "M tile 号（16 个查询行一块）"
+   },
+   "ret": "list[fx.Vector[4×f32]]：每个 K 块的 QK 分数",
+   "helper": true
+  },
+  "PaDecodeGemm.qk_mxfp4": {
+   "summary": "MXFP4 K tile 的 QK：每 16-token 块一条 mfma_scale_f32_16x16x128_f8f6f4，A = 打包 E2M1 K（每块 5 个 dword 中的后 4 个，另补 4 个零 dword，cbsz=4 表示 FP4），B = E4M3 Q；A 尺度是该块的 E8M0 字节，B 尺度只是查询尺度的指数字节，尾数由调用者之后再乘，累加器不被放大。",
+   "params": {
+    "self": "PaDecodeGemm 实例",
+    "k_raw": "MXFP4 K 原始 dword（每 16-token 块 5 个：尺度字 + 4 个 e2m1 字）",
+    "k_scales": "每块 A 的 E8M0 尺度字节",
+    "q_op": "E4M3 查询操作数",
+    "q_scale_byte": "查询尺度的 E8M0 指数字节（fp32 位右移 23）"
+   },
+   "ret": "list[fx.Vector[4×f32]]：每块的 QK 分数",
+   "helper": true
+  },
+  "PaDecodeGemm.pv": {
+   "summary": "PV：从零累加器出发对 NVOPS 个 pack 调用 mfma。",
+   "params": {
+    "self": "PaDecodeGemm 实例"
+   },
+   "ret": "fx.Vector[4×f32]：该块的输出片段",
+   "helper": true
+  },
+  "Gfx1250Gemm": {
+   "summary": "gfx1250（wave32）的 WMMA 封装，全为静态方法：mma_mx 是 E8M0 缩放的 16×16×128 f8f6f4 WMMA，mma 是 BF16 16×16×32 或 FP8 16×16×64 / 16×16×128 WMMA；NVFP4 tile 的 PV 用 mma(bf16=True)。"
+  },
+  "Gfx1250Gemm.mma_mx": {
+   "summary": "从零累加器做一条 v_wmma_scale_f32_16x16x128_f8f6f4：A 固定 E2M1（每 lane 8 dword），B 为 E4M3（16 dword）或 E2M1（8 dword）；lane (r, h) 持行/列 r 的 K 字节 [16h, 16h+16) 与 [32+16h, +16)；每 32 个 K 一个 E8M0 尺度，由 lane 0-15 提供。",
+   "params": {
+    "a": "E2M1 A 操作数（每 lane 8×i32）",
+    "b": "B 操作数（E4M3 16×i32 或 E2M1 8×i32）",
+    "scale_a": "A 的 E8M0 尺度 dword（字节 b 管 K 32b..32b+31）",
+    "scale_b": "B 的 E8M0 尺度 dword",
+    "fmt_b": "B 格式码（FMT_E4M3=0 或 FMT_E2M1=4）"
+   },
+   "ret": "fx.Vector[8×f32]：16×16 结果，lane 持列 lane%16、行 8·(lane/16)+[0,8)",
+   "helper": true
+  },
+  "Gfx1250Gemm.mma": {
+   "summary": "一条 gfx1250 WMMA 累加：bf16=True 时 v_wmma_f32_16x16x32_bf16，k==128 时 v_wmma_f32_16x16x128_fp8_fp8，否则 v_wmma_f32_16x16x64_fp8_fp8。",
+   "params": {
+    "a": "A 操作数（16×bf16 或 FP8 i32 向量）",
+    "b": "B 操作数",
+    "acc": "累加器 Vector[8×f32]",
+    "k": "FP8 时的 K（64 或 128）",
+    "bf16": "True 时用 BF16 16×16×32"
+   },
+   "ret": "fx.Vector[8×f32]：更新后的累加器",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 15,
+   "needle": "UNIT_E8M0_SCALES = 0x7F7F7F7F",
+   "title": "单位尺度",
+   "body": "四个 E8M0 字节都是 127 即 2^0：借缩放 MFMA 做 K128 FP8 而不缩放。"
+  },
+  {
+   "line": 33,
+   "needle": "mfma_f32_16x16x16bf16_1k",
+   "title": "BF16 MFMA",
+   "body": "i64 pack 里的 4 个 bf16 只在这里位转换成指令要的 4×i16。"
+  },
+  {
+   "line": 52,
+   "needle": "acc = fx.rocdl.mfma_scale_f32_16x16x128_f8f6f4(",
+   "title": "借缩放指令",
+   "body": "宽 FP8 路径用 scaled K128 MFMA 配单位尺度；acc 之后依次是 cbsz（A 格式）、blgp（B 格式）、A 尺度选择、A 尺度、B 尺度选择、B 尺度。"
+  },
+  {
+   "line": 118,
+   "needle": "old = llvm.mlir_undef(T.i32) if const_expr(self.traits.IS_GFX950) else 0",
+   "title": "undef 旧字",
+   "body": "第二条转换写高半字，第一条的旧值无关紧要；gfx950 上给 undef 省掉清零。"
+  },
+  {
+   "line": 148,
+   "needle": "[fx.Int32(k_raw[a * 5 + 1 + i]) for i in range_constexpr(4)]",
+   "title": "跳过尺度字",
+   "body": "每块 5 个 dword 的第 0 个携带 E8M0 尺度，载荷是后 4 个；高 4 个 dword 补零。"
+  },
+  {
+   "line": 177,
+   "needle": "FMT_E4M3, FMT_E2M1 = 0, 4",
+   "title": "格式码",
+   "body": "缩放 WMMA 的 fmtA / fmtB 编码：0 为 E4M3，4 为 E2M1。"
+  },
+  {
+   "line": 189,
+   "needle": "fx.rocdl.wmma_scale_f32_16x16x128_f8f6f4(",
+   "title": "缩放 WMMA",
+   "body": "gfx1250 指令：每 32 个 K 一个 E8M0 尺度，累加器从零开始。"
+  },
+  {
+   "line": 214,
+   "needle": "fx.rocdl.wmma_f32_16x16x128_fp8_fp8(",
+   "title": "FP8 K128",
+   "body": "一条 WMMA 完成 128 维 FP8 点积，结果 8×f32 / lane。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    22,
+    72
+   ],
+   "title": "三种 MFMA 模式",
+   "html": "<p>gfx942/gfx950（wave64）路径。<b>PV_BF16</b>：每个 i64 pack 位转成 4×i16，一条 <code>mfma_f32_16x16x16bf16_1k</code>；<b>WIDE_FP8_MFMA</b>：PACKS_PER_MFMA 个 K32 pack 拼成 K128，走 <code>mfma_scale_f32_16x16x128_f8f6f4</code>，两侧尺度都是单位 E8M0 <code>0x7F7F7F7F</code>；默认每 pack 一条 <code>mfma_f32_16x16x32_fp8_fp8</code>。</p>"
+  },
+  {
+   "lines": [
+    140,
+    167
+   ],
+   "title": "MXFP4 的 QK",
+   "html": "<p><code>k_raw</code> 每 16-token 块 5 个 dword：第 0 个带 E8M0 尺度（调用者取出成 <code>k_scales</code>），后 4 个是 32 个 e2m1。高 4 dword 补零，cbsz=4 声明 A 为 FP4、blgp=0 声明 B 为 FP8。B 尺度只取查询尺度的指数字节，尾数由调用者之后乘回，累加器不会被放大。</p>"
+  },
+  {
+   "lines": [
+    180,
+    199
+   ],
+   "title": "gfx1250 缩放 WMMA",
+   "html": "<p>一条 <code>v_wmma_scale_f32_16x16x128_f8f6f4</code>，C 为零。A 固定 E2M1（每 lane 8 dword = 64 个值），B 为 E4M3（16 dword）或 E2M1；每 32 个 K 一个 E8M0 尺度，由 lane 0-15 的 dword 提供。用原始 op 而非 WMMAScale atom，因为操作数是寄存器向量而非 rmem 张量。</p>"
+  },
+  {
+   "lines": [
+    202,
+    227
+   ],
+   "title": "WMMA 三选一",
+   "html": "<p>按编译期参数选 <code>v_wmma_f32_16x16x32_bf16</code>（bf16=True）、<code>v_wmma_f32_16x16x128_fp8_fp8</code>（k=128）或 <code>v_wmma_f32_16x16x64_fp8_fp8</code>。wave32 下 16×16 f32 累加器每 lane 8 个值：列 lane%16、行 8·(lane/16)+[0,8)。</p>"
+  }
+ ],
+ "vars": {
+  "UNIT_E8M0_SCALES": [
+   "int 常量",
+   "",
+   "0x7F7F7F7F：四个 E8M0 字节都是 127 = 2^0，缩放 MFMA 不缩放"
+  ],
+  "MFMA_ACC_ELEMS": [
+   "Constexpr[int]",
+   "",
+   "wave64 16×16 累加器每 lane 元素数 4"
+  ],
+  "traits": [
+   "PaDecodeTraits",
+   "",
+   "编译期开关集合"
+  ],
+  "a_pack": [
+   "Vector",
+   "4×i16 / 8×i32 / 8×bf16",
+   "A 操作数：由 i64 pack 位转换得到"
+  ],
+  "b_pack": [
+   "Vector",
+   "同 a_pack",
+   "B 操作数"
+  ],
+  "acc": [
+   "Vector[f32]",
+   "MFMA 4 / WMMA 8",
+   "累加器"
+  ],
+  "k_packs": [
+   "int",
+   "",
+   "K 方向 pack 数：FP8 每 pack K32，BF16 每 pack K16"
+  ],
+  "frag_Ss": [
+   "list[Vector[4×f32]]",
+   "NCHUNK",
+   "每个 16-token K 块的 QK 分数"
+  ],
+  "a_k": [
+   "Vector[8×i32]",
+   "",
+   "MXFP4 的 A 操作数：4 个 e2m1 dword + 4 个零"
+  ],
+  "old": [
+   "i32 或 undef",
+   "",
+   "cvt_pk_fp8_f32 写入的旧字"
+  ],
+  "words": [
+   "list[i32]",
+   "n/4",
+   "打包好的 FP8 dword"
+  ],
+  "FMT_E4M3": [
+   "int",
+   "",
+   "缩放 WMMA 的 E4M3 格式码 0"
+  ],
+  "FMT_E2M1": [
+   "int",
+   "",
+   "缩放 WMMA 的 E2M1 格式码 4"
+  ],
+  "result": [
+   "ir.Value",
+   "8×f32",
+   "WMMA 结果"
+  ]
+ }
+}

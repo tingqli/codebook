@@ -1,0 +1,10 @@
+<p>一次调用：<code>x bf16 [T, H]</code>、<code>wts f32 [T, topk]</code>、<code>topk_ids [T, topk]</code> → <code>bf16 [T, H]</code>（指向内部输出缓冲的视图，下一次调用会覆盖）。</p>
+<pre class="algo" title="\code{forward}：选路并分派一次调用">\Input{$\v{x}$、$\v{wts}$、$\v{ids}$（HBM）；可选 counts、max_tokens、route}
+\Output{$\v{y}$}
+\State $\v{rho}, \v{bz} \gets$ \Call{Pick}{$\v{T}$, counts, max_tokens, route} \Comment{没给 route 时由 \Call{Route}{counts, max_tokens} 选；拒绝本实例没有建的路径}
+\If{$\v{rho}$ = small_M} \Return \Call{ForwardSmallM}{$\v{x}, \v{wts}, \v{ids}$}，容量取 $\v{bz}$ \Comment{MI308X 上 $\v{bz}$ 还挑内核变体}
+\State $\v{ids}, \v{wts} \gets$ \Call{Routes}{$\v{ids}, \v{wts}$}
+\State $\v{mu} \gets$ \Call{MainOnly}{$\v{rho}$, counts}
+\Return $\v{rho}$ 路径的 \Call{ExtendRuntime.forward}{$\v{x}, \v{ids}, \v{wts}, \v{Wd}, \v{mu}$} \Comment{main 与 hybrid 共用一套行缓冲}</pre>
+<div class="callout warn"><b>各卡必须选同一条路</b>：路径不同的 rank 互相等不到对方的标志，会挂死。<code>counts</code> 在所有 rank 上必须是同一份列表；调试时
+<code>check_route=True</code> 会先用 <code>torch.distributed</code> all-reduce 比对各卡的选择。</div>

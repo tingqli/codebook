@@ -1,0 +1,61 @@
+{
+ "mod_doc": "两件基础设施：_ffi / _LazyExtern（第一次调用时定位 bitcode 并 link_extern）与 cco_struct（让 fx.struct 保留方法）。",
+ "func_docs": {
+  "_load_flydsl": {
+   "summary": "导入 FlyDSL 的 ffi 与 link_extern；没有 FlyDSL 时给出明确的 ImportError。",
+   "ret": "tuple(ffi, link_extern)",
+   "helper": true
+  },
+  "_LazyExtern": {
+   "summary": "惰性 extern：第一次被调用时定位 bitcode 并 link_extern，按 bitcode 路径缓存；同时登记网卡参数模块（只有 GDA 包装需要）。"
+  },
+  "_LazyExtern.__init__": {
+   "summary": "记下符号名、参数与返回类型、是否纯函数。",
+   "params": {
+    "self": "惰性 extern"
+   },
+   "helper": true
+  },
+  "_LazyExtern.__call__": {
+   "summary": "追踪时的调用：按当前目标架构找 bitcode，取（或建）链接好的 extern 并调用，把 bitcode 登记为 kernel 的链接库。",
+   "params": {
+    "self": "惰性 extern",
+    "args": "调用参数（FlyDSL 值）"
+   },
+   "ret": "FlyDSL 值：extern 的返回值",
+   "helper": true
+  },
+  "_ffi": {
+   "summary": "生成一个 _LazyExtern。",
+   "ret": "_LazyExtern",
+   "helper": true
+  },
+  "cco_struct": {
+   "summary": "带方法的 FlyDSL 结构装饰器：收集方法与 property，fx.struct 重建数据类后再挂回去。",
+   "params": {
+    "klass": "要装饰的类"
+   },
+   "ret": "class"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 81,
+   "needle": "arch = get_backend().target.arch",
+   "title": "目标架构",
+   "body": "FlyDSL 正在为哪个架构编译（FLYDSL_GPU_ARCH 或本机）；bitcode 按架构各一份。"
+  },
+  {
+   "line": 86,
+   "needle": "bitcode, *params = find_cco_link_libs(arch)",
+   "title": "定位 bitcode",
+   "body": "依次查 MORI_CCO_BC、预构建目录、JIT 缓存（缺了就 hipcc 编译）；params 是网卡参数模块，只有 GDA 包装需要。"
+  },
+  {
+   "line": 124,
+   "needle": "cls = fx.struct(klass)",
+   "title": "重建数据类",
+   "body": "fx.struct 按字段注解重建类、丢掉方法；下面把方法挂回去。"
+  }
+ ]
+}

@@ -1,0 +1,1 @@
+<p>tile 是在生产形状上实测选出的。BLOCK_M = 256 时一个 WG 16 个 wave（512 线程），K / V 进 LDS 后被更多 Q 行复用；causal 用小 tile，减少对角线上被 mask 浪费的工作。</p>

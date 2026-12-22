@@ -1,0 +1,13 @@
+<pre class="algo" title="\Call{KLoop}{}：一个 WG 在 nb 级环上的 K 循环">\Input{$\v{g8.KT}$ 个 K tile，$\v{g8.nb}$ 级 LDS 环}
+\If{cluster} \Call{ClusterBarrier}{} \Comment{同 cluster 的 WG 对齐，再发多播}
+\For{$i = 0$ \textbf{to} $\v{g8.nb} - 2$} \Call{TdmIssue}{$i, i$} \Comment{序言：nb−1 个 tile 在途}
+\For{$k = 0$ \textbf{to} $\v{g8.KT} - \v{g8.nb}$}
+\State \Call{PipelineFence}{$\v{g8.nb} - 2$} \Comment{t_k 已落地，旧槽已读完}
+\State \Call{ComputeTile}{$k$} \Comment{第 0 个 K 步里夹带 \Call{TdmIssue}{$(k + \v{g8.nb} - 1) \bmod \v{g8.nb},\ k + \v{g8.nb} - 1$}}
+\If{cluster 且 $k \bmod \v{g8.nb} = \v{g8.nb} - 1$} \Call{ClusterBarrier}{}
+\EndFor
+\For{$j = 0$ \textbf{to} $\v{g8.nb} - 2$} \Comment{排空：不再发 TDM}
+\State \Call{PipelineFence}{$\v{g8.nb} - 2 - j$}
+\State \Call{ComputeTile}{$\v{g8.KT} - \v{g8.nb} + 1 + j$}
+\EndFor
+\State \Call{GemmEpilogue}{}</pre><p>pipeline_fence(nb−2) 一次给出两点保证：t_k 已经落地（只允许 nb−2 条 TDM 在途），所有 wave 都读完了 t_(k−1) 的槽——这一拍要发的 t_(k+nb−1) 正好写进那个槽。排空阶段允许在途数逐拍减 1；PTPC 在最后一个 tile 之前就发出 fp32 scale 的 buffer load，延迟藏在最后一个 tile 的计算后面。</p>

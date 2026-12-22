@@ -1,0 +1,825 @@
+{
+ "mod_doc": "vLLM 的 B12X PCIe 适配器：读阈值环境变量，建 one-shot / DMA / two-shot 运行时，为模型声明的集合通信形状做准备期计划，运行期决定一次 TP AllReduce 是否交给 B12X。",
+ "func_docs": {
+  "B12xPcieInvocation": {
+   "summary": "模型层在准备期之前声明的一次原生集合通信调用（冻结 dataclass）：名字、操作（普通 all_reduce，或 all_reduce + 残差加 + RMSNorm 融合）、精确的形状/dtype/步长、输入对齐、融合时的 norm 权重与 epsilon、可选语义通道与持久输入缓冲。B12X 只为声明过的调用建计划（plan），运行时张量的形状、dtype、步长（融合时还有权重与 epsilon）必须逐项匹配才会走 B12X。",
+   "params": {
+    "name": [
+     "str",
+     "唯一名字，如 前缀.row_all_reduce.m8；作计划与集合需求的键"
+    ],
+    "operation": [
+     "Literal['all_reduce', 'all_reduce_fused_add_rms_norm']",
+     "普通 all-reduce 或融合 add+RMSNorm"
+    ],
+    "shape": [
+     "tuple[int, ...]",
+     "精确形状，通常是 (行数, hidden)"
+    ],
+    "dtype": [
+     "torch.dtype",
+     "fp16 / bf16 / fp32"
+    ],
+    "strides": [
+     "tuple[int, ...] | None",
+     "元素步长；None 表示行主序连续"
+    ],
+    "input_alignment": [
+     "int",
+     "输入地址对齐字节数，默认 16，须为 ≥16 的 2 的幂"
+    ],
+    "norm_weight": [
+     "torch.Tensor | None",
+     "融合操作的 RMSNorm 权重 [hidden]"
+    ],
+    "epsilon": [
+     "float | None",
+     "融合操作的 RMSNorm epsilon"
+    ],
+    "channel_id": [
+     "str | None",
+     "语义通道名；None 用单通道"
+    ],
+    "persistent_input": [
+     "torch.Tensor | None",
+     "生产者的持久输入缓冲；直接注册（不暂存）路径必须提供"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "B12xPcieInvocation.__post_init__": {
+   "summary": "构造后立即校验声明：操作只能是两种之一；名字非空、形状每维为正 int；dtype 限 fp16/bf16/fp32；strides 与 shape 等长且为正；对齐为 ≥16 的 2 的幂；融合操作必须恰好带 norm 权重和非负 epsilon，普通操作不能带 RMSNorm 参数。违例抛 ValueError，错误在模型声明时暴露，而不是拖到 CUDA graph 捕获。",
+   "ret": "None",
+   "helper": true
+  },
+  "_parse_byte_size": {
+   "summary": "把 \"96KB\"、\"6MB\" 这类环境变量值解析为字节数：不分大小写，整数后跟可选的 k/m/g/t、i、b，单位一律按 2 的幂（KB = KiB = 1024 B），无单位即字节。所以镜像中的 96KB 是 98304 B，正好装下 8 个 Engram token 的行（每行 12 KiB）。",
+   "params": {
+    "value": "环境变量原文"
+   },
+   "ret": "int：字节数（允许负号，由调用方检查非负）；格式或后缀非法时抛 ValueError",
+   "helper": true
+  },
+  "_twoshot_max_bytes": {
+   "summary": "读 VLLM_PCIE_TWOSHOT_ALLREDUCE_MAX_SIZE，作为选用无损 BF16 两段式（two-shot）all-reduce 的字节上限；空串、0、off、none、disabled 都表示关闭。镜像设为 off，因此 TP4 上不会建 two-shot 运行时。",
+   "ret": "int：字节上限，0 表示关闭",
+   "helper": true
+  },
+  "_load_b12x_twoshot_bf16": {
+   "summary": "惰性导入 b12x 的 PCIeTwoShotBF16 并缓存。只有 b12x 包本身缺失时返回 None；b12x 内部其他模块缺失的 ModuleNotFoundError 照常抛出，不被吞掉。",
+   "ret": "PCIeTwoShotBF16 类，或 None",
+   "helper": true
+  },
+  "_load_b12x_pcie": {
+   "summary": "惰性导入 b12x 的 AllReduce（即按 world size 分派的 PCIeAllReduce）、DmaAllReduce 与 is_supported 并缓存。b12x 未安装时返回 None，适配器保持禁用，所有 all-reduce 交给后续后端。",
+   "ret": "(AllReduce, DmaAllReduce, is_supported) 三元组，或 None",
+   "helper": true
+  },
+  "_load_b12x_recommended_max_bytes": {
+   "summary": "惰性导入 b12x 的 recommended_max_bytes（按拓扑推荐 one-shot 容量）并缓存；b12x 缺失时返回 None。",
+   "ret": "recommended_max_bytes 函数，或 None",
+   "helper": true
+  },
+  "_allreduce_max_bytes": {
+   "summary": "普通 one-shot 的字节上限：只要进程环境里显式设置了 VLLM_PCIE_ONESHOT_ALLREDUCE_MAX_SIZE 就原样采用；否则取 vLLM 默认值，再交给 b12x 的 recommended_max_bytes 按 world size 调整（TP2 推送可抬高，TP9/TP10 压低）。镜像显式设了 96KB，推荐函数在 TP4 上不起作用。",
+   "ret": "int：普通 one-shot 字节上限",
+   "helper": true
+  },
+  "_oneshot_limits": {
+   "summary": "返回 (普通 one-shot 上限, 融合 add+RMSNorm 上限, 缓冲字节数)，第三项取两者与 16 的最大值，用作每个 rank 的 eager 暂存缓冲大小和运行时 max_size。镜像中三项都是 96 KiB。任一上限为负则报错。",
+   "ret": "tuple[int, int, int]：(allreduce_max, fused_max, buffer_bytes)，单位字节"
+  },
+  "_dma_min_bytes": {
+   "summary": "读 VLLM_PCIE_DMA_MIN_BYTES：off/disabled/none 关闭 DMA 路径，否则解析为 DMA 的最小字节数（镜像 6MB = 6 MiB）。注意这里 \"0\" 不是关闭，而是 0 字节下限。",
+   "ret": "int：最小字节数；None 表示关闭",
+   "helper": true
+  },
+  "_dma_capacity_plan": {
+   "summary": "从当前 vLLM 配置推出 DMA all-reduce 的静态容量：对主模型及（若有）草稿模型，元素数 = max_num_batched_tokens × hidden_size，按模型 dtype 记一项，并为 FP32 归约记同样的元素数。没有模型配置时返回 None，DMA 不建立。",
+   "ret": "dict[torch.dtype, int]：每种 dtype 的元素上限；或 None",
+   "helper": true
+  },
+  "_is_piecewise_cudagraph_runtime": {
+   "summary": "判断当前 forward context 是否处于 PIECEWISE CUDA graph 运行模式；导入失败或没有 forward context 时为 False。本文件中没有调用者。",
+   "ret": "bool",
+   "helper": true
+  },
+  "B12xPcieAllReduce": {
+   "summary": "vLLM CudaCommunicator 中 B12X PCIe all-reduce 的适配器（b12x_ar_comm），在 all_reduce 分派链中排第一：should_custom_ar 为 True 才由它处理，否则张量交给 NCCL 对称内存、FlashInfer PCIe IPC、AITER、vLLM custom all-reduce 等后续后端，最后是 PyNCCL。它持有 b12x 的 one-shot 运行时（必需）以及可选的 DMA 与 two-shot 运行时，收集模型层的调用声明，在 CUDA graph 捕获前生成准备单元与计划；任一 rank 初始化失败时全组一起保持 disabled。",
+   "params": {
+    "group": [
+     "ProcessGroup",
+     "CudaCommunicator 传入的 CPU 组：取 rank 信息，并对失败标志做一致决定"
+    ],
+    "device_group": [
+     "ProcessGroup | None",
+     "CUDA（NCCL）组：交给 b12x 交换 IPC 句柄；None 时禁用"
+    ],
+    "device": [
+     "torch.device",
+     "本 rank 的 GPU"
+    ],
+    "global_ranks": [
+     "Sequence[int] | None",
+     "组内各 rank 的全局号；None 时为 0..world_size-1"
+    ]
+   },
+   "ret": "—"
+  },
+  "B12xPcieAllReduce.__init__": {
+   "summary": "先置 disabled，再依次检查：有 CUDA 进程组、组在单节点内、b12x 已安装、设备为 SM120/SM121 且可见至少 2 块 GPU。然后按 _oneshot_limits 构造 b12x AllReduce（单通道、并发通道 1、eager 暂存缓冲 = max_size = 96 KiB），用 _all_ranks_succeeded 让全组对成败达成一致，失败则关闭已建运行时并返回。成功后再建 DMA 与 two-shot、登记为准备单元提供者，最后置 disabled=False。",
+   "params": {
+    "group": "CPU 组",
+    "device_group": "CUDA 组，交换 IPC 句柄",
+    "global_ranks": "全局 rank 号，长度须等于 world size"
+   },
+   "ret": "None"
+  },
+  "B12xPcieAllReduce._all_ranks_succeeded": {
+   "summary": "把本 rank 的失败标志（0/1）在 CPU 组上做 MAX all-reduce：任一 rank 失败，结果就是 1，全组一起放弃该运行时。这避免一部分 rank 走 B12X、另一部分走 NCCL 的错配——那样双方的集合通信会互相等待而挂死。所有 rank 都必须调用它，无论自己是否成功。",
+   "params": {
+    "error": "本 rank 构造时捕获的异常；None 表示成功"
+   },
+   "ret": "bool：所有 rank 都成功时为 True",
+   "helper": true
+  },
+  "B12xPcieAllReduce._initialize_dma": {
+   "summary": "在 one-shot 运行时之后可选地建立 DMA all-reduce（大张量路径）：DMA 下限为 off、运行时不是全对端（层级式）或没有模型配置时跳过；容量取 _dma_capacity_plan 中各 dtype 字节数的最大值。构造失败同样走全组一致的放弃流程，大张量随后交给 PyNCCL；成功则记下 min_bytes（镜像 6 MiB）。",
+   "params": {
+    "dma_cls": "b12x 的 DmaAllReduce 类"
+   },
+   "ret": "None"
+  },
+  "B12xPcieAllReduce._initialize_twoshot": {
+   "summary": "仅当 two-shot 上限大于 0 且 world size 为 4 时建立无损 BF16 两段式运行时：行宽取 VLLM_PCIE_TWOSHOT_ROW_ELEMS（默认 4096 元素），行数 = 上限 ÷ 行字节数并向下取整到 world size 的倍数；构造失败全组一致放弃。镜像中 two-shot 为 off，这里直接返回。",
+   "ret": "None",
+   "helper": true
+  },
+  "B12xPcieAllReduce._twoshot_accepts": {
+   "summary": "运行时判断张量能否走 two-shot：运行时存在，字节数大于 one-shot 上限且不超过 two-shot 容量，并且 b12x 的 accepts 通过。",
+   "params": {
+    "inp": "待归约的张量"
+   },
+   "ret": "bool",
+   "helper": true
+  },
+  "B12xPcieAllReduce._runtime_stream": {
+   "summary": "决定调用 b12x 时传哪条 stream：只有在捕获期（capture() 已置位或 torch 正在捕获）且当前 stream 正是 capture() 绑定的那条时，才返回该 stream；其余情况返回 None，让 b12x 使用当前 stream 与默认通道。",
+   "ret": "torch.cuda.Stream | None",
+   "helper": true
+  },
+  "B12xPcieAllReduce._oneshot_accepts": {
+   "summary": "运行时判断 one-shot：字节数不超过 allreduce_max_bytes（镜像 96 KiB），且当前 stream 对应的 b12x 通道的 should_allreduce 通过（同设备、dtype 受支持、不超过 max_size、字节数为 16 的倍数、弱连续）。",
+   "params": {
+    "inp": "待归约的张量"
+   },
+   "ret": "bool",
+   "helper": true
+  },
+  "B12xPcieAllReduce.register_describer": {
+   "summary": "登记一个模型层（owner）的描述函数 describe(workload)，它返回该层的 B12xPcieInvocation 序列。owner 以弱引用持有；同一 owner 再次登记时替换其描述函数。准备期会调用所有仍存活的描述函数。",
+   "params": {
+    "owner": "声明者（层对象），弱引用持有",
+    "describe": "按 workload 给出该层声明的函数"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "B12xPcieAllReduce._contiguous_strides": {
+   "summary": "由形状计算行主序连续步长（元素为单位），用于未给 strides 的声明和连续性判断。",
+   "ret": "tuple[int, ...]：连续步长",
+   "helper": true
+  },
+  "B12xPcieAllReduce._route_invocation": {
+   "summary": "对一条声明用与运行时相同的算术选路线：普通 all_reduce 依次尝试 oneshot（字节 ≤ one-shot 上限）、twoshot（BF16、连续、介于两上限之间、元素数是 world × row_elems 的倍数）、dma（≥ DMA 下限、≤ 容量、连续、元素数是 world × 8 的倍数）；融合操作在字节 ≤ 融合上限、行数不超 fused_max_rows且运行时为全对端 one-shot 时走 oneshot_fused。都不满足返回 None：该声明不准备，运行时由 CudaCommunicator 的后续后端处理。",
+   "params": {
+    "invocation": "一条模型声明"
+   },
+   "ret": "str | None：\"oneshot\" / \"oneshot_fused\" / \"twoshot\" / \"dma\"，或 None"
+  },
+  "B12xPcieAllReduce._request_input": {
+   "summary": "为准备期的预演调用取输入张量：registered（直接注册路径，对端直接读这块缓冲）时必须用声明者提供的 persistent_input，缺失则抛 PreparationResourceUnavailableError；未注册时按声明的形状、步长、dtype 在本设备新分配一块。",
+   "params": {
+    "invocation": "一条模型声明",
+    "registered": "查询是否要求直接注册输入"
+   },
+   "ret": "torch.Tensor：预演用输入",
+   "helper": true
+  },
+  "B12xPcieAllReduce._oneshot_prime_input": {
+   "summary": "为 one-shot 预演准备输入回调：produce 把输入填成 1（有限值）；若输入是借来的持久缓冲（registered），另建快照，reset 在预演前保存原内容、restore 在预演后还原，避免预演破坏模型的活缓冲。",
+   "params": {
+    "inp": "预演用输入",
+    "registered": "输入是否为借来的持久缓冲"
+   },
+   "ret": "tuple：(reset 或 None, produce, restore 或 None, owners)，owners 是需保活的快照张量元组",
+   "helper": true
+  },
+  "B12xPcieAllReduce._oneshot_prime_input.reset": {
+   "summary": "把持久输入当前内容复制到快照，在预演前保存。",
+   "ret": "None",
+   "helper": true
+  },
+  "B12xPcieAllReduce._oneshot_prime_input.produce": {
+   "summary": "把输入填成 1，给预演一个确定的有限数据。",
+   "ret": "None",
+   "helper": true
+  },
+  "B12xPcieAllReduce._oneshot_prime_input.restore": {
+   "summary": "把快照拷回持久输入，恢复生产者原来的数据。",
+   "ret": "None",
+   "helper": true
+  },
+  "B12xPcieAllReduce.get_b12x_preparation_units": {
+   "summary": "准备期入口（只处理 workload.stage == \"weights\"，即模型加载后、显存 profile 前）：清掉已失效的描述者，调用所有描述函数收集声明并检查名字唯一，对每条声明用 _route_invocation 选路，按路线生成查询（query）与计划（查询相同的声明共享一个 plan），配上预演回调与全组一致的 CollectiveRequirement；最后建立运行时查表用的计划索引，返回一个名为 PCIE_ALL_REDUCE 的准备单元。路线为 None 的声明被丢弃，对应形状运行时走后续后端。",
+   "params": {
+    "owner": "必须是 self，否则报错",
+    "workload": "本轮准备的服务形状（stage、token_counts、output_dtype 等）"
+   },
+   "ret": "Sequence[B12xPreparationUnit]：空元组或一个单元"
+  },
+  "B12xPcieAllReduce.get_b12x_preparation_units.prepare": {
+   "summary": "层级式运行时（TP9 以上）下 oneshot 路线的预演回调：新分配输入并填 1，经 _owner_preparation.prepared_call 在 manager 层执行一次。",
+   "params": {
+    "state": [
+     "—",
+     "准备会话传入的计划状态"
+    ],
+    "invocation": [
+     "B12xPcieInvocation",
+     "该声明（默认参数绑定当前循环变量）"
+    ]
+   },
+   "ret": "prepared_call 的返回值",
+   "helper": true
+  },
+  "B12xPcieAllReduce.get_b12x_preparation_units.prepare_oneshot": {
+   "summary": "全对端 one-shot（TP4 走这里）的预演回调：按 query 的 registered 取输入（持久缓冲或新分配）并备好 reset/produce/restore；普通操作调用 _prepare_plain_call，融合操作另建 residual（兼作 residual_out）后调用 _prepare_fused_call。",
+   "params": {
+    "state": [
+     "—",
+     "准备会话传入的计划状态"
+    ],
+    "query": [
+     "PcieQuery",
+     "该声明的 one-shot 查询（默认参数绑定）"
+    ]
+   },
+   "ret": "预演调用的返回值",
+   "helper": true
+  },
+  "B12xPcieAllReduce.get_b12x_preparation_units.prepare_oneshot.produce_fused": {
+   "summary": "融合预演的 produce：先把输入填 1，再把 residual 也填 1。",
+   "ret": "None",
+   "helper": true
+  },
+  "B12xPcieAllReduce.get_b12x_preparation_units.prepare_twoshot": {
+   "summary": "two-shot 路线的预演回调：新分配输入、填 1，调用 _twoshot_preparation.prepared_call。",
+   "params": {
+    "state": [
+     "—",
+     "准备会话传入的计划状态"
+    ]
+   },
+   "ret": "prepared_call 的返回值",
+   "helper": true
+  },
+  "B12xPcieAllReduce.get_b12x_preparation_units.prepare_dma": {
+   "summary": "DMA 路线的预演回调：新分配输入、填 1，调用 _dma_preparation.prepared_call。",
+   "params": {
+    "state": [
+     "—",
+     "准备会话传入的计划状态"
+    ]
+   },
+   "ret": "prepared_call 的返回值",
+   "helper": true
+  },
+  "B12xPcieAllReduce._plan_key": {
+   "summary": "计划索引的键：(操作, 形状, dtype, 地址步长, norm)。尺寸为 1 的维度步长记 0，因为它不影响地址，填充过的 TP 投影输出也能匹配；融合操作的 norm 用权重存储指针 data_ptr 与 epsilon 表示，普通操作为 None。",
+   "params": {
+    "operation": [
+     "str",
+     "操作名"
+    ],
+    "shape": [
+     "tuple[int, ...] | torch.Size",
+     "形状"
+    ],
+    "dtype": [
+     "torch.dtype",
+     "数据类型"
+    ],
+    "strides": [
+     "tuple[int, ...]",
+     "元素步长"
+    ],
+    "weight": [
+     "torch.Tensor | None",
+     "融合时的 RMSNorm 权重"
+    ],
+    "epsilon": [
+     "float | None",
+     "融合时的 epsilon"
+    ]
+   },
+   "ret": "tuple：可哈希的计划键",
+   "helper": true
+  },
+  "B12xPcieAllReduce._index_declared_plans": {
+   "summary": "把每条已选路的声明按 _plan_key 建索引指向其计划；键相同的声明保留第一条（模型顺序）。",
+   "ret": "None",
+   "helper": true
+  },
+  "B12xPcieAllReduce._lookup_plan": {
+   "summary": "用运行时张量的形状、dtype、stride()（融合时再加权重指针与 epsilon）查计划索引。",
+   "params": {
+    "inp": "运行时输入",
+    "operation": "操作名，默认 all_reduce",
+    "weight": "融合时的 RMSNorm 权重",
+    "epsilon": "融合时的 epsilon"
+   },
+   "ret": "计划对象，或 None",
+   "helper": true
+  },
+  "B12xPcieAllReduce._plan_for": {
+   "summary": "与 _lookup_plan 相同，但查不到时抛 PreparationResourceUnavailableError 并列出所有已声明的操作与形状；用在真正执行时。",
+   "params": {
+    "inp": "运行时输入",
+    "operation": "操作名",
+    "weight": "融合时的 RMSNorm 权重",
+    "epsilon": "融合时的 epsilon"
+   },
+   "ret": "计划对象（Plan）",
+   "helper": true
+  },
+  "B12xPcieAllReduce._has_plan_for": {
+   "summary": "判断该调用形状是否有已准备的计划：只有声明过的形状（被捕获、被规划的服务形状）走 B12X；未声明的形状（如 prefill chunk、warm-up 批）记 debug 日志并返回 False，交给分派链中的下一个后端，通常是 NCCL。",
+   "params": {
+    "inp": "运行时输入",
+    "kwargs": [
+     "—",
+     "operation / weight / epsilon，原样传给 _lookup_plan"
+    ]
+   },
+   "ret": "bool",
+   "helper": true
+  },
+  "B12xPcieAllReduce.should_custom_ar": {
+   "summary": "CudaCommunicator.all_reduce 首先调用的门：适配器未禁用、形状已声明，并且 one-shot、two-shot、DMA 之一接受该张量时返回 True。返回 False 时张量交给下一个后端。",
+   "params": {
+    "inp": "待归约的 TP 部分和"
+   },
+   "ret": "bool"
+  },
+  "B12xPcieAllReduce.custom_all_reduce": {
+   "summary": "执行 B12X all-reduce：先重新检查 should_custom_ar（不通过返回 None），然后优先 one-shot，其次 two-shot（输出到新张量），否则 DMA；都使用该形状的已声明计划。",
+   "params": {
+    "inp": "待归约的 TP 部分和"
+   },
+   "ret": "torch.Tensor | None：归约结果（新张量）；不接受时为 None"
+  },
+  "B12xPcieAllReduce._all_reduce": {
+   "summary": "执行 one-shot 或 DMA：取已声明计划；one-shot 把 _runtime_stream() 交给 b12x（层级式运行时还需显式给 out 张量）；DMA 在有捕获 stream 时切到该 stream 上调用。",
+   "params": {
+    "inp": "待归约的张量",
+    "use_oneshot": "True 走 one-shot，False 走 DMA"
+   },
+   "ret": "torch.Tensor：归约结果",
+   "helper": true
+  },
+  "B12xPcieAllReduce.supports_fused_add_rms_norm": {
+   "summary": "融合 all-reduce + 残差加 + RMSNorm 是否可用：适配器已启用、运行时存在、融合上限大于 0、运行时为全对端 one-shot（不是层级式）且提供 all_reduce_fused_add_rms_norm。",
+   "ret": "bool",
+   "helper": true
+  },
+  "B12xPcieAllReduce.try_fused_add_rms_norm": {
+   "summary": "融合 pass 改写后的调用点：前提都满足时用一个 B12X kernel 完成 all-reduce、加残差与 RMSNorm，结果原地写回 inp、新残差写回 residual，返回 True；任何前提不满足返回 False，调用方退回 all-reduce + 拷贝 + 独立 RMSNorm。前提包括字节 ≤ 融合上限、residual 与 inp 同形同 dtype 同设备且弱连续、weight 为连续的 [hidden]、每行字节为 16 的倍数、inp 与 residual 不同地址、epsilon 非负，以及存在匹配 (形状, 权重指针, epsilon) 的已声明计划。",
+   "params": {
+    "inp": "TP 部分和 [rows, hidden]；原地变为 RMSNorm 输出",
+    "residual": "残差 [rows, hidden]；原地更新为 加和",
+    "weight": "RMSNorm 权重 [hidden]",
+    "epsilon": "RMSNorm epsilon"
+   },
+   "ret": "bool：True 表示已完成融合计算"
+  },
+  "B12xPcieAllReduce.capture": {
+   "summary": "CUDA graph 捕获期的上下文管理器：适配器禁用时直接 yield；没有任何已声明计划时报错（捕获前必须已准备）；否则记下捕获 stream 并置捕获标志，进入 b12x 运行时的 capture(stream)（图拥有的通道），有 two-shot 路线时再进入其 capture；退出时恢复原 stream 与标志。",
+   "params": {
+    "stream": "图捕获使用的 stream"
+   },
+   "ret": "上下文管理器，yield 无值"
+  },
+  "B12xPcieAllReduce.close": {
+   "summary": "依次关闭 two-shot、DMA、one-shot 运行时，清空计划、索引、声明与路线，并置 disabled。",
+   "ret": "None",
+   "helper": true
+  },
+  "get_b12x_pcie_allreduce": {
+   "summary": "供融合 pass（allreduce_rms）取当前 TP 组的 B12X 通信器：只有 TP 组的 device_communicator.b12x_ar_comm 是 B12xPcieAllReduce 且支持融合 add+RMSNorm 时才返回它；TP 组未初始化或条件不满足时返回 None，融合 pass 不改写。",
+   "ret": "B12xPcieAllReduce | None",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 36,
+   "needle": "input_alignment: int = 16",
+   "title": "对齐 16 B",
+   "body": "默认 16 B 对齐：one-shot 按 16 B 包读写，声明的字节数也必须是 16 的倍数。"
+  },
+  {
+   "line": 40,
+   "needle": "persistent_input: torch.Tensor | None = None",
+   "title": "持久输入",
+   "body": "直接注册（不暂存）路径下对端直接读这块缓冲，准备期必须用它预演，否则 _request_input 报资源不可用。"
+  },
+  {
+   "line": 86,
+   "needle": "\"kb\": 1 << 10,",
+   "title": "KB=1024",
+   "body": "十进制写法也按二进制换算：96KB = 98304 B，正好 8 个 Engram token 行（每行 12 KiB）；6MB = 6 MiB。"
+  },
+  {
+   "line": 107,
+   "needle": "if raw in (\"\", \"0\", \"off\", \"none\", \"disabled\"):",
+   "title": "两段式关闭",
+   "body": "镜像设 off，TP4 不建 two-shot，one-shot 上限与 DMA 下限之间的大小没有 B12X 路线。"
+  },
+  {
+   "line": 146,
+   "needle": "configured = os.getenv(\"VLLM_PCIE_ONESHOT_ALLREDUCE_MAX_SIZE\")",
+   "title": "显式优先",
+   "body": "只要环境变量存在就原样采用，跳过 b12x 的拓扑推荐；镜像设了 96KB，所以 TP4 的上限就是 96 KiB。"
+  },
+  {
+   "line": 162,
+   "needle": "return allreduce_max, fused_max, max(allreduce_max, fused_max, 16)",
+   "title": "缓冲大小",
+   "body": "第三项给每个 rank 的 eager 暂存缓冲与 max_size，镜像中为 96 KiB。"
+  },
+  {
+   "line": 167,
+   "needle": "if configured in {\"off\", \"disabled\", \"none\"}:",
+   "title": "DMA 开关",
+   "body": "与 two-shot 不同，这里 \"0\" 不算关闭，而是 0 字节下限。"
+  },
+  {
+   "line": 199,
+   "needle": "capacities[torch.float32] = max(",
+   "title": "FP32 容量",
+   "body": "无论模型 dtype，都为 FP32 归约预留同样元素数；最终容量取字节数最大的一项。"
+  },
+  {
+   "line": 262,
+   "needle": "if not all(in_the_same_node_as(group, source_rank=0)):",
+   "title": "单节点",
+   "body": "CUDA IPC 映射只在同一主机内成立，跨节点的组直接禁用。"
+  },
+  {
+   "line": 288,
+   "needle": "single_channel=True,",
+   "title": "单通道",
+   "body": "vLLM 只用一个通道、并发通道 1：TP 组的所有 B12X all-reduce 都在这一个通道上执行。"
+  },
+  {
+   "line": 313,
+   "needle": "max_rows = getattr(runtime, \"fused_max_rows\", None)",
+   "title": "融合行数",
+   "body": "本书的 b12x 运行时没有公布此属性，fused_max_rows 保持 0（不限）；融合 kernel 最多 36 行的限制在 b12x 准备期检查。"
+  },
+  {
+   "line": 323,
+   "needle": "register_b12x_unit_provider(self)",
+   "title": "准备提供者",
+   "body": "登记后，vLLM 的准备期会调用 get_b12x_preparation_units。"
+  },
+  {
+   "line": 338,
+   "needle": "dist.all_reduce(failed, op=dist.ReduceOp.MAX, group=self.group)",
+   "title": "全组一致",
+   "body": "失败标志取最大值：任一 rank 失败，全组一起放弃，避免一部分 rank 走 B12X、另一部分走 NCCL 而互相等死。"
+  },
+  {
+   "line": 345,
+   "needle": "getattr(self._runtime, \"supports_all_peer_auxiliary\", True)",
+   "title": "全对端前提",
+   "body": "层级式运行时返回 False，此时不建 DMA，以免再映射所有对端。"
+  },
+  {
+   "line": 390,
+   "needle": "if max_bytes <= 0 or self.world_size != 4:",
+   "title": "仅 TP4",
+   "body": "two-shot 只在 TP4 且显式开启时建立。"
+  },
+  {
+   "line": 466,
+   "needle": "self._describers.append((weakref.ref(owner), describe))",
+   "title": "弱引用",
+   "body": "适配器不延长层的生命周期；层被释放后，其描述函数在下次准备时被清掉。"
+  },
+  {
+   "line": 489,
+   "needle": "if nbytes <= self.allreduce_max_bytes:",
+   "title": "先 one-shot",
+   "body": "≤96 KiB 的声明一律走 one-shot：8 行 BF16 隐藏层（80 KiB）与 8 个 Engram token（96 KiB）都在内。"
+  },
+  {
+   "line": 518,
+   "needle": "# The enclosing CUDA communicator retains",
+   "title": "不接就交出",
+   "body": "返回 None 的声明不准备；运行时同形状的调用由 CudaCommunicator 的下一个后端处理。"
+  },
+  {
+   "line": 578,
+   "needle": "if workload.stage != \"weights\":",
+   "title": "只在 weights",
+   "body": "准备在模型加载后、显存 profile 前的 weights 阶段一次完成；state 阶段没有 PCIe 准备。"
+  },
+  {
+   "line": 761,
+   "needle": "f\"pcie:{','.join(map(str, collective_ranks))}:\"",
+   "title": "集合键",
+   "body": "键由排序后的全局 rank 与声明名组成，各 rank 相同，预演中的集合调用据此在全组对齐。"
+  },
+  {
+   "line": 797,
+   "needle": "0 if size == 1 else stride for size, stride in zip(shape, strides)",
+   "title": "单维步长",
+   "body": "尺寸为 1 的维度步长记 0：单行输入不论来自填充过的 TP 投影还是连续张量，都匹配同一计划。"
+  },
+  {
+   "line": 871,
+   "needle": "\"b12x PCIe all-reduce declines undeclared shape %s %s\",",
+   "title": "未声明放行",
+   "body": "prefill chunk 等未声明形状在这里被拒，交给下一个后端（通常是 NCCL）。"
+  },
+  {
+   "line": 951,
+   "needle": "or inp.data_ptr() == residual.data_ptr()",
+   "title": "禁止别名",
+   "body": "inp 与 residual 分别原地接收归一化输出和新残差，不能是同一缓冲。"
+  },
+  {
+   "line": 979,
+   "needle": "out=inp,",
+   "title": "原地输出",
+   "body": "归一化结果写回 inp，新残差写回 residual，调用方无需再拷贝。"
+  },
+  {
+   "line": 1052,
+   "needle": "and communicator.supports_fused_add_rms_norm()",
+   "title": "融合 pass 入口",
+   "body": "只有支持融合时才返回通信器，融合 pass 才把 all-reduce + RMSNorm 改写为融合调用。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    42,
+    73
+   ],
+   "title": "声明的合法性",
+   "html": "<p>声明在模型层构造时就被校验，而不是等到 CUDA graph 捕获：只允许两种操作和 fp16/bf16/fp32；<code>input_alignment</code> 必须是 ≥16 的 2 的幂；融合操作必须恰好带 <code>norm_weight</code> 和非负 <code>epsilon</code>，普通操作一样都不能带。操作、形状、dtype、步长、权重与 epsilon 后来都进入 <code>_plan_key</code>，运行时张量要逐项匹配才走 B12X。</p>"
+  },
+  {
+   "lines": [
+    280,
+    307
+   ],
+   "title": "构造与全组一致",
+   "html": "<p>每个 rank 在 try 中构造 b12x 运行时（<code>from_exchange_group</code> 在 <code>device_group</code> 上交换 IPC 句柄），先把异常存下；然后无论成败都调用 <code>_all_ranks_succeeded</code>，这是一次所有 rank 都必须参加的 CPU 集合通信。任一 rank 失败，成功的 rank 也关闭自己的运行时并返回，<code>disabled</code> 保持 True，整组改用后续后端。</p>"
+  },
+  {
+   "lines": [
+    477,
+    520
+   ],
+   "title": "四条路线",
+   "html": "<p>路线只由声明的元数据决定：先算 <code>nbytes</code> 与是否连续。普通 all-reduce 依次判断 <b>oneshot</b>（≤ <code>allreduce_max_bytes</code>）、<b>twoshot</b>（BF16、连续、介于 one-shot 上限与 two-shot 容量之间、元素数整除 world × <code>row_elems</code>）、<b>dma</b>（≥ <code>min_bytes</code>、≤ 容量、连续、元素数整除 world × 8）；融合操作只有 <b>oneshot_fused</b> 一条。镜像中 two-shot 关闭、DMA 下限 6 MiB，所以 TP4 上 ≤96 KiB 为 oneshot，96 KiB 到 6 MiB 之间的声明返回 None。</p>"
+  },
+  {
+   "lines": [
+    616,
+    666
+   ],
+   "title": "选路与建计划",
+   "html": "<p>路线为 None 的声明直接跳过，不进 <code>routes</code>，运行时也就查不到计划。层级式运行时下 oneshot 路线交给 manager 自己的 <code>plan</code>（它在层级式与 island RS 之间选）。全对端 one-shot（TP4）取已准备的通道，用 <code>query_from_metadata</code> 只凭形状、dtype、步长、对齐生成查询；若查询要求直接注册输入，就把持久输入的 id 放进键里。键相同的声明共享同一个计划，各层不重复准备。</p>"
+  },
+  {
+   "lines": [
+    754,
+    785
+   ],
+   "title": "准备请求与单元",
+   "html": "<p>每条已选路的声明生成一个准备请求，带预演回调 <code>prepare</code> 和一个 <code>CollectiveRequirement</code>，其键为 “pcie:排序后的全局 rank:声明名”，各 rank 一致，预演中的集合调用因此在全组按同一顺序进行。随后只保留已选路的声明并建计划索引；没有任何请求时不返回单元。单元键包含组内 rank 与路线表，路线变了就是另一次准备。</p>"
+  },
+  {
+   "lines": [
+    878,
+    887
+   ],
+   "title": "分派链中的位置",
+   "html": "<p>CudaCommunicator.all_reduce 先问这里：True 则调用 <code>custom_all_reduce</code>；False 则依次尝试 NCCL 对称内存、FlashInfer PCIe IPC、AITER、vLLM custom all-reduce 等，最后是 PyNCCL。判定顺序是：未禁用 → 形状已声明（<code>_has_plan_for</code>）→ one-shot / two-shot / DMA 任一接受。因此未声明的形状（如 prefill chunk）即便大小落在 DMA 范围内，也交给下一个后端。</p>"
+  },
+  {
+   "lines": [
+    938,
+    983
+   ],
+   "title": "融合的前提与执行",
+   "html": "<p>前提分三层：先是不需查表的廉价检查（字节 ≤ <code>fused_max_bytes</code>；residual、weight 的形状、dtype、设备与连续性；每行字节为 16 的倍数，hidden 5120 的 BF16 行为 10 KiB，满足；inp 与 residual 不同址；epsilon 非负），再查 (形状, 权重指针, epsilon) 的已声明计划，最后由通道的 <code>should_allreduce</code> 做功能检查。全部通过才发起 kernel，输出原地写回 <code>inp</code>、新残差写回 <code>residual</code>；任一步失败返回 False，调用方走未融合路径。</p>"
+  },
+  {
+   "lines": [
+    986,
+    1021
+   ],
+   "title": "捕获期绑定 stream",
+   "html": "<p>vLLM 在 CUDA graph 捕获外层进入此上下文：记下捕获 stream 并置 <code>_is_capturing</code>，于是 <code>_runtime_stream</code> 在该 stream 上返回它，b12x 用图拥有的通道记录 kernel；再进入 b12x 运行时的 <code>capture</code>，有 two-shot 路线时也进入其 capture。<code>finally</code> 恢复旧值，嵌套使用也安全。没有任何已声明计划时直接报错：图里不能出现临时准备。</p>"
+  }
+ ],
+ "vars": {
+  "name": [
+   "str",
+   "—",
+   "声明的唯一名字，如 前缀.row_all_reduce.m8"
+  ],
+  "operation": [
+   "Literal[str]",
+   "—",
+   "all_reduce 或 all_reduce_fused_add_rms_norm"
+  ],
+  "shape": [
+   "tuple[int, ...]",
+   "[rows, hidden]",
+   "声明的精确形状"
+  ],
+  "strides": [
+   "tuple[int, ...] | None",
+   "元素",
+   "声明的步长；None 为连续"
+  ],
+  "input_alignment": [
+   "int",
+   "B",
+   "输入地址对齐，≥16 的 2 的幂"
+  ],
+  "norm_weight": [
+   "torch.Tensor | None",
+   "[hidden]",
+   "融合声明的 RMSNorm 权重，以 data_ptr 进计划键"
+  ],
+  "persistent_input": [
+   "torch.Tensor | None",
+   "同 shape",
+   "生产者的持久输入，直接注册路径必需"
+  ],
+  "multipliers": [
+   "dict[str, int]",
+   "B",
+   "单位后缀 → 字节倍数，全部为 2 的幂"
+  ],
+  "allreduce_max_bytes": [
+   "int",
+   "B",
+   "普通 one-shot 上限；镜像 96 KiB"
+  ],
+  "fused_max_bytes": [
+   "int",
+   "B",
+   "融合 add+RMSNorm 上限；镜像 96 KiB"
+  ],
+  "buffer_bytes": [
+   "int",
+   "B",
+   "两上限与 16 的最大值：eager 暂存缓冲与 max_size"
+  ],
+  "twoshot_max_bytes": [
+   "int",
+   "B",
+   "two-shot 实际容量（行数 × 行宽 × 2）；0 为关闭"
+  ],
+  "fused_max_rows": [
+   "int",
+   "行",
+   "运行时公布的融合单次最大行数；0 表示本层不限"
+  ],
+  "disabled": [
+   "bool",
+   "—",
+   "True 时 should_custom_ar 恒为 False，全部交给后续后端"
+  ],
+  "_runtime": [
+   "PCIeAllReduce | None",
+   "—",
+   "b12x 按 world size 分派的 one-shot / 层级式运行时"
+  ],
+  "_dma": [
+   "DmaAllReduce | None",
+   "—",
+   "可选的大张量 DMA 运行时，带 min_bytes"
+  ],
+  "_twoshot": [
+   "PCIeTwoShotBF16 | None",
+   "—",
+   "可选的 BF16 两段式运行时（仅 TP4，镜像关闭）"
+  ],
+  "_capture_stream": [
+   "torch.cuda.Stream | None",
+   "—",
+   "capture() 绑定的捕获 stream"
+  ],
+  "_is_capturing": [
+   "bool",
+   "—",
+   "是否在 capture() 上下文内"
+  ],
+  "global_ranks": [
+   "tuple[int, ...]",
+   "—",
+   "组内各 rank 的全局号，进集合需求键与单元键"
+  ],
+  "_describers": [
+   "list[tuple[weakref, Callable]]",
+   "—",
+   "已登记的 (层弱引用, 描述函数)"
+  ],
+  "_invocations": [
+   "dict[str, B12xPcieInvocation]",
+   "—",
+   "已选路的声明，按名字"
+  ],
+  "_routes": [
+   "dict[str, str]",
+   "—",
+   "声明名 → 路线"
+  ],
+  "_plans": [
+   "dict[str, Plan]",
+   "—",
+   "声明名 → 计划"
+  ],
+  "_plan_index": [
+   "dict[tuple, Plan]",
+   "—",
+   "_plan_key → 计划；运行时按张量查表"
+  ],
+  "failed": [
+   "torch.Tensor int32",
+   "[1]",
+   "本 rank 失败标志；MAX all-reduce 后为全组结果"
+  ],
+  "min_bytes": [
+   "int | None",
+   "B",
+   "DMA 下限；镜像 6 MiB"
+  ],
+  "capacities": [
+   "dict[torch.dtype, int]",
+   "元素",
+   "每种 dtype 的 DMA 元素上限"
+  ],
+  "max_tokens": [
+   "int",
+   "token",
+   "scheduler 的 max_num_batched_tokens"
+  ],
+  "row_elems": [
+   "int",
+   "元素",
+   "two-shot 行宽，默认 4096"
+  ],
+  "nbytes": [
+   "int",
+   "B",
+   "声明张量的字节数"
+  ],
+  "contiguous": [
+   "bool",
+   "—",
+   "声明步长是否为行主序连续"
+  ],
+  "collective_ranks": [
+   "tuple[int, ...]",
+   "—",
+   "排序后的全局 rank，用于集合需求键"
+  ],
+  "declarations": [
+   "dict[tuple, Plan]",
+   "—",
+   "(运行时 id, 查询, 绑定) → 计划；查询相同的声明共享"
+  ],
+  "requests": [
+   "list",
+   "—",
+   "每条已选路声明一个准备请求"
+  ],
+  "snapshot": [
+   "torch.Tensor | None",
+   "同 inp",
+   "持久输入的备份，预演后还原"
+  ]
+ }
+}

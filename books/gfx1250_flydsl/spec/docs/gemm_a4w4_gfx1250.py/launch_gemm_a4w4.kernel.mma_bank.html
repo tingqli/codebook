@@ -1,0 +1,1 @@
+<p>片段分两组 bank（K 步数为偶数、VGPR ≤ 800 时）：一组在做 WMMA，另一组同时从 LDS 读下一 K 步，读与算重叠。scale 的 opsel_b 选 scale dword 的哪一半。</p>

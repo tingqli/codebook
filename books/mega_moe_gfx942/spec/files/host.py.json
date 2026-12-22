@@ -1,0 +1,275 @@
+{
+ "mod_doc": "主机侧封装：编译后的 kernel launcher 缓存（按 builder、device 和 key 隔离）、MORI 对称堆缓冲管理，以及单卡的 `ExtendRuntime`（main 或 hybrid 路径）。",
+ "func_docs": {
+  "launcher": {
+   "summary": "按 `(builder, device, **key)` 缓存编译结果：每个编译出的 launcher 绑定到单个 GPU 设备。",
+   "params": {
+    "builder": [
+     "Callable",
+     "内核构建工厂函数"
+    ],
+    "device": [
+     "int",
+     "GPU 设备索引"
+    ],
+    "key": [
+     "**kwargs",
+     "builder 的编译参数（同时是缓存键）"
+    ]
+   },
+   "ret": "",
+   "helper": "按 <code>(builder, device, **key)</code> 缓存的编译结果：一个编译好的 launcher 只能在一个设备上用。"
+  },
+  "_pointer": {
+   "summary": "缓存设备地址对应的 `fx.Pointer` 启动参数：单次构造约耗时 1 us（一次调用约传 50 个），因此每个地址只构造一次。",
+   "params": {
+    "address": [
+     "int",
+     "设备地址"
+    ]
+   },
+   "ret": "",
+   "helper": "设备地址 → <code>fx.Pointer</code> 参数，LRU 缓存：每个约 1 us，一次调用要传约 50 个。"
+  },
+  "launch": {
+   "summary": "在当前 stream 上启动 `fn`；Tensor 自动转为设备地址（`pointers=True` 时转为 `fx.Pointer`），`None` 转为 0。",
+   "params": {
+    "args": [
+     "*Tensor | int | None",
+     "内核参数：张量传地址（或 fx.Pointer），None 传 0"
+    ],
+    "pointers": [
+     "bool",
+     "张量是否以 fx.Pointer 传入（launch_named 用）"
+    ]
+   },
+   "ret": ""
+  },
+  "launch.arg": {
+   "summary": "参数转换辅助闭包：将 Tensor 转为设备地址或 fx.Pointer，None 转为 0，其余标量原样返回。",
+   "ret": "fx.Pointer | int"
+  },
+  "launch_named": {
+   "summary": "按 `fn.arg_names` 顺序从字典 `values` 取参并启动 `fn`（Tensor 以 pointer 形式传入）。",
+   "params": {
+    "values": [
+     "dict[str, Any]",
+     "按参数名的取值表（ExtendRuntime.args 加上本次调用的值）"
+    ]
+   },
+   "ret": "",
+   "helper": "按 launcher 的 <code>arg_names</code> 从参数字典取值并 launch（张量作为指针）。"
+  },
+  "symmetric": {
+   "summary": "在 MORI 对称堆上分配并清零一个张量（全卡集体操作）。",
+   "params": {
+    "shape": [
+     "tuple[int]",
+     "张量形状"
+    ],
+    "dtype": [
+     "torch.dtype",
+     "元素类型"
+    ]
+   },
+   "ret": "",
+   "helper": "在 MORI 对称堆上分配并清零（集体操作：所有 rank 同样顺序、同样大小）。"
+  },
+  "peer_table": {
+   "summary": "返回 `int64 [world_size]`：所有 rank 上对应对称张量 `t` 的 P2P 设备地址表。",
+   "ret": "",
+   "helper": "对称张量在每个 rank 上的 P2P 地址表 <code>int64 [world_size]</code>，内核按目标 rank 查表拼远端地址。"
+  },
+  "barrier_all": {
+   "summary": "同步等待所有 rank 完成对称堆分配（在读取各 rank peer table 之前调用）。",
+   "ret": "",
+   "helper": "同步并 <code>shmem_barrier_all</code>：所有 rank 的对称分配都完成后才能读 peer 表。"
+  },
+  "Layer": {
+   "summary": "单卡 MoE 层配置：`mtpr` 为 `max_tok_per_rank`，`swiglu_limit` 为 0 表示不截断，`cus`/`xcds` 为 GPU 硬件规格，`a1_token` 表示 x 采用 per-token 量化（否则 per-1x128）。",
+   "ret": ""
+  },
+  "Layer.e_local": {
+   "summary": "计算单张 GPU 本地持有的 expert 数（experts // world_size）。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": "int"
+  },
+  "Layer.x_groups": {
+   "summary": "每个 token 的 x scale 数量（`per_token` 为 1，否则 `H // 128`）。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": ""
+  },
+  "Layer.token_shift": {
+   "summary": "编码本卡 token 索引所需的位数（`max_tok_per_rank` 向上取 2 的幂）。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": ""
+  },
+  "RowBuffers": {
+   "summary": "Extend 路径（main 与 hybrid）共享的大缓冲区（单次调用只走一条路径，且全卡经计数交换与 finish 栅栏同步）：MORI 对称堆中存放接收行（fp8 x、scales、down_ids、route weights）与 bf16 输出 `out`；普通显存中存放本地 `x8/xs` 及 GEMM1 中间输出 `a2/a2_scale`。构造为集体操作。",
+   "ret": ""
+  },
+  "RowBuffers.__init__": {
+   "summary": "集体分配 MORI 对称堆（recv_a/recv_scale/down_ids/recv_w/out）与本卡 Device 显存（x8/xs/a2/a2_scale）。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ],
+    "tokens": [
+     "int | fx.Int32",
+     "本卡输入 token 数量 T"
+    ],
+    "x_groups": [
+     "int",
+     "每行 x scale 数：per 1×128 为 H/128，per token 为 1"
+    ]
+   },
+   "ret": "None"
+  },
+  "RowBuffers.take": {
+   "summary": "返回前 `rows` 接收行与前 `tokens` 输出行的视图字典。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ],
+    "tokens": [
+     "int | fx.Int32",
+     "本卡输入 token 数量 T"
+    ]
+   },
+   "ret": ""
+  },
+  "ExtendRuntime": {
+   "summary": "单卡的 main 或 hybrid 路径运行时（`kind` 取值 `KINDS`）：每次调用在当前 stream 依次执行 quant、prep、plan、mega kernel 与 finish；共享外部传入的 `RowBuffers`。构造为集体操作。",
+   "ret": ""
+  },
+  "ExtendRuntime.block_m": {
+   "summary": "返回指定 Extend 路径的基础 block 行数（main 与 hybrid 均为 128）。",
+   "ret": "int (128)"
+  },
+  "ExtendRuntime.check_capacity": {
+   "summary": "计算最坏情况接收行数（全部路由打到本卡 + 每 expert 一个不满块），若超出 `send_info` 行号位宽或 `plan` 切片容量则在分配前拒绝。",
+   "ret": ""
+  },
+  "ExtendRuntime.__init__": {
+   "summary": "初始化单卡 ExtendRuntime：校验容量、判断 wide 模式、分配控制区与 peer_table、编译 5 个内核及 big_tokens 缓存变体。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": "None"
+  },
+  "ExtendRuntime.__init__.zeros": {
+   "summary": "在当前设备上分配长度为 n 的零初始化 int32 张量。",
+   "params": {
+    "n": [
+     "int",
+     "元素个数"
+    ]
+   },
+   "ret": "torch.Tensor[i32]"
+  },
+  "ExtendRuntime.forward": {
+   "summary": "执行前向计算：`x bf16 [T, H]`（或预量化 fp8 及 `x_scale [T, x_groups]`），`ids int32 / wts f32 [T, topk]` → 返回输出缓冲视图 `bf16 [T, H]`（下次调用前有效）；`main_only` 控制 hybrid 路径是否只跑 main 任务。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ],
+    "x_scale": [
+     "Tensor | None",
+     "预量化输入激活的 scale 张量"
+    ]
+   },
+   "ret": ""
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 37,
+   "needle": "HYBRID_TAIL_MIN = {",
+   "title": "Hybrid 尾块切分阈值",
+   "body": "每个 expert 按满 256 行切 <code>large_M</code> 任务，剩余尾块若 <code>&gt; tail_min</code> 也跑 1 个 <code>large_M</code>，否则拆成 128-row <code>main</code> 任务。MI300X 设为 <code>(160, 128)</code>：小 expert ≤160 行用 main，超过 256 后的尾块 ≤128 行用 main。"
+  },
+  {
+   "line": 50,
+   "needle": "def launcher(",
+   "title": "按 (builder, device, key) 缓存编译产物",
+   "body": "每个 GPU device 单独缓存编译好的 FlyDSL launcher，避免多卡共享同一 CompiledFunction 引发上下文错乱；<code>_pointer</code> 缓存 <code>fx.Pointer</code> 省去每次调用 ~50us Python 构造开销。"
+  },
+  {
+   "line": 141,
+   "needle": "class RowBuffers:",
+   "title": "MORI 对称堆 vs 本地显存划分",
+   "body": "需要跨卡 P2P 写的放进 MORI 对称堆（<code>recv_a, recv_scale, down_ids, recv_w, out</code>）；只在本卡内部流转的放普通 Device 显存（<code>x8, xs, a2, a2_scale</code>）。"
+  },
+  {
+   "line": 197,
+   "needle": "def check_capacity(",
+   "title": "容量与位宽预校验",
+   "body": "计算最坏情况接收行数 <code>world_size * tcap * topk + e_local * bm</code>，确保不超过 <code>send_info</code> 的行号位宽，且不超过 <code>plan</code> 切片容量，在任何集体内存分配前提前报错。"
+  },
+  {
+   "line": 230,
+   "needle": "self.wide =",
+   "title": "自动切换 wide 模式（> 2 GiB）",
+   "body": "当接收行数超 19 bit 或 <code>S * max(H, I) &gt;= OOB_OFFSET (0x7FFF0000)</code> 时开启 <code>wide=True</code>：A 矩阵和 a2 改为 per-block 64-bit 基址描述符，避免越界掩码失效。"
+  },
+  {
+   "line": 326,
+   "needle": "self.big_tokens =",
+   "title": "大小 Batch 权重缓存自适应",
+   "body": "当 <code>T &gt;= BM * e_local // 8</code> 时，单个 expert 开始跨多个 block 重复读权重，自动切换到 <code>mega_big_k</code>（<code>bcm1=0, bcm2=1</code> 启用 L2 缓存）；小 batch 用 <code>nt</code>（non-temporal）避免污染 L2。"
+  },
+  {
+   "line": 332,
+   "needle": "def forward(",
+   "title": "Extend 路径的 5-Kernel 完整流水",
+   "body": "依次发射：① <code>quant_k</code>（量化 x + 清零 out）→ ② <code>prep_k</code>（跨卡计数交换 + 队列/任务划分）→ ③ <code>plan_k</code>（按目标优先级排序路由）→ ④ <code>mega_k / mega_big_k</code>（Dispatch+GEMM1+GEMM2+Combine）→ ⑤ <code>finish_k</code>（全卡完成栅栏 + epoch 推进）。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    234,
+    248
+   ],
+   "title": "ws 与各 rank 的地址表",
+   "html": "<p><code>ws</code> 在对称堆上集体分配，之后 <code>barrier_all</code> 保证所有 rank 都分配完，才能用 <code>shmem_ptr_p2p</code> 查别人的地址。\n为 4 个接收缓冲、<code>ws</code> 和 <code>out</code> 各建一张 <code>int64 [world_size]</code> 的 peer 表：Producer 写对端的接收行、对端 ARRIVED，GEMM2 原子加对端的 out。</p>"
+  },
+  {
+   "lines": [
+    249,
+    289
+   ],
+   "title": "所有内核共用、按名字取的参数",
+   "html": "<p>prep / plan / 大核按自己的 <code>arg_names</code> 从这个字典取值（<code>launch_named</code>），所以同一个缓冲在所有内核里同名。<code>pSched</code> 大小：\n16 个 ticket / 队列终点字 + 每 block 3 个字（期望行数、GEMM1 完成数、scale 标志），hybrid 再加一个任务表字。hybrid 额外有转置的 A scale <code>pRecvScaleT</code>\n（per_token 时只是占位）与转置的 a2 scale <code>pA2ScaleT</code>。</p>"
+  },
+  {
+   "lines": [
+    290,
+    330
+   ],
+   "title": "编译：quant、prep、plan、finish 与大核",
+   "html": "<p>launcher 按 <code>(builder, device, **key)</code> 缓存：同一进程里多个实例 / 层共用编译结果。大核的 key 里有层形状、<code>producers=16</code>、<code>lag=2</code>、XCD 数、\n<code>wide</code>、<code>a1_token</code>；main 路径（以及 MI300X 上的 hybrid）另编一个 <code>bcm1=0, bcm2=1</code> 的变体，token ≥ <code>128·e_local/8</code> 时用来缓存 W。</p>"
+  }
+ ]
+}

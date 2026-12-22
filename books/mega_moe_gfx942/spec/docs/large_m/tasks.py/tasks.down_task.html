@@ -1,0 +1,1 @@
+<p>先发出期望行数的 load（藏在等待之下），wave 0 自旋到 <code>done[b] ≥ NG</code>（本块所有 GateUp tile 完成），然后 Down emit；Down 的 epilogue 就是 combine，所以任务结束无需再发信号。</p>

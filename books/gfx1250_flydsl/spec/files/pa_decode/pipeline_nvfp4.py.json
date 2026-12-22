@@ -1,0 +1,454 @@
+{
+ "mod_doc": "NVFP4 KV 的 paged attention decode tile（gfx1250）：wave 自有 token、wave 私有的 TDM 环、scale16 WMMA 直接吃 e2m1。",
+ "func_docs": {
+  "_attr": {
+   "summary": "把 MLIR 属性文本解析成 ir.Attribute（WMMA 的格式 / 尺度属性用）。",
+   "params": {
+    "text": "MLIR 属性文本（如 rocdl.matrix_format 属性）"
+   },
+   "ret": "ir.Attribute",
+   "helper": true
+  },
+  "_wmma_scale16": {
+   "summary": "发一条 v_wmma_scale16_f32_16x16x128_f8f6f4：每 16 个 K 值一个块尺度，A 尺度固定 E4M3，B 尺度格式由 scale_fmt_b 给（FP8 查询用 e8 即 E8M0，e2m1 选择器用 E4M3）；用原始 ROCDL，因为 FlyDSL 的 WMMAScale(block_size=16) atom 写死 E8M0。",
+   "params": {
+    "a": "A 操作数（e2m1 行，每 lane 8×i32）",
+    "b": "B 操作数（FP8 查询 16×i32 或 e2m1 选择器 8×i32）",
+    "c": "累加器 8×f32",
+    "scale_a": "A 的 i64 块尺度（8 个 E4M3 字节，每 16 个 K 一个）",
+    "scale_b": "B 的 i64 块尺度（8 字节）",
+    "fmt_a": "A 的 matrix_format 名，如 fp4_e2m1",
+    "fmt_b": "B 的 matrix_format 名（fp8_e4m3 或 fp4_e2m1）",
+    "scale_fmt_b": "B 尺度格式名：e4m3（默认）或 e8"
+   },
+   "ret": "fx.Vector[8×f32]：16×16 累加结果",
+   "helper": true
+  },
+  "_f32_bits": {
+   "summary": "取 FP32 值的位模式（bitcast 成 Int32）。",
+   "params": {
+    "value": "FP32 值"
+   },
+   "ret": "fx.Int32：IEEE 754 位",
+   "helper": true
+  },
+  "_pow2": {
+   "summary": "直接拼指数域 (k+127)≪23 得到 2^k 的 FP32（k 在 [-126, 127]）。",
+   "params": {
+    "k": "Int32 指数，[-126, 127]"
+   },
+   "ret": "fx.Float32：2^k",
+   "helper": true
+  },
+  "_e8m0_pow2": {
+   "summary": "2^k 的 E8M0 字节：k+127。",
+   "params": {
+    "k": "Int32 指数"
+   },
+   "ret": "fx.Int32：E8M0 字节值",
+   "helper": true
+  },
+  "Gfx1250Nvfp4WavePipeline": {
+   "summary": "gfx1250 NVFP4 paged-attention decode tile：一个 CTA（4 个 wave32）算一个 ≤16 行的查询 tile；wave w 拥有每页 token [32w, 32w+32)，自己用 TDM 搬 K/V 进私有环，自己做 QK、在线 softmax 和 PV，页循环里没有 CTA 屏障，循环后 4 个 wave 经 LDS 合并一次。"
+  },
+  "Gfx1250Nvfp4WavePipeline.__init__": {
+   "summary": "保存 ctx 与 traits，建 Gfx1250Memory（LDS 视图、TDM 拷贝、FP8 转换）和 Gfx1250PartitionMerge（跨 CTA 分区合并）。",
+   "params": {
+    "self": "流水线实例",
+    "ctx": "PaDecodeContext（指针、计划的任务边界、traits）"
+   },
+   "helper": true
+  },
+  "Gfx1250Nvfp4WavePipeline._tile": {
+   "summary": "本 wave 合并后为 vh 存的 16 维输出 tile 号：默认 4·vh + w（维 64vh+16w），MXFP8 输出时 2w + vh，让每个 wave 持有完整的 32 维组。",
+   "params": {
+    "self": "流水线实例",
+    "vh": "输出半（0 或 1），每 wave 存两组 16 维"
+   },
+   "ret": "fx.Int32：tile 号（0..7）",
+   "helper": true
+  },
+  "Gfx1250Nvfp4WavePipeline._dim": {
+   "summary": "lane (row, half) 为 vh 存的 8 个维中的首维：默认 64vh + 16w + 8half，MXFP8 输出时 32w + 16vh + 8half。",
+   "params": {
+    "self": "流水线实例",
+    "vh": "输出半（0 或 1）"
+   },
+   "ret": "fx.Int32：首维号",
+   "helper": true
+  },
+  "Gfx1250Nvfp4WavePipeline._slot": {
+   "summary": "环槽 slot 中本 wave 私有槽的 LDS 字节偏移 (slot·NWARP + warp)·NVFP4_SLOT_BYTES。",
+   "params": {
+    "self": "流水线实例",
+    "slot": "环槽号（0..NVFP4_RING−1）"
+   },
+   "ret": "fx.Int32：LDS 字节偏移",
+   "helper": true
+  },
+  "Gfx1250Nvfp4WavePipeline._stage": {
+   "summary": "用 4 次单 wave TDM 拷贝把 token_base 那一页中本 wave 的 32 个 token（K、V 载荷各 32×64 B，K、V 的 E4M3 尺度各 32×8 B）搬进私有槽 slot；上下文外的行由运行期 extent 裁剪补零，上下文外的页回退读第 0 块且全部补零。",
+   "params": {
+    "self": "流水线实例",
+    "token_base": "页首 token（128 对齐，可能越过上下文）",
+    "slot": "目标环槽号"
+   }
+  },
+  "Gfx1250Nvfp4WavePipeline._rows": {
+   "summary": "从 LDS 读 token 子块 n 的 A 操作数：lane16 = token，按 half 取 64 B e2m1 行的 [16h,+16) 与 [32+16h,+16) 共 8 dword，再读该 token 的 8 个 E4M3 块尺度（一个 i64）。",
+   "params": {
+    "self": "流水线实例",
+    "base": "本 wave 槽的 LDS 字节基址",
+    "plane": "平面偏移（_PLANE_K 或 _PLANE_V）",
+    "n": "16-token 子块号（0 或 1）"
+   },
+   "ret": "(fx.Vector[8×i32] e2m1 行, fx.Int64 尺度)",
+   "helper": true
+  },
+  "Gfx1250Nvfp4WavePipeline._query": {
+   "summary": "把本 lane 的查询行（row = lane16，四个 16 维块 2j+half）拆成 2 项（BF16）或 3 项（FP16）FP8 E4M3 之和：第 i 项按 2^(E_b−7−4i) 缩放每块；再与另一半 lane 交换 E8M0 字节，拼成每行按块序的 8 字节尺度，作为 K128 scale16 WMMA 的 B 操作数。",
+   "params": {
+    "self": "流水线实例"
+   },
+   "ret": "list[(fx.Vector[16×i32] FP8 操作数, fx.Int64 E8M0 尺度)]：每项一组"
+  },
+  "Gfx1250Nvfp4WavePipeline._selector": {
+   "summary": "构造 V 反量化用的常量 B 操作数：e2m1 的 1.0（0b0010）放在 k mod 16 = n 处（n = lane16），dword w 覆盖 k mod 16 ∈ [8(w%2), 8(w%2)+8)。",
+   "params": {
+    "self": "流水线实例"
+   },
+   "ret": "fx.Vector[8×i32]：e2m1 选择矩阵",
+   "helper": true
+  },
+  "Gfx1250Nvfp4WavePipeline.run": {
+   "summary": "tile 主体：映射 lane / wave / KV 头 / 查询切片，TDM 预取前两页，拆查询与选择器，然后按 128-token 页循环（等 TDM、预取两页之后的页、scale16 WMMA 做 QK、掩码、scale16 WMMA 反量化 V、在线 softmax、BF16 WMMA 做 PV），循环后 4 个 wave 经 LDS 合并 (max, sum, O) 并交给 _store。",
+   "params": {
+    "self": "流水线实例"
+   }
+  },
+  "Gfx1250Nvfp4WavePipeline._store": {
+   "summary": "尾声：按配置把合并结果写成最终输出（直接或 FP8 量化），或写带 pmax / psum 的分区部分结果，需要时 publish 并 arrive，由最后到达的 CTA 合并。",
+   "params": {
+    "self": "流水线实例",
+    "final": "合并后的 [row_max（log2 域）, denom, 输出 vh0, 输出 vh1]"
+   }
+  },
+  "Gfx1250Nvfp4WavePipeline._store.store": {
+   "summary": "把 lane16 行的两组 8 维输出乘 1/denom 后转 q_dtype 写出：direct 写最终输出，否则写分区部分结果行，并由 warp 0 / half 0 写 pmax（换回自然对数单位）和 psum。",
+   "params": {
+    "direct": "True 写最终输出，False 写分区部分结果与 pmax / psum"
+   },
+   "helper": true
+  },
+  "Gfx1250Nvfp4WavePipeline._store.store_quantized": {
+   "summary": "FP8 尾声：归一化两组 8 维值并算最终输出偏移，交给 ctx.quant.store_cta，由 4 个 wave 分维量化写出。",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 62,
+   "needle": "_E4M3_ONE = 0x38",
+   "title": "E4M3 的 1",
+   "body": "0x38 = 符号 0、指数 0111、尾数 000，即 E4M3 的 1.0，作选择器某一块的尺度。"
+  },
+  {
+   "line": 88,
+   "needle": "fmtScaleA=_attr(\"#rocdl.wmma_matrix_scale_format<e4m3>\")",
+   "title": "E4M3 尺度",
+   "body": "NVFP4 的块尺度是 E4M3 而非 E8M0；汇编器只在 e2m1 数据上接受 E4M3 尺度。"
+  },
+  {
+   "line": 105,
+   "needle": "fx.Int32((k + 127) << 23)",
+   "title": "拼出 2^k",
+   "body": "直接写 FP32 指数域得到精确的 2 的幂，不用 exp2。"
+  },
+  {
+   "line": 148,
+   "needle": "safe = (token_base < ctx.planned_context).select(token_base, fx.Int32(0))",
+   "title": "越界页回退",
+   "body": "上下文外的页读本序列第 0 块的页号，保证页表读取合法；这时 valid 为 0，TDM 全部补零。"
+  },
+  {
+   "line": 156,
+   "needle": "# tdm_copy addresses in BF16 elements",
+   "title": "BF16 计数",
+   "body": "TDM 拷贝以 2 字节为单位计数，所以全局偏移、长度和 extent 都按字节数除以 2。"
+  },
+  {
+   "line": 248,
+   "needle": "exponent = ((_f32_bits(amax) >> 23) & 0xFF) - 127",
+   "title": "取指数",
+   "body": "从位模式取块最大值的指数 E = floor(log2 max|q|)；零块得 −127，随后被钳位。"
+  },
+  {
+   "line": 327,
+   "needle": "one = fx.Int32(2) << ((n % 8) * 4)",
+   "title": "e2m1 的 1",
+   "body": "e2m1 的 0b0010 是 1.0，放进 dword 的第 n mod 8 个 nibble。"
+  },
+  {
+   "line": 361,
+   "needle": "lane_zero = fx.Int64((ctx.lane + ctx.planned_context) >> 31)",
+   "title": "强制 VGPR",
+   "body": "非负数右移 31 恒为 0，但依赖 lane，编译器折不掉，尺度于是留在 VGPR；探针显示内联常量或 SGPR 对会被读错。"
+  },
+  {
+   "line": 386,
+   "needle": "tdm_ops.tensor_wait(4)",
+   "title": "等本页",
+   "body": "每页 4 次 TDM 拷贝；允许 4 次在途即只剩下一页在飞，本页已经到齐。"
+  },
+  {
+   "line": 456,
+   "needle": "p_operand = probs.to(fx.BFloat16)",
+   "title": "P 留寄存器",
+   "body": "QK 累加器的 lane 布局正好是 BF16 WMMA 的 B 操作数布局，转 BF16 即可，不经 LDS。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    142,
+    193
+   ],
+   "title": "wave 自己的 TDM",
+   "html": "<p>每页 4 次单 wave TDM：K、V 载荷各 1024 个 BF16 单位（32 token × 64 B），K、V 尺度各 128 单位（32 × 8 B），写进 wave 私有槽。全局偏移 = (页·n_kv + kv_h) 的 [128, 64] 平面 + wave 的 32 行；运行期 extent <code>valid·32</code> / <code>valid·4</code> 让上下文外的行补零，上下文外的页读第 0 块但 valid 为 0。</p>"
+  },
+  {
+   "lines": [
+    246,
+    295
+   ],
+   "title": "查询拆成 FP8 项",
+   "html": "<p>每个 16 维块取 E = floor(log2 max|q|)，第 i 项乘 2^-(E−7−4i) 后转 FP8：第一项最大值落在 [128, 256)，此后每项是上一项的余量（FP32 精确），至多 128。转换用 <code>cvt_scalef32_pk8_fp8_f32</code>，非末项再用 <code>cvt_scale_pk8_f32_fp8</code> 转回求余量；BF16 查询两项、FP16 三项，误差在块最大值的 2^-21 以内。</p>"
+  },
+  {
+   "lines": [
+    378,
+    433
+   ],
+   "title": "页循环：QK 与 V 反量化",
+   "html": "<p>每页先 <code>tensor_wait</code> 确认本页到齐，再预取两页之后的页。对两个 16-token 子块：K 行（e2m1 + E4M3）× 每项查询（FP8 + E8M0）做 scale16 WMMA 得 16 token × 16 行分数，乘 softmax_scale·log2e 并按因果 / 滑窗 / 填充行掩码；V 行 × 选择器做 8 次 WMMA（每维块一次），得到乘过尺度、按 lane 转置的 V。</p>"
+  },
+  {
+   "lines": [
+    434,
+    470
+   ],
+   "title": "在线 softmax 与 PV",
+   "html": "<p>每 lane 16 个分数（两子块各 8 token）属于同一查询行：lane 内归约后 <code>shuffle_xor(16)</code> 合并另一半，得本 wave 32 token 的行最大值与和。QK 累加器布局就是 BF16 16×16×32 WMMA 的 B 操作数，P 不出寄存器；两个子块的 V 拼成 A，8 个维块各一条 WMMA，累加到乘过修正因子的输出上。</p>"
+  },
+  {
+   "lines": [
+    471,
+    518
+   ],
+   "title": "四 wave 合并",
+   "html": "<p>循环后等所有 TDM 并做 CTA 屏障（合并暂存与其他 wave 的环槽重叠），各 wave 把 8 个输出 tile 和 (max, sum) 写进 LDS；再一次屏障后，每个 lane 读 4 个 wave 该行的统计量，算 row_max、权重 2^(m_w−row_max) 和分母，只合并本 wave 要存的两组 tile（<code>_tile(vh)</code>）。</p>"
+  }
+ ],
+ "vars": {
+  "_TOKENS": [
+   "int 常量",
+   "",
+   "每 wave 每页拥有的 token 数 32"
+  ],
+  "_ROW": [
+   "int 常量",
+   "",
+   "一行 e2m1 载荷字节数 64（128 维 / 2）"
+  ],
+  "_SROW": [
+   "int 常量",
+   "",
+   "一行 E4M3 尺度字节数 8（128 维 / 16）"
+  ],
+  "_PLANE_K": [
+   "int 常量",
+   "",
+   "槽内 K 载荷平面偏移 0（32×64 B）"
+  ],
+  "_PLANE_V": [
+   "int 常量",
+   "",
+   "V 载荷平面偏移 2048"
+  ],
+  "_PLANE_KS": [
+   "int 常量",
+   "",
+   "K 尺度平面偏移 4096（32×8 B，占 256 B）"
+  ],
+  "_PLANE_VS": [
+   "int 常量",
+   "",
+   "V 尺度平面偏移 4352；槽共 4608 B"
+  ],
+  "NVFP4_RING": [
+   "int 常量",
+   "",
+   "每 wave 的环深 3 页"
+  ],
+  "NVFP4_SLOT_BYTES": [
+   "int 常量",
+   "",
+   "一个 wave 一页的槽 4608 B"
+  ],
+  "_MERGE_OUT": [
+   "int 常量",
+   "",
+   "合并暂存中每 wave 的输出区 8192 B（8 tile × 32 lane × 8 f32）"
+  ],
+  "_E4M3_ONE": [
+   "int 常量",
+   "",
+   "E4M3 的 1.0 = 0x38，选择器的块尺度"
+  ],
+  "KV_COMPUTE_BLOCK": [
+   "int 常量",
+   "",
+   "计划任务的 tile 粒度 256 token（两页）"
+  ],
+  "safe": [
+   "fx.Int32",
+   "",
+   "页首 token，越过上下文时回退为 0"
+  ],
+  "valid": [
+   "fx.Int32",
+   "",
+   "本 wave 32 个 token 中在上下文内的行数 0..32"
+  ],
+  "payload": [
+   "fx.Int64",
+   "",
+   "K/V 载荷的全局偏移（BF16 元素单位）"
+  ],
+  "scales": [
+   "fx.Int64",
+   "",
+   "K/V 尺度的全局偏移（BF16 元素单位）"
+  ],
+  "scale_words": [
+   "list[fx.Int32]",
+   "terms",
+   "本 lane 四块的 E8M0 字节，字节 j 对应块 2j+half"
+  ],
+  "residual": [
+   "Vector[16×f32]",
+   "",
+   "当前块尚未被前几项表示的查询余量"
+  ],
+  "q_terms": [
+   "list[(Vector[16×i32], Int64)]",
+   "2 或 3",
+   "查询的 FP8 项与 E8M0 尺度，QK 的 B 操作数"
+  ],
+  "selector": [
+   "Vector[8×i32]",
+   "",
+   "e2m1 单位选择矩阵，V 反量化的 B 操作数"
+  ],
+  "selector_scales": [
+   "list[fx.Int64]",
+   "8",
+   "块 b 为 1.0（E4M3）其余为 0 的 B 尺度，强制放在 VGPR"
+  ],
+  "lane_zero": [
+   "fx.Int64",
+   "",
+   "编译器折不掉的 lane 相关 0"
+  ],
+  "upper": [
+   "fx.Int32",
+   "",
+   "该查询行可见 token 的上界（不含），因果 / MTP"
+  ],
+  "state": [
+   "循环携带 list",
+   "2 + 8",
+   "[运行最大值（log2 域）, 运行和, 8 个 Vector[8×f32] 输出]"
+  ],
+  "slot": [
+   "fx.Int32",
+   "",
+   "当前页的环槽 page mod 3"
+  ],
+  "ahead": [
+   "fx.Int32",
+   "",
+   "要预取的页首 token（两页之后）"
+  ],
+  "k_rows": [
+   "Vector[8×i32]",
+   "",
+   "e2m1 K 行，QK 的 A 操作数"
+  ],
+  "k_scale": [
+   "fx.Int64",
+   "",
+   "该 token 的 8 个 E4M3 K 尺度"
+  ],
+  "scores": [
+   "Vector[8×f32] / Vector[16×f32]",
+   "",
+   "QK 累加器；子块循环后为本 lane 16 个已缩放、已掩码分数"
+  ],
+  "units": [
+   "list[fx.Float32]",
+   "16",
+   "乘过 softmax_scale·log2e 并掩码的分数"
+  ],
+  "v_tiles": [
+   "list[list[Vector[8×f32]]]",
+   "2 × 8",
+   "反量化的 V：子块 n、维块 b，lane 持 8 个 token 的 1 个维"
+  ],
+  "corr": [
+   "fx.Float32",
+   "",
+   "旧最大值到新最大值的修正因子 2^(old−new)"
+  ],
+  "probs": [
+   "Vector[16×f32]",
+   "",
+   "exp2(score − max)"
+  ],
+  "p_operand": [
+   "Vector[16×bf16]",
+   "",
+   "PV 的 B 操作数（K = 本 wave 32 token，N = 查询行）"
+  ],
+  "v_operand": [
+   "Vector[16×bf16]",
+   "",
+   "PV 的 A 操作数（M = 维 16b+lane16，K = 32 token）"
+  ],
+  "final": [
+   "list",
+   "2 + 8",
+   "页循环结束时的状态"
+  ],
+  "wave_stats": [
+   "list[Vector[2×f32]]",
+   "4",
+   "各 wave 该行的 (max, sum)"
+  ],
+  "weights": [
+   "list[fx.Float32]",
+   "4",
+   "各 wave 的合并权重 2^(m_w − row_max)"
+  ],
+  "denom": [
+   "fx.Float32",
+   "",
+   "合并后的 softmax 分母"
+  ],
+  "merged": [
+   "list",
+   "4",
+   "[row_max, denom, 输出 vh0, 输出 vh1]"
+  ]
+ }
+}

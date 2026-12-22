@@ -1,0 +1,421 @@
+{
+ "mod_doc": "MegaMoE 的 combine：会合 kernel，以及 GEMM2 scatter 之后按 token 归约 top-k 的两种 kernel（TDM 双缓冲 + pk8 反量化，或 bf16 直接归约）。",
+ "func_docs": {
+  "_make_combine_fused_sync": {
+   "summary": "构建 combine 的跨设备 xdb 屏障（Stage A）：等所有 peer 的 gemm2 P2P 写入 comb_inp 都落地；它在 reduce 之前按 stream 顺序执行，reduce 内核因此无需栅栏。",
+   "params": {
+    "rank": "本 rank 编号",
+    "off_xdb_mem": "arena 中 xdb 相位槽数组 [npes] i64 的偏移"
+   },
+   "ret": "flyc.jit 函数 run：以单个 WG 启动同步内核",
+   "helper": true
+  },
+  "_make_combine_fused_sync.ep_combine_fused_sync": {
+   "summary": "同步内核：单个 WG，线程数为 npes 向上取整到整 wave。读本地 phase，每个 tid 小于 npes 的线程把 phase 推到 peer tid 的 xdb 槽 [rank]，tid 0 把本地计数加一，再各自自旋等本地槽 [tid] 达到 phase。"
+  },
+  "_make_combine_fused_sync.run": {
+   "summary": "启动器：grid=(1,1,1)、block=sync_block_size 启动 ep_combine_fused_sync。",
+   "helper": true
+  },
+  "combine_direct_reduce_blocks": {
+   "summary": "bf16 直接归约内核的网格大小：token 数 × (hidden/8) 个 lane，按每 block 512 线程向上取整。",
+   "params": {
+    "token_count": "token 数（至少按 1 计）"
+   },
+   "ret": "int：block 数",
+   "helper": true
+  },
+  "_make_combine_direct_reduce": {
+   "summary": "构建 bf16 线的无 LDS 直接归约（Stage B）：每个 lane 负责一个 token 的 8 个连续元素，从 topk 个槽各读一个 b128 直接在寄存器求和，与 LDS/TDM 版本逐位一致。",
+   "params": {
+    "hidden_dim": "hidden 元素数，需为 8 的倍数",
+    "slot_stride_nbytes": "槽行字节步长，需为 16 的倍数",
+    "add_shared": "是否融合加 shared 专家输出"
+   },
+   "ret": "flyc.jit 函数 run：启动 ep_combine_fused（直接版）",
+   "helper": true
+  },
+  "_make_combine_direct_reduce.ep_combine_fused": {
+   "summary": "直接归约内核：每个 lane 先发出 topk 个（加 shared 时再一个）非临时 b128 load，按 k 顺序在 f32 中累加，舍入为 bf16，可选再加 shared 专家输出后再舍入，最后写一个 b128。"
+  },
+  "_make_combine_direct_reduce.run": {
+   "summary": "启动器：grid=(n_blocks,1,1)、block=512 启动直接归约内核。",
+   "params": {
+    "n_blocks": "网格 block 数，取 combine_direct_reduce_blocks"
+   },
+   "helper": true
+  },
+  "_chunk_bytes": {
+   "summary": "一个 chunk 的线上字节数：MX 线为 payload 加 128 B scale 行，bf16 线为 256*2 B。",
+   "params": {
+    "quant_bits": "线上位宽：0 为 bf16，8 为 mxfp8，4 为 mxfp4"
+   },
+   "ret": "int：字节数",
+   "helper": true
+  },
+  "combine_reduce_lds_bytes": {
+   "summary": "主机侧计算一个 (T, C) 归约 tile 的 LDS 需求，输入与输出都双缓冲；与内核构建器里的计算保持一致。",
+   "params": {
+    "quant_bits": "线上位宽",
+    "tokens_per_block": "每 tile 的 token 数 T",
+    "chunks_per_iter": "每 tile 的 chunk 数 C"
+   },
+   "ret": "int：LDS 字节数",
+   "helper": true
+  },
+  "_make_combine_fused_reduce": {
+   "summary": "构建 GEMM2 融合 scatter combine 的 Stage B：每个 token 的 topk 槽求和。输入（T*topk 行）与输出（T 行 bf16）都经 TDM 在 LDS 中转并双缓冲；按 quant_bits 选择 bf16 / mxfp8 / mxfp4 线，MX 线用 cvt_scale_pk8 反量化。",
+   "params": {
+    "hidden_dim": "hidden 元素数，需为 256 的倍数",
+    "block_num": "持久化网格的 block 数",
+    "slot_stride_nbytes": "comb_inp 槽行字节步长",
+    "quant_bits": "线上位宽：0 bf16、8 mxfp8、4 mxfp4",
+    "tokens_per_block": "每 tile 的 token 数 T，默认 2",
+    "chunks_per_iter": "每 tile 沿 hidden 的 chunk 数 C，默认 4",
+    "apply_route_weight": "槽为未加权结果时由本内核乘路由权重",
+    "add_shared": "融合加 shared 专家输出"
+   },
+   "ret": "flyc.jit 函数 run：以 (block_num,1,1) 网格启动持久化归约内核",
+   "helper": true
+  },
+  "_make_combine_fused_reduce._dequant_pk8": {
+   "summary": "用 gfx1250 原生 v_cvt_scale_pk8_f32_fp8/fp4 把 8 个 MX 值转成 8 个 f32：指令里的 scale 固定为 2^0（fp4 需四个字节都为 127），再乘以由 e8m0 构造的精确 2 的幂，误差比把 e8m0 塞进硬件 scale 小约 27 倍。",
+   "params": {
+    "packed": "fp8：两个 dword 组成的列表（8 个 e4m3）；fp4：一个 dword（8 个 e2m1）",
+    "e8m0_i32": "该 MX 块的 e8m0 指数（0..255 的 i32）"
+   },
+   "ret": "Vec(8, f32)：反量化后的 8 个值",
+   "helper": true
+  },
+  "_make_combine_fused_reduce.ep_combine_fused": {
+   "summary": "融合归约内核本体（持久化）：每个 WG 循环处理 work = (token 组, hidden 迭代)，预取下一个 tile 的 TDM load，等待本 tile，所有 lane 从 LDS 反量化并累加 topk 槽写回 LDS 输出 tile，再 TDM store 回 global。"
+  },
+  "_make_combine_fused_reduce.ep_combine_fused.ptr_to_idx": {
+   "summary": "把 LDS 指针转换为 index 类型，供 lds copy 操作做字节寻址。",
+   "params": {
+    "p": "LDS 指针"
+   },
+   "ret": "index：LDS 地址",
+   "helper": true
+  },
+  "_make_combine_fused_reduce.ep_combine_fused.in_buf_ptr": {
+   "summary": "第 s 块输入 tile 的 LDS 指针；纯指针运算，s 可为运行时值，主循环因此不必剥离。",
+   "params": {
+    "s": "缓冲编号 0 或 1，可为运行时值"
+   },
+   "ret": "LDS 指针",
+   "helper": true
+  },
+  "_make_combine_fused_reduce.ep_combine_fused.out_buf_ptr": {
+   "summary": "第 s 块输出 tile 的 LDS 指针。",
+   "params": {
+    "s": "缓冲编号 0 或 1"
+   },
+   "ret": "LDS 指针",
+   "helper": true
+  },
+  "_make_combine_fused_reduce.ep_combine_fused.global_view": {
+   "summary": "在 global 迭代器 base+off 上按 (shape, stride) 建一个 Tensor 视图，作为 TDM 的 global 端。",
+   "params": {
+    "base": "global 迭代器"
+   },
+   "ret": "fx.Tensor",
+   "helper": true
+  },
+  "_make_combine_fused_reduce.ep_combine_fused.lds_view": {
+   "summary": "在 LDS 指针上按 (shape, stride) 建 Tensor 视图。",
+   "ret": "fx.Tensor",
+   "helper": true
+  },
+  "_make_combine_fused_reduce.ep_combine_fused.lds_in_view": {
+   "summary": "第 s 块输入 tile 的字节视图：IN_ROWS 行 × P_ROW_BYTES 字节。",
+   "params": {
+    "s": "缓冲编号"
+   },
+   "ret": "fx.Tensor",
+   "helper": true
+  },
+  "_make_combine_fused_reduce.ep_combine_fused.lds_out_view": {
+   "summary": "第 s 块输出 tile 的 bf16 视图：T_TOK 行 × OUT_ROW_ELEMS 元素。",
+   "params": {
+    "s": "缓冲编号"
+   },
+   "ret": "fx.Tensor",
+   "helper": true
+  },
+  "_make_combine_fused_reduce.ep_combine_fused.tile_origin": {
+   "summary": "把 work 编号拆成 tile 原点：token 组起点 grp*T_TOK 与 chunk 起点 it*C_CHK。",
+   "params": {
+    "work": "work 编号 = 组号 * iters_per_tok + 迭代号"
+   },
+   "ret": "tuple：(tok0, q0)",
+   "helper": true
+  },
+  "_make_combine_fused_reduce.ep_combine_fused.issue_load": {
+   "summary": "发出一次 global 到 LDS 的 TDM 拷贝，把 T*topk 个槽行一次搬进输入 tile。live 为假（预取越界或序言补位）时仍发出但只拷 1 行，使每轮对 tensorcnt 的贡献恒定。",
+   "params": {
+    "work": "work 编号（会被夹到 last_work）",
+    "buf": "目标输入缓冲编号",
+    "live": "该 work 是否真实存在；字面量 False 表示序言补位"
+   },
+   "helper": true
+  },
+  "_make_combine_fused_reduce.ep_combine_fused.reduce_tile": {
+   "summary": "从 LDS 反量化并求和 topk 槽：每个 lane 每轮处理一个 token 的 16 个元素（两个 8 元素累加器），可选乘路由权重、加 shared 专家，结果以 b128 写入 LDS 输出 tile。",
+   "params": {
+    "buf": "本轮的输入 / 输出缓冲编号"
+   },
+   "helper": true
+  },
+  "_make_combine_fused_reduce.ep_combine_fused.store_tile": {
+   "summary": "把输出 tile 的 T 行 bf16 经 TDM store 写回 out，越过 token 数的填充行由行数上界裁掉。",
+   "params": {
+    "buf": "输出缓冲编号"
+   },
+   "helper": true
+  },
+  "_make_combine_fused_reduce.run": {
+   "summary": "启动器：grid=(block_num,1,1)、block=warp_num_per_block*32 启动融合归约内核。",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 107,
+   "needle": "spin_until_ge_i64",
+   "title": "相位等待",
+   "body": "用大于等于而非等于：更快的 peer 可能已进入下一次调用，把单调递增的相位覆盖为更大值。"
+  },
+  {
+   "line": 198,
+   "needle": "nontemporal=True",
+   "title": "非临时读",
+   "body": "槽行只读一次，load 标记非临时；输出会被下一个算子再读，因此 store 不加标记。"
+  },
+  {
+   "line": 246,
+   "needle": "COMBINE_LDS_BUDGET = 160 * 1024",
+   "title": "LDS 预算",
+   "body": "归约在 256 个 CU 上跑 512 个 block，LDS 不超过 320 KiB 的一半才能保持每 CU 两个 block 的占用。"
+  },
+  {
+   "line": 374,
+   "needle": "WAIT_N = 2",
+   "title": "等待深度",
+   "body": "每轮先发预取 load 再发 store，TDM 按发出顺序完成，所以等到只剩 2 个在途即保证本轮 load 与两轮前的 store 都已完成。"
+  },
+  {
+   "line": 404,
+   "needle": "arith.constant(0x7F7F7F7F)",
+   "title": "四字节 127",
+   "body": "fp4 形式中 lane 16-31 读 scale 字的另一字节，只给 127 会让上半个 wave 得到 2^-127 而全部清零，所以四个字节都写 127。"
+  },
+  {
+   "line": 407,
+   "needle": "(e8m0_i32 << 23)",
+   "title": "精确缩放",
+   "body": "e8m0 左移 23 位直接成为 f32 指数位，得到精确的 2 的幂，再与未缩放的转换结果相乘。"
+  },
+  {
+   "line": 536,
+   "needle": "row_oob = (_rows_left > IN_ROWS)",
+   "title": "行数夹取",
+   "body": "描述符的行界字段很窄，16k token 时 (tokens-tok0)*topk 会溢出，因此夹到 IN_ROWS；超出部分本就不会被拷贝。"
+  },
+  {
+   "line": 709,
+   "needle": "issue_load(bid, 0, bid <= last_work)",
+   "title": "双重预热",
+   "body": "同一 load 发两次到缓冲 0，使第 0 轮也有两个更新的 TDM 排在后面，tensor_wait 计数保持常量而不必剥离循环。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    93,
+    107
+   ],
+   "title": "xdb 相位推送与等待",
+   "html": "<p>读本地 phase，每个 tid 小于 npes 的线程用系统级 i64 store 把它写到 peer tid 的 xdb 槽 [rank]；tid 0 单写者把本地计数加一。</p><p>随后各线程在本地槽 [tid] 上自旋直到不小于 phase，即该 peer 已到达本次调用。</p>"
+  },
+  {
+   "lines": [
+    186,
+    219
+   ],
+   "title": "直接归约的 lane 体",
+   "html": "<p>全局 lane 号拆成 token 与 8 元素组；先把 topk 个槽（加 shared）的 b128 load 全部发出，让每个 lane 同时有 topk 个在途。</p><p>按 k 顺序在 f32 累加并舍入为 bf16，与 LDS 版本逐位一致，最后 <code>ptr_store</code> 一个 b128。</p>"
+  },
+  {
+   "lines": [
+    519,
+    561
+   ],
+   "title": "issue_load：一次 TDM 搬 T*topk 行",
+   "html": "<p>work 先夹到 <code>last_work</code> 以保证地址有效；行界 <code>row_oob</code> 夹到 IN_ROWS，不存在的 work 缩成 1 行。</p><p>global 视图行距为 slot_stride，token 的 topk 槽是连续行，所以 T 个 token 构成普通的跨步二维区域，无需 gather 模式；<code>make_tiled_tdm_atom</code> 与 <code>tdm_partition</code> 按 wave 把行分给各 warp 发出。</p>"
+  },
+  {
+   "lines": [
+    597,
+    636
+   ],
+   "title": "MX 线反量化累加",
+   "html": "<p>lane 的 16 个元素落在一个 32 元素 MX 块内，所以每个专家只需一个 scale 字节：按 dword 读出再移位取字节，保持无符号。</p><p>对每个槽：读 payload（fp8 一个 b128，fp4 一个 b64）与 scale dword，两次 <code>_dequant_pk8</code> 各转 8 个值，可选乘路由权重后加到累加器。</p>"
+  },
+  {
+   "lines": [
+    707,
+    736
+   ],
+   "title": "双缓冲持久循环",
+   "html": "<p>预热：同一 load 发两次。每轮：缓冲号取 (work // block_num) 的奇偶，先给下一个 work 发预取，再 <code>tensor_wait(2)</code>。</p><p>屏障后归约，再屏障后发 TDM store；load、store 与反量化在两轮之间重叠，循环结束时 <code>tensor_wait(0)</code>。</p>"
+  }
+ ],
+ "vars": {
+  "sync_block_size": [
+   "int",
+   "",
+   "同步内核线程数，npes 向上取整到 32 的倍数"
+  ],
+  "phase": [
+   "Int64",
+   "",
+   "本次调用的相位，即本地 xdb 计数"
+  ],
+  "stride_e": [
+   "int",
+   "",
+   "直接版槽行步长（bf16 元素数）"
+  ],
+  "lanes_per_tok": [
+   "int",
+   "",
+   "直接版每 token 的 lane 数 hidden/8"
+  ],
+  "CHUNK_ELEMS": [
+   "int",
+   "",
+   "沿 hidden 的 chunk 元素数 256，即 MX 线的 chunk"
+  ],
+  "LANE_BYTES": [
+   "int",
+   "",
+   "每 lane 每轮处理的元素数 16"
+  ],
+  "CHUNK_PAYLOAD_BYTES": [
+   "int",
+   "",
+   "一个 chunk 的 payload 字节 256*quant_bits/8"
+  ],
+  "IN_CHUNK_BYTES": [
+   "int",
+   "",
+   "一个 chunk 的线上字节，MX 含 128 B scale 行"
+  ],
+  "IN_ROWS": [
+   "int",
+   "",
+   "输入 tile 行数 T*topk"
+  ],
+  "P_ROW_BYTES": [
+   "int",
+   "",
+   "输入 tile 行字节 C * IN_CHUNK_BYTES"
+  ],
+  "OUT_ROW_ELEMS": [
+   "int",
+   "",
+   "输出 tile 每行 bf16 元素数 C*256"
+  ],
+  "SLOTS": [
+   "int",
+   "",
+   "每 tile 的 lane 槽数，一槽为一个 token 的 16 个元素"
+  ],
+  "ROUNDS": [
+   "int",
+   "",
+   "每个 lane 每个 tile 处理的轮数 SLOTS / lanes"
+  ],
+  "LDS_BYTES": [
+   "int",
+   "",
+   "输入、输出各双缓冲的 LDS 总量，不超过 160 KiB"
+  ],
+  "WAIT_N": [
+   "int",
+   "",
+   "tensor_wait 允许在途的 TDM 数 2：预取 load 与上轮 store"
+  ],
+  "iters_per_tok": [
+   "int",
+   "",
+   "一个 token 组沿 hidden 的迭代数 n_chunks / C"
+  ],
+  "lane_tok": [
+   "list",
+   "ROUNDS",
+   "各轮 lane 对应 tile 内 token 号"
+  ],
+  "lane_chunk": [
+   "list",
+   "ROUNDS",
+   "各轮 lane 对应 tile 内 chunk 号"
+  ],
+  "lane_elem": [
+   "list",
+   "ROUNDS",
+   "各轮 lane 在 chunk 内的起始元素（16 的倍数）"
+  ],
+  "safe_tok": [
+   "Int32",
+   "",
+   "token 数，为 0 时按 1 计以免空网格"
+  ],
+  "total_work": [
+   "Int32",
+   "",
+   "work 总数 n_groups * iters_per_tok"
+  ],
+  "last_work": [
+   "Int32",
+   "",
+   "最后一个 work 编号，预取越界时夹到它"
+  ],
+  "wave": [
+   "Int32",
+   "",
+   "本 wave 在 WG 中的编号，用于 TDM 分区"
+  ],
+  "row_oob": [
+   "Int32",
+   "",
+   "TDM 拷贝的有效行数，夹到 IN_ROWS，空 work 为 1"
+  ],
+  "accs": [
+   "list",
+   "2 × 8 f32",
+   "lane 的两个 8 元素累加器"
+  ],
+  "sc_dw": [
+   "int",
+   "",
+   "lane 所属 MX 块 scale 字节所在 dword 的 tile 内偏移"
+  ],
+  "e8m0": [
+   "Int32",
+   "",
+   "从 scale dword 中移出的 e8m0 字节"
+  ],
+  "buf": [
+   "Int32",
+   "",
+   "本轮缓冲编号 (work // block_num) % 2"
+  ],
+  "nxt": [
+   "Int32",
+   "",
+   "本 block 下一个 work 编号，用于预取"
+  ]
+ }
+}

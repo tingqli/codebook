@@ -1,0 +1,2 @@
+<p>由组的 scale 字节（<code>delta·8</code>，广播到 4 字节）生成 LUT：<code>lo = (0x6C686080 − d) &amp; ~0xFF</code>，<code>hi = 0x7C787470 − d</code>。
+0x6C/0x68/0x60/0x80… 是 E2M1 量级 {0, 0.5, 1, 1.5, 2, 3, 4, 6} 乘 2⁵ 后的 FP8 字节；减 <code>d</code> 即把指数降 delta，隐含乘了 2^(5−delta)。lo 的最低字节保持 0（FP4 的 0 → FP8 的 0）。</p>

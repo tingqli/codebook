@@ -1,0 +1,346 @@
+{
+ "mod_doc": "gfx1201 的 FP8 Q/K/V 量化 kernel：一个 wave 一行，两遍 per-tensor（amax → 尺度 → 量化），可选寄存器内的 Hadamard 旋转；另有 D = 64 的三 wave 融合版。",
+ "func_docs": {
+  "_storage_byte_range": {
+   "summary": "张量视图在底层存储里实际触及的半开字节区间（按各维 stride 的正负求首尾）。",
+   "params": {
+    "tensor": "非空张量视图"
+   },
+   "ret": "(first, last)：字节偏移",
+   "helper": true
+  },
+  "_storage_overlaps": {
+   "summary": "两个张量是否在同一存储上有字节重叠（用来拒绝 out 与输入别名）。",
+   "ret": "bool",
+   "helper": true
+  },
+  "_build_kernel": {
+   "summary": "构建一遍 per-tensor FP8 量化 kernel（mode = 'amax' 或 'scale'）：一个 wave32 处理一行（一个 token-head 的 D 个元素），每 lane 持有 VEC = D/32 个连续元素；可选在寄存器里做 Fast Walsh-Hadamard 变换。形状常量由闭包捕获，不同配置可以并存。",
+   "params": {
+    "head_dim": "行长 D（2 的幂，D/32 为每 lane 元素数）",
+    "rotate": "是否做 FWHT 旋转"
+   },
+   "ret": "launch：JIT 启动器"
+  },
+  "_build_kernel.kernel": {
+   "summary": "kernel 体：经 V# 视图把本 lane 的 VEC 个 bf16 读进来（≤ 16 B 一条）转 f32；rotate 时先做 lane 内的 log2(VEC) 级蝶形，再做 log2(32) 级跨 lane 蝶形（shuffle_xor），乘 1/√D。amax 模式：求行内 |x| 最大值，lane 0 写一个部分值；scale 模式：除以全局尺度、夹到 ±448，用 v_cvt_pk_fp8_f32 打包写出。",
+   "params": {
+    "x_in": "[M, D] bf16 输入",
+    "x_out": "[M, D] FP8 输出（amax 模式不用）",
+    "scale_io": "amax 模式：[M] f32 部分值输出；scale 模式：[1] f32 尺度输入"
+   }
+  },
+  "_build_kernel.launch": {
+   "summary": "启动器：grid = M 行（每行一个 WG = 一个 wave32），block = 32。",
+   "params": {
+    "x_in": "输入",
+    "x_out": "输出",
+    "scale_io": "部分值或尺度",
+    "stream": "发射流"
+   },
+   "helper": true
+  },
+  "_compile": {
+   "summary": "按 (设备, D, rotate, mode) 缓存编译好的启动器，并设 waves_per_eu = 8 与快速数学编译提示。",
+   "params": {
+    "device_index": "设备号（缓存键）",
+    "head_dim": "行长 D"
+   },
+   "ret": "启动器",
+   "helper": true
+  },
+  "_build_qkv_d64_kernel": {
+   "summary": "构建 D = 64、Q/K/V 同形时的融合版：一个 96 线程的 WG 含三个 wave32，wave 0 / 1 / 2 分别处理同一行的 Q / K / V；路径在 wave 内统一，不需要 wave 间同步，三个张量各得一组独立的 amax 部分值。",
+   "params": {
+    "rotate": "Q、K 是否做 FWHT"
+   },
+   "ret": "launch：JIT 启动器",
+   "helper": true
+  },
+  "_build_qkv_d64_kernel.kernel": {
+   "summary": "D64 融合 kernel 体：按 wave 号分派到 Q / K / V，V 不做旋转。",
+   "params": {
+    "q_in": "Q（bf16）",
+    "k_in": "K（bf16）",
+    "v_in": "V（bf16）",
+    "q_out": "Q 的 FP8 输出",
+    "k_out": "K 的 FP8 输出",
+    "v_out": "V 的 FP8 输出",
+    "partials_or_scales": "amax：[3, M] 部分值；scale：[3] 尺度"
+   },
+   "helper": true
+  },
+  "_build_qkv_d64_kernel.kernel.process": {
+   "summary": "处理一个张量的一行（D = 64，每 lane 2 个 bf16）：可选 FWHT（lane 内一级 + 跨 lane 五级），amax 模式写部分值，scale 模式量化成 2 个 FP8，再与 lane xor 1 的 2 个拼成一个 dword，由偶数 lane 写出。",
+   "params": {
+    "x_in_i32": "输入的 dword 视图",
+    "x_out_i32": "输出的 dword 视图",
+    "row_count": "行数 M（部分值的行跨度）",
+    "do_rotate": "这个张量是否旋转（V 为 False）"
+   },
+   "helper": true
+  },
+  "_build_qkv_d64_kernel.launch": {
+   "summary": "启动器：grid = M 行，block = 96（三个 wave32）。",
+   "params": {
+    "q_in": "Q",
+    "k_in": "K",
+    "v_in": "V",
+    "q_out": "Q 输出",
+    "k_out": "K 输出",
+    "v_out": "V 输出",
+    "partials_or_scales": "部分值或尺度",
+    "stream": "发射流"
+   },
+   "helper": true
+  },
+  "_compile_qkv_d64": {
+   "summary": "按 (设备, rotate, mode) 缓存 D64 融合 kernel 的启动器。",
+   "params": {
+    "device_index": "设备号"
+   },
+   "ret": "启动器",
+   "helper": true
+  },
+  "flydsl_fp8_qkv_d64_quant": {
+   "summary": "D64 融合量化的主机入口：第一遍写出 [3, M] 的行 amax 部分值，torch 一次按行取最大得三个尺度（amax/448），第二遍量化；返回 FP8 的 Q/K/V 与三个 1 元素尺度。",
+   "params": {
+    "q": "Q（bf16，连续，D = 64）",
+    "k": "K（同形）",
+    "v": "V（同形）",
+    "rotate": "Q、K 是否旋转"
+   },
+   "ret": "(q8, k8, v8, q_scale, k_scale, v_scale)"
+  },
+  "flydsl_fp8_pertensor_quant": {
+   "summary": "通用的两遍 per-tensor FP8 量化（可选 FWHT）：第一遍每行一个 amax 部分值，torch 取全局最大得尺度，第二遍重算旋转并量化。旋转后的张量不落显存。D 支持 64 / 128 / 256 / 512 / 1024。",
+   "params": {
+    "x": "bf16 输入，最后一维为 D",
+    "rotate": "是否做 FWHT",
+    "out": "可选的 FP8 输出张量（不得与 x 重叠）"
+   },
+   "ret": "(x_fp8, scale)：scale 是 1 元素 f32 张量（real = fp8 × scale）"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 47,
+   "needle": "_FP8_MAX = 448.0",
+   "title": "E4M3 的最大值",
+   "body": "gfx1201 原生 FP8 是 OCP E4M3FN，最大正规数 448（不是 MI300 的 FNUZ）。"
+  },
+  {
+   "line": 104,
+   "needle": "row = fx.block_idx.x  # one wave per row",
+   "title": "一 wave 一行",
+   "body": "grid 正好 M 个 WG，每个 WG 只有一个 wave32：不需要 M 方向的越界判断。"
+  },
+  {
+   "line": 109,
+   "needle": "x_i32 = ptr_buf_tensor(x_in, fx.Int32, unit_elems=LOAD_DWORDS, unit_stride=1)",
+   "title": "dword 视图",
+   "body": "按 dword 读：VEC 个 bf16 = VEC/2 个 dword，一次最多 4 个（16 B）。"
+  },
+  {
+   "line": 133,
+   "needle": "for st in range_constexpr(LOG2VEC):  # within-lane stages",
+   "title": "lane 内蝶形",
+   "body": "前 log2(VEC) 级的两个操作数都在本 lane 里：纯 VALU 加减。"
+  },
+  {
+   "line": 149,
+   "needle": "peer = xf[p].shuffle_xor(off, BLOCK_THREADS)",
+   "title": "跨 lane 蝶形",
+   "body": "第 st 级的伙伴在 lane xor 2^st：低位 lane 取 self + peer，高位 lane 取 peer − self。"
+  },
+  {
+   "line": 163,
+   "needle": "for st in range_constexpr(int(math.log2(BLOCK_THREADS))):",
+   "title": "蝶形 max",
+   "body": "五级 xor（16、8、4、2、1）之后每个 lane 都是整行的最大值。"
+  },
+  {
+   "line": 167,
+   "needle": "if tid == fx.Int32(0):",
+   "title": "lane 0 写部分值",
+   "body": "每行一个部分值；全局最大值交给 torch 的一次 amax。"
+  },
+  {
+   "line": 181,
+   "needle": "v = v.maximumf(c_min).minimumf(c_max)",
+   "title": "先夹再转",
+   "body": "除以尺度后夹到 ±448，再交给 v_cvt_pk_fp8_f32。"
+  },
+  {
+   "line": 189,
+   "needle": "peer_pk = fx.Int32(pk).shuffle_xor(1, BLOCK_THREADS)",
+   "title": "凑满一个 dword",
+   "body": "VEC = 2 时一个 lane 只有 2 个字节：与 lane xor 1 的 2 个字节拼成 4 个，由偶数 lane 写。"
+  },
+  {
+   "line": 236,
+   "needle": "launcher.compile_hints = {",
+   "title": "占用率",
+   "body": "waves_per_eu = 8：每个 WG 只有一个 wave，靠多驻留 wave 藏访存延迟。"
+  },
+  {
+   "line": 270,
+   "needle": "wave = tid // fx.Int32(32)",
+   "title": "按 wave 分张量",
+   "body": "96 线程 = 3 个 wave32：wave 号决定处理 Q、K 还是 V，分支在 wave 内统一。"
+  },
+  {
+   "line": 311,
+   "needle": "norm = fx.Float32(0.125)",
+   "title": "1/√64",
+   "body": "D = 64 的正交归一化系数。"
+  },
+  {
+   "line": 351,
+   "needle": "if wave == fx.Int32(0):",
+   "title": "三路分派",
+   "body": "wave 0 → Q，wave 1 → K，其余 → V（V 不旋转）。"
+  },
+  {
+   "line": 420,
+   "needle": "scales = (partials.amax(dim=1) / _FP8_MAX).clamp(min=1e-12)",
+   "title": "三个尺度一次算",
+   "body": "[3, M] 按行取最大：Q、K、V 各一个 amax，再除以 448。"
+  },
+  {
+   "line": 510,
+   "needle": "scale = (partials.amax() / _FP8_MAX).clamp(min=1e-12).reshape(1)",
+   "title": "全局尺度",
+   "body": "所有行部分值的最大值 / 448；下限防止全零张量除零。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    132,
+    155
+   ],
+   "title": "寄存器里的 FWHT",
+   "html": "<p>Fast Walsh-Hadamard 变换共 log2(D) 级：前 log2(VEC) 级在 lane 内，剩下的 5 级跨 lane，用 shuffle_xor 取伙伴，高低位 lane 分别取差与和；最后乘 1/√D。旋转后的张量不写回显存，第二遍重新算一次。</p>"
+  },
+  {
+   "lines": [
+    157,
+    170
+   ],
+   "title": "第一遍：每行一个 amax",
+   "html": "<p>lane 内求 VEC 个 |x| 的最大值，再做五级 xor 蝶形 max；lane 0 把这一行的最大值写进 partials[row]。没有原子操作，全局最大值由 torch 在两遍之间取。</p>"
+  },
+  {
+   "lines": [
+    172,
+    215
+   ],
+   "title": "第二遍：缩放、夹紧、打包",
+   "html": "<p>读全局尺度（所有 lane 读同一个地址），x / scale 夹到 ±448；每 4 个值两次 v_cvt_pk_fp8_f32 拼成一个 dword 写出。VEC = 2 时与相邻 lane 合并后由偶数 lane 写。</p>"
+  },
+  {
+   "lines": [
+    293,
+    326
+   ],
+   "title": "D64 一行：旋转与 amax",
+   "html": "<p>每 lane 2 个元素：第一级蝶形在 lane 内，其余 5 级跨 lane；amax 模式下 lane 0 写 partials[wave, row]。</p>"
+  },
+  {
+   "lines": [
+    488,
+    524
+   ],
+   "title": "两遍量化的主机流程",
+   "html": "<p>在调用者的设备与流上：分配输出与 [M] 部分值；第一遍 amax kernel；torch 求全局尺度；第二遍 scale kernel。两次发射同一条流，顺序由流保证。</p>"
+  }
+ ],
+ "vars": {
+  "VEC": [
+   "int",
+   "D / 32",
+   "每 lane 持有的连续元素数（2..32）。"
+  ],
+  "LOAD_DWORDS": [
+   "int",
+   "≤ 4",
+   "一次 V# 读的 dword 数（最多 16 B）。"
+  ],
+  "NUM_LOADS": [
+   "int",
+   "",
+   "每 lane 要几次读才凑齐 VEC 个 bf16。"
+  ],
+  "LOG2VEC": [
+   "int",
+   "",
+   "lane 内的蝶形级数。"
+  ],
+  "LOG2D": [
+   "int",
+   "",
+   "FWHT 的总级数；跨 lane 的级数是 LOG2D − LOG2VEC。"
+  ],
+  "INV_SQRT_D": [
+   "float",
+   "",
+   "正交归一化系数 1/√D：旋转 Q 与 K 后 QKᵀ 不变。"
+  ],
+  "xf": [
+   "list[Float32]（VGPR）",
+   "[VEC]",
+   "本 lane 的 VEC 个元素（f32），FWHT 在它上面原地进行。"
+  ],
+  "am": [
+   "Float32",
+   "",
+   "行内 |x| 的最大值；蝶形 max 之后每个 lane 都持有整行的最大值。"
+  ],
+  "inv_scale": [
+   "Float32",
+   "",
+   "1 / 全局尺度。"
+  ],
+  "pk": [
+   "Int32",
+   "",
+   "打包的 FP8：VEC = 2 时 2 个字节，否则 4 个。"
+  ],
+  "partials": [
+   "torch.Tensor",
+   "[M] 或 [3, M]",
+   "每行一个 amax 部分值；torch 再取一次最大，没有原子与跨 WG 归约。"
+  ],
+  "scale": [
+   "torch.Tensor",
+   "[1]",
+   "全局尺度 = amax / 448（下限 1e-12）。"
+  ],
+  "scales": [
+   "torch.Tensor",
+   "[3]",
+   "Q、K、V 各自的尺度。"
+  ],
+  "lane": [
+   "Int32",
+   "0..31",
+   "wave 内的 lane 号（D64 融合版里 tid 跨 96 个线程，必须用 lane）。"
+  ],
+  "wave": [
+   "Int32",
+   "0 / 1 / 2",
+   "D64 融合版的 wave 号：0 = Q，1 = K，2 = V。"
+  ],
+  "row": [
+   "Int32",
+   "",
+   "本 WG（本 wave）处理的行。"
+  ],
+  "BLOCK_THREADS": [
+   "int",
+   "32",
+   "一个 wave32。"
+  ]
+ }
+}

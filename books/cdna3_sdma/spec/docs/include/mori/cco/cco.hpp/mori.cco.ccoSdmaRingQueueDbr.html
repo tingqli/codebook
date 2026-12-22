@@ -1,0 +1,13 @@
+<p>commit 不拥有任何预留，它只是把“已预留、已写好、还没敲”的部分敲响。如果把自己读到的 C 当成链上的位置交给 submitPacket，两个 wave 同时 commit 同一条队列时：都读到 C，第一个发布后 C 越过它，第二个就永远等一个单调计数器回到 C——死锁。所以改成抢所有权：</p><pre class="algo" title="\Call{Ring}{$\v{h}$}：commit 敲响已写好的全部包">\State $b \gets \v{C}$
+\Loop
+\While{\textbf{true}}b \wedge \v{RB}$} \Comment{别人正持有门铃}
+\State s_sleep 1；$b \gets \v{C}$；\textbf{continue}
+\EndIf
+\State $\v{om} \gets \v{W}$
+\If{$b \ge \v{om}$} \Return \Comment{已经有人敲过我写的全部}
+\If{\Call{CASr}{$\v{C}, b, b \vee \v{RB}$}} \Comment{拿到门铃}
+\State \Call{PublishC}{}；$\v{wq} \gets \v{om}$；$\v{D} \gets \v{om}$；$\v{C} \gets \v{om}$ \Comment{最后一写同时释放 RINGING}
+\Return
+\EndIf
+\State $b \gets$ CAS 带回的当前值 \Comment{输了：重新看还剩什么没敲}
+\EndWhile</pre><p>持有者是 wptr 与门铃唯一的写者，两者都不会倒退——门铃写成比 rptr 小的值会被引擎当成回绕，把整个环再执行一遍。持有者从不等别人，所以不会死锁；同一 wave 里也一样，赢的 lane 在赢的那一轮就释放。</p><p><b>它假定 W 之前的都已写好</b>：门铃推到的是 W 的快照，也就是所有已预留的字节。按代码推断，同一条队列上要避免两种并发：别的 wave 还在写 aggregate 包时 commit，会敲响写了一半的包；一个已预留、正在 submitPacket 里等 C = b 的普通 put，会因为 C 被 commit 直接推过 b 而永远等下去（submitPacket 只认 C 恰好等于 b）。Kick 为此先用 CAS(W, b, b) 确认没有在途预留，commit 没有这一步。所以一条队列上，aggregate + commit 不要和别的 wave 的发送并发。</p>

@@ -1,0 +1,581 @@
+{
+ "title": "MI455X（gfx1250）FlyDSL 算子精读：GEMM、MoE、Attention 与访存 kernel",
+ "hero_badge": "ROCm · aiter · FlyDSL · MI455X（gfx1250）",
+ "hero_desc": "aiter 里为 MI455X 写的 FlyDSL kernel：FP8 / MXFP4 / BF16 GEMM、MoE grouped GEMM 与 MegaMoE 通信、FMHA prefill、MLA decode、NVFP4 paged decode、DSA 打分，以及量化、RMSNorm、top-k。先单独讲 gfx1250 反复用到的写法——TDM 整块搬运、320 KiB LDS、拆分屏障、cluster 多播、split-K、WMMA 块缩放、pk8 量化、指令预取——再沿每个算子的主流程读代码。25 个文件（19,744 行，aiter c58c3a2dc）全部内嵌。",
+ "chapters": [
+  {
+   "title": "技巧：TDM、LDS 与同步",
+   "files": [
+    "tdm_ops_gfx1250.py",
+    "gemm_common_gfx1250.py",
+    "mega_moe_gfx1250/tdm_prims.py",
+    "mega_moe_gfx1250/tdm_gather_shim.py"
+   ]
+  },
+  {
+   "title": "技巧：cluster、split-K 与量化",
+   "files": [
+    "gfx1250_cluster.py",
+    "splitk_fused_epilogue_gfx1250.py",
+    "gemm_a8w8_splitk_reduce_gfx1250.py",
+    "quant_utils.py"
+   ]
+  },
+  {
+   "title": "GEMM",
+   "files": [
+    "gemm_a8w8_gfx1250.py",
+    "gemm_a4w4_gfx1250.py",
+    "gemm_a4w4_256x256_gfx1250.py",
+    "gemm_a16w16_tdm_gfx1250.py"
+   ]
+  },
+  {
+   "title": "MoE grouped GEMM",
+   "files": [
+    "mxfp4_preshuffle_gfx1250_tdm.py"
+   ]
+  },
+  {
+   "title": "MegaMoE：EP 通信",
+   "files": [
+    "mega_moe_gfx1250/dispatch_tdm.py",
+    "mega_moe_gfx1250/combine.py"
+   ]
+  },
+  {
+   "title": "Attention",
+   "files": [
+    "fmha_gfx1250/fmha_fwd_prefill_a16w16_m32x8.py",
+    "mla_gfx1250/mla_common.py",
+    "mla_gfx1250/mla_pagesize1_fp8_fp8.py",
+    "pa_decode/op_gemm.py",
+    "pa_decode/pipeline_nvfp4.py",
+    "mqa_logits/fp8_paged_mqa_logits_gfx1250.py"
+   ]
+  },
+  {
+   "title": "访存受限 kernel",
+   "files": [
+    "moe_apreshuffled_quant_scatter.py",
+    "rmsnorm_gfx1250.py",
+    "index_select_decode_gfx1250.py",
+    "index_nvfp4_gfx1250.py"
+   ]
+  }
+ ],
+ "roadmap": [
+  {
+   "at": "tdm_ops_gfx1250.py",
+   "id": "gfx1250-FlyDSL-算子",
+   "name": "gfx1250 FlyDSL 算子",
+   "title": "MI455X 上的 GEMM、MoE、Attention 与访存 kernel",
+   "children": [
+    {
+     "id": "公共技巧",
+     "name": "公共技巧",
+     "title": "gfx1250 kernel 反复用到的写法",
+     "children": [
+      {
+       "at": "tdm_ops_gfx1250.py::make_tensor_descriptor_2d",
+       "name": "TDM",
+       "title": "描述符驱动的整块异步拷贝",
+       "children": [
+        {
+         "at": "mega_moe_gfx1250/tdm_prims.py::tdm_group0",
+         "name": "tdm_group0 / tdm_group1",
+         "title": "对端地址上的 TDM"
+        },
+        {
+         "at": "mega_moe_gfx1250/tdm_gather_shim.py::make_tensor_gather_descriptor",
+         "name": "gather 模式",
+         "title": "按行索引搬运"
+        }
+       ]
+      },
+      {
+       "at": "gemm_common_gfx1250.py::make_lds_copy_ops",
+       "name": "LDS",
+       "title": "320 KiB 的预算、填充与片段读"
+      },
+      {
+       "at": "gemm_common_gfx1250.py::pipeline_fence",
+       "title": "tensorcnt 与拆分屏障"
+      },
+      {
+       "at": "gfx1250_cluster.py::5",
+       "id": "cluster",
+       "name": "cluster",
+       "title": "原理、FlyDSL 启动与功能",
+       "children": [
+        {
+         "at": "gfx1250_cluster.py::compute_mcast_masks",
+         "title": "TDM 多播"
+        },
+        {
+         "at": "gemm_common_gfx1250.py::workgroup_barrier",
+         "title": "cluster 屏障与簇内交换"
+        }
+       ]
+      },
+      {
+       "at": "splitk_fused_epilogue_gfx1250.py::emit_fused_splitk_epilogue",
+       "title": "split-K 的三种归约",
+       "children": [
+        {
+         "at": "gemm_a8w8_splitk_reduce_gfx1250.py::compile_gemm_a8w8_splitk_reduce",
+         "title": "独立规约 kernel"
+        }
+       ]
+      },
+      {
+       "at": "pa_decode/op_gemm.py::Gfx1250Gemm",
+       "title": "WMMA 与块缩放"
+      },
+      {
+       "at": "quant_utils.py::emit_amax_e8m0_native_scale",
+       "title": "pk8 量化"
+      },
+      {
+       "at": "gemm_common_gfx1250.py::prefetch_kernel_code",
+       "title": "指令预取与参数预载"
+      },
+      {
+       "at": "gemm_common_gfx1250.py::make_gemm_grid",
+       "title": "grid 调度与持久化"
+      },
+      {
+       "at": "fmha_gfx1250/fmha_fwd_prefill_a16w16_m32x8.py::WarpType",
+       "title": "wave 分工与 SIMD 配对"
+      },
+      {
+       "at": "gemm_common_gfx1250.py::batched_silu_swiglu",
+       "title": "尾声融合"
+      }
+     ]
+    },
+    {
+     "id": "GEMM",
+     "name": "GEMM",
+     "title": "FP8、MXFP4 与 BF16",
+     "children": [
+      {
+       "at": "gemm_a8w8_gfx1250.py::launch_gemm_a8w8",
+       "title": "FP8 GEMM（PTPC / MXFP8）",
+       "children": [
+        {
+         "at": "gemm_a8w8_gfx1250.py::launch_gemm_a8w8.kernel_gemm_a8w8.issue",
+         "title": "每个操作数一个 owner wave"
+        },
+        {
+         "at": "gemm_a8w8_gfx1250.py::launch_gemm_a8w8.kernel_gemm_a8w8._kstep",
+         "title": "一个 K 步夹带下一个 tile 的 TDM"
+        },
+        {
+         "at": "gemm_a8w8_gfx1250.py::937",
+         "id": "K-循环",
+         "name": "K 循环",
+         "title": "fence → 计算 → 排空"
+        },
+        {
+         "at": "gemm_a8w8_gfx1250.py::963",
+         "id": "尾声",
+         "name": "尾声",
+         "title": "scale、LDS 暂存、TDM 存出"
+        },
+        {
+         "at": "gemm_a8w8_gfx1250.py::1010",
+         "id": "fuse_quant_out",
+         "name": "fuse_quant_out",
+         "title": "直接输出 MXFP8"
+        }
+       ]
+      },
+      {
+       "at": "gemm_a4w4_gfx1250.py::launch_gemm_a4w4",
+       "title": "通用 MXFP4 GEMM",
+       "children": [
+        {
+         "at": "gemm_a4w4_gfx1250.py::launch_gemm_a4w4.kernel.issue",
+         "title": "带越界界限的 2-D 描述符"
+        },
+        {
+         "at": "gemm_a4w4_gfx1250.py::launch_gemm_a4w4.kernel.mma_bank",
+         "title": "两组片段，读与算重叠"
+        },
+        {
+         "at": "gemm_a4w4_gfx1250.py::378",
+         "id": "K-循环-2",
+         "name": "K 循环"
+        },
+        {
+         "at": "gemm_a4w4_gfx1250.py::416",
+         "id": "尾声-2",
+         "name": "尾声",
+         "title": "TDM 存出或 cluster 内融合 split-K"
+        }
+       ]
+      },
+      {
+       "at": "gemm_a4w4_256x256_gfx1250.py::launch_gemm_a4w4_256x256",
+       "title": "计算密集的 MXFP4 GEMM",
+       "children": [
+        {
+         "at": "gemm_a4w4_256x256_gfx1250.py::150",
+         "id": "LDS",
+         "name": "LDS",
+         "title": "正好 320 KiB 的平面布局"
+        },
+        {
+         "at": "gemm_a4w4_256x256_gfx1250.py::launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._build_tdm_desc",
+         "title": "描述符只建一次"
+        },
+        {
+         "at": "gemm_a4w4_256x256_gfx1250.py::launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._compute_stage",
+         "title": "四象限与藏起来的屏障"
+        },
+        {
+         "at": "gemm_a4w4_256x256_gfx1250.py::launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._run_all",
+         "title": "运行时 K 循环"
+        },
+        {
+         "at": "gemm_a4w4_256x256_gfx1250.py::801",
+         "id": "尾声-3",
+         "name": "尾声"
+        }
+       ]
+      },
+      {
+       "at": "gemm_a16w16_tdm_gfx1250.py::build_gemm_gfx1250",
+       "title": "BF16 / FP16 TDM GEMM",
+       "children": [
+        {
+         "at": "gemm_a16w16_tdm_gfx1250.py::build_gemm_gfx1250.kernel.copy_tile",
+         "title": "全部 wave 分摊的 TDM"
+        },
+        {
+         "at": "gemm_a16w16_tdm_gfx1250.py::build_gemm_gfx1250.kernel.compute_interleaved_tile",
+         "title": "交错调度"
+        },
+        {
+         "at": "gemm_a16w16_tdm_gfx1250.py::963",
+         "id": "cluster-split-K",
+         "name": "cluster split-K",
+         "title": "rank 0 归约"
+        },
+        {
+         "at": "gemm_a16w16_tdm_gfx1250.py::build_gemm_gfx1250.kernel.finish_tile",
+         "title": "bias / SwiGLU 尾声"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "at": "mxfp4_preshuffle_gfx1250_tdm.py::launch_gemm_a8w4_tdm",
+     "title": "MoE grouped GEMM（A8W4 / A4W4）",
+     "children": [
+      {
+       "at": "moe_apreshuffled_quant_scatter.py::build_moe_apre_quant_module",
+       "title": "输入量化（见访存一节）",
+       "ref": true
+      },
+      {
+       "at": "mxfp4_preshuffle_gfx1250_tdm.py::build_gemm_a8w4_tdm_task",
+       "title": "编译期推导与 LDS 布局"
+      },
+      {
+       "at": "mxfp4_preshuffle_gfx1250_tdm.py::build_gemm_a8w4_tdm_task.gemm_task",
+       "title": "一个 WG 的任务",
+       "children": [
+        {
+         "at": "mxfp4_preshuffle_gfx1250_tdm.py::836",
+         "id": "tile-调度与专家查找",
+         "name": "tile 调度与专家查找"
+        },
+        {
+         "at": "mxfp4_preshuffle_gfx1250_tdm.py::build_gemm_a8w4_tdm_task.gemm_task.add_tdm_loads",
+         "title": "每个操作数一个 tiled atom"
+        },
+        {
+         "at": "mxfp4_preshuffle_gfx1250_tdm.py::build_gemm_a8w4_tdm_task.gemm_task.mma_rows",
+         "title": "权重作 A 的转置 GEMM"
+        },
+        {
+         "at": "mxfp4_preshuffle_gfx1250_tdm.py::build_gemm_a8w4_tdm_task.gemm_task.k_step",
+         "title": "一个 k128"
+        },
+        {
+         "at": "mxfp4_preshuffle_gfx1250_tdm.py::build_gemm_a8w4_tdm_task.gemm_task.run_mainloop",
+         "title": "decode 与 prefill 两种流水"
+        },
+        {
+         "at": "mxfp4_preshuffle_gfx1250_tdm.py::2541",
+         "id": "stage-1-尾声",
+         "name": "stage-1 尾声",
+         "title": "激活 + pk8 重量化"
+        },
+        {
+         "at": "mxfp4_preshuffle_gfx1250_tdm.py::2940",
+         "id": "stage-2-尾声",
+         "name": "stage-2 尾声",
+         "title": "EP scatter"
+        }
+       ]
+      },
+      {
+       "at": "mxfp4_preshuffle_gfx1250_tdm.py::launch_gemm_a8w4_tdm.kernel",
+       "name": "kernel（persistent）",
+       "title": "一个 WG 连跑多个任务"
+      },
+      {
+       "at": "rmsnorm_gfx1250.py::build_rmsnorm_gfx1250",
+       "title": "GEMM2 之后的 RMSNorm（见访存一节）",
+       "ref": true
+      }
+     ]
+    },
+    {
+     "at": "mega_moe_gfx1250/dispatch_tdm.py::_make_dispatch_tdm",
+     "title": "MegaMoE 的 EP 通信",
+     "children": [
+      {
+       "at": "mega_moe_gfx1250/dispatch_tdm.py::_make_dispatch_tdm.ep_dispatch_tdm",
+       "title": "dispatch kernel",
+       "children": [
+        {
+         "at": "mega_moe_gfx1250/dispatch_tdm.py::_make_dispatch_tdm.ep_dispatch_tdm.resolve",
+         "title": "一 lane 一路由与去重"
+        },
+        {
+         "at": "mega_moe_gfx1250/dispatch_tdm.py::415",
+         "id": "COUNT-与-RESERVE",
+         "name": "COUNT 与 RESERVE",
+         "title": "每 (WG, peer) 一次远端原子"
+        },
+        {
+         "at": "mega_moe_gfx1250/dispatch_tdm.py::437",
+         "id": "FINALIZE",
+         "name": "FINALIZE",
+         "title": "槽号与元数据 SoA"
+        },
+        {
+         "at": "mega_moe_gfx1250/dispatch_tdm.py::_make_dispatch_tdm.ep_dispatch_tdm._ship_meta",
+         "title": "元数据走 TDM"
+        },
+        {
+         "at": "mega_moe_gfx1250/dispatch_tdm.py::721",
+         "id": "PAYLOAD",
+         "name": "PAYLOAD",
+         "title": "一次 load、每个 peer 一次 store"
+        },
+        {
+         "at": "mega_moe_gfx1250/dispatch_tdm.py::1005",
+         "id": "SIGNAL",
+         "name": "SIGNAL",
+         "title": "票据式 grid 屏障"
+        }
+       ]
+      },
+      {
+       "at": "mxfp4_preshuffle_gfx1250_tdm.py::2940",
+       "id": "GEMM2-的-EP-scatter（见-MoE-一节）",
+       "name": "GEMM2 的 EP scatter（见 MoE 一节）"
+      },
+      {
+       "at": "mega_moe_gfx1250/combine.py::_make_combine_fused_sync.ep_combine_fused_sync",
+       "title": "combine 前的会合"
+      },
+      {
+       "at": "mega_moe_gfx1250/combine.py::_make_combine_fused_reduce.ep_combine_fused",
+       "name": "ep_combine_fused（融合归约）",
+       "title": "TDM 双缓冲 + pk8 反量化"
+      },
+      {
+       "at": "mega_moe_gfx1250/combine.py::_make_combine_direct_reduce.ep_combine_fused",
+       "name": "ep_combine_fused（直接归约）",
+       "title": "bf16 线格式"
+      }
+     ]
+    },
+    {
+     "id": "Attention",
+     "name": "Attention",
+     "title": "prefill、MLA、paged decode 与索引打分",
+     "children": [
+      {
+       "at": "fmha_gfx1250/fmha_fwd_prefill_a16w16_m32x8.py::flash_attn_varlen_m32x8",
+       "title": "FMHA prefill",
+       "children": [
+        {
+         "at": "fmha_gfx1250/fmha_fwd_prefill_a16w16_m32x8.py::build_fmha_fwd_prefill_a16w16_m32x8",
+         "title": "编译与 grid"
+        },
+        {
+         "at": "fmha_gfx1250/fmha_fwd_prefill_a16w16_m32x8.py::build_fmha_fwd_prefill_a16w16_m32x8.kn_fmha_fwd_prefill_a16w16_m32x8_thd",
+         "name": "kernel 体（THD）",
+         "title": "序言 → LO / HI 主循环 → 尾声"
+        },
+        {
+         "at": "fmha_gfx1250/fmha_fwd_prefill_a16w16_m32x8.py::_attention_prologue",
+         "title": "12 个 chunk 的 LDS 与 Q"
+        },
+        {
+         "at": "fmha_gfx1250/fmha_fwd_prefill_a16w16_m32x8.py::_attention_core_multi_kv_tiles.main_loop",
+         "title": "LO / HI 错开半拍",
+         "children": [
+          {
+           "at": "fmha_gfx1250/fmha_fwd_prefill_a16w16_m32x8.py::_pv_qk_gemm",
+           "title": "一个环喂 PV 与 QK"
+          },
+          {
+           "at": "fmha_gfx1250/fmha_fwd_prefill_a16w16_m32x8.py::_softmax",
+           "title": "log2 域与延迟重缩放"
+          },
+          {
+           "at": "fmha_gfx1250/fmha_fwd_prefill_a16w16_m32x8.py::WarpType",
+           "title": "LO / HI 的分工（见公共技巧）",
+           "ref": true
+          }
+         ]
+        },
+        {
+         "at": "fmha_gfx1250/fmha_fwd_prefill_a16w16_m32x8.py::_attention_epilogue",
+         "title": "O 与 LSE"
+        },
+        {
+         "at": "fmha_gfx1250/fmha_fwd_prefill_a16w16_m32x8.py::_attention_core_one_kv_tile",
+         "title": "只有一个 KV tile"
+        }
+       ]
+      },
+      {
+       "at": "mla_gfx1250/mla_pagesize1_fp8_fp8.py::launch_mla_pagesize1_fp8_fp8",
+       "title": "MLA decode",
+       "children": [
+        {
+         "at": "mla_gfx1250/mla_common.py::wave_layout",
+         "title": "16 行组分给 4 个 wave"
+        },
+        {
+         "at": "mla_gfx1250/mla_pagesize1_fp8_fp8.py::1138",
+         "id": "持久工作循环",
+         "name": "持久工作循环"
+        },
+        {
+         "at": "mla_gfx1250/mla_pagesize1_fp8_fp8.py::launch_mla_pagesize1_fp8_fp8.kernel.build_kv_tile_descriptors",
+         "title": "TDM gather 页大小 1 的 KV"
+        },
+        {
+         "at": "mla_gfx1250/mla_pagesize1_fp8_fp8.py::launch_mla_pagesize1_fp8_fp8.kernel.process_tile",
+         "title": "QK、softmax 与上一 tile 的 PV 交织"
+        },
+        {
+         "at": "mla_gfx1250/mla_pagesize1_fp8_fp8.py::_softmax_group",
+         "title": "8·ln2 延迟重缩放，P 量化成 FP8"
+        },
+        {
+         "at": "mla_gfx1250/mla_pagesize1_fp8_fp8.py::launch_mla_pagesize1_fp8_fp8.kernel.write_output",
+         "title": "LDS 暂存 + TDM 写出"
+        }
+       ]
+      },
+      {
+       "at": "pa_decode/pipeline_nvfp4.py::Gfx1250Nvfp4WavePipeline",
+       "title": "NVFP4 paged decode",
+       "children": [
+        {
+         "at": "pa_decode/pipeline_nvfp4.py::Gfx1250Nvfp4WavePipeline._stage",
+         "title": "wave 私有的 TDM 环"
+        },
+        {
+         "at": "pa_decode/pipeline_nvfp4.py::Gfx1250Nvfp4WavePipeline._query",
+         "title": "查询拆成 FP8 项"
+        },
+        {
+         "at": "pa_decode/pipeline_nvfp4.py::Gfx1250Nvfp4WavePipeline.run",
+         "title": "页循环"
+        },
+        {
+         "at": "pa_decode/pipeline_nvfp4.py::Gfx1250Nvfp4WavePipeline._store",
+         "title": "合并与写出"
+        }
+       ]
+      },
+      {
+       "at": "mqa_logits/fp8_paged_mqa_logits_gfx1250.py::flydsl_fp8_paged_mqa_logits_gfx1250",
+       "title": "DSA MQA logits",
+       "children": [
+        {
+         "at": "mqa_logits/fp8_paged_mqa_logits_gfx1250.py::_build_kernel",
+         "title": "WMMA 16×16×128 与头求和"
+        },
+        {
+         "at": "mqa_logits/fp8_paged_mqa_logits_gfx1250.py::_build_kernel.kernel._load_key",
+         "title": "预洗牌缓存即 WMMA 布局"
+        },
+        {
+         "at": "mqa_logits/fp8_paged_mqa_logits_gfx1250.py::320",
+         "id": "两级寄存器流水",
+         "name": "两级寄存器流水"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "访存受限",
+     "name": "访存受限",
+     "title": "量化、归一化与 top-k",
+     "children": [
+      {
+       "at": "moe_apreshuffled_quant_scatter.py::build_moe_apre_quant_module",
+       "title": "MoE 输入 MXFP4 量化"
+      },
+      {
+       "at": "moe_apreshuffled_quant_scatter.py::build_moe_apre_scatter_module",
+       "title": "A-preshuffle scatter"
+      },
+      {
+       "at": "rmsnorm_gfx1250.py::build_rmsnorm_gfx1250",
+       "title": "route 行的 RMSNorm"
+      },
+      {
+       "at": "index_select_decode_gfx1250.py::compile_index_select_decode",
+       "title": "decode index top-k"
+      },
+      {
+       "at": "mega_moe_gfx1250/combine.py::_make_combine_direct_reduce.ep_combine_fused",
+       "name": "combine 的直接归约（见 MegaMoE 一节）",
+       "ref": true
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "layout_files": "*",
+ "layout_rules": {
+  "lane": [
+   "lane_idx",
+   "lane16",
+   "lane_id",
+   "lane_half",
+   "kgrp"
+  ],
+  "uniform_names": [
+   "warp_idx",
+   "wave_id",
+   "warp_type"
+  ],
+  "gather": {
+   "ds_bpermute": 1
+  },
+  "cross": [
+   "permlanex16",
+   "_xor16_f32",
+   "permlanex",
+   "mbcnt_lo"
+  ]
+ }
+}

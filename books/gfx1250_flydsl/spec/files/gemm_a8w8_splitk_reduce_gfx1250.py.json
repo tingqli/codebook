@@ -1,0 +1,168 @@
+{
+ "mod_doc": "独立的 split-K 规约 kernel：把 split_k 个部分和平面逐元素相加。",
+ "func_docs": {
+  "compile_gemm_a8w8_splitk_reduce": {
+   "summary": "编译（lru_cache 缓存）独立的 split-K 规约 kernel：每个 WG 512 线程，把 split_k 片部分和（bf16 或 f32）逐元素按 fp32 相加后截成 bf16/f16 输出；每线程 16 B 向量，unroll 默认 max(1, 4//split_k)。",
+   "params": {
+    "split_k": "部分和片数",
+    "out_dtype_str": "输出类型 \"bf16\" 或 \"f16\"",
+    "unroll": "每线程展开次数（2 的幂）；0 表示 max(1, 4//split_k)",
+    "partial_dtype_str": "部分和类型 \"bf16\" 或 \"f32\""
+   },
+   "ret": "launch：flyc.jit 启动函数（带 kernarg 预载编译选项）"
+  },
+  "compile_gemm_a8w8_splitk_reduce.reduce_kernel": {
+   "summary": "规约 kernel：block (tile, run) 处理第 run 行里从 tile×span 起的 span 个元素；先对全部 unroll×split_k 份发 128 位缓冲加载，再 fp32 累加、截断并缓冲写出；尾块靠缓冲资源的 num_records 截断。",
+   "params": {
+    "out": "输出基址",
+    "i64_run": "每行（run）要规约的元素数",
+    "i32_ld": "部分和与输出共用的行跨度（元素）",
+    "i64_slice_bytes": "相邻两片部分和之间的字节距离"
+   },
+   "helper": true
+  },
+  "compile_gemm_a8w8_splitk_reduce.reduce_kernel._view": {
+   "summary": "把 i64 全局地址做成 (1, span) 视图，再包成 num_records = valid×elem_bytes 的缓冲张量，越界加载/存储由硬件丢弃。",
+   "params": {
+    "ptr_i64": "全局字节地址（i64）",
+    "elem_bytes": "元素字节数"
+   },
+   "ret": "缓冲张量",
+   "helper": true
+  },
+  "compile_gemm_a8w8_splitk_reduce.reduce_kernel._part": {
+   "summary": "按 (1, BLOCK×vec) 切分缓冲张量，取第 u 块。",
+   "params": {
+    "buf": "(1, span) 缓冲张量",
+    "u": "展开序号"
+   },
+   "ret": "切片后的张量",
+   "helper": true
+  },
+  "compile_gemm_a8w8_splitk_reduce.launch": {
+   "summary": "启动函数：grid = (ceil(i64_run/span), i32_runs, 1)，block = 512。",
+   "params": {
+    "out": "输出基址",
+    "i64_run": "每行要规约的元素数",
+    "i32_runs": "行数（grid.y）",
+    "i32_ld": "行跨度（元素）",
+    "i64_slice_bytes": "片间字节距离",
+    "stream": "HIP 流"
+   },
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 40,
+   "needle": "unroll = unroll or max(1, 4 // split_k)",
+   "title": "默认展开",
+   "body": "让每线程在途加载数约为 4（unroll×split_k），split 多时展开少。"
+  },
+  {
+   "line": 70,
+   "needle": "is_tail = (rest >> fx.Int64",
+   "title": "尾块判断",
+   "body": "span 是 2 的幂，右移 log2(span) 为 0 即 rest 小于 span。"
+  },
+  {
+   "line": 110,
+   "needle": "# Issue every load",
+   "title": "先发所有加载",
+   "body": "unroll×split_k 条 128 位缓冲加载全部发出后才开始算，延迟互相重叠。"
+  },
+  {
+   "line": 141,
+   "needle": "\"amdgpu-kernarg-preload\":",
+   "title": "kernarg 预载",
+   "body": "LLVM 选项把前若干个 kernel 参数预载进 SGPR，省掉入口处的 s_load。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    96,
+    121
+   ],
+   "title": "加载、累加、写回",
+   "html": "<p><code>make_layout_tv</code> 让 512 个线程各取 vec 个连续元素；<code>_part</code> 选第 u 段 BLOCK×vec 元素。先对全部 (u, s) 发 128 位缓冲加载，再逐段 fp32 累加、<code>truncf</code> 截成输出类型并缓冲写出。</p>"
+  }
+ ],
+ "vars": {
+  "BLOCK": [
+   "int",
+   "",
+   "每个 WG 的线程数 512"
+  ],
+  "ELEM_BYTES": [
+   "int",
+   "",
+   "输出元素字节数 2（bf16/f16）"
+  ],
+  "input_bytes": [
+   "int",
+   "",
+   "部分和元素字节数：f32 为 4，bf16 为 2"
+  ],
+  "vec": [
+   "int",
+   "",
+   "每线程每次 16 B 的元素数：f32 为 4，bf16 为 8"
+  ],
+  "span": [
+   "int",
+   "",
+   "每个 WG 覆盖的元素数 BLOCK×vec×unroll（2 的幂）"
+  ],
+  "rest": [
+   "fx.Int64",
+   "",
+   "本行从 off 起剩余的元素数"
+  ],
+  "is_tail": [
+   "布尔",
+   "",
+   "rest 小于 span（右移 log2(span) 为 0）"
+  ],
+  "valid": [
+   "fx.Int32",
+   "",
+   "本块有效元素数 = min(rest, span)"
+  ],
+  "row": [
+   "fx.Int64",
+   "",
+   "本块首元素的线性下标 run×ld + off"
+  ],
+  "pbufs": [
+   "list[缓冲张量]",
+   "split_k",
+   "各片部分和的缓冲，片间相距 i64_slice_bytes"
+  ],
+  "obuf": [
+   "缓冲张量",
+   "",
+   "输出缓冲"
+  ],
+  "input_atom": [
+   "拷贝原子",
+   "",
+   "128 位缓冲加载"
+  ],
+  "output_atom": [
+   "拷贝原子",
+   "",
+   "缓冲存储：f32 输入时 64 位（4 个 bf16），bf16 输入时 128 位"
+  ],
+  "frags": [
+   "寄存器片段",
+   "unroll×split_k",
+   "全部加载的目标寄存器"
+  ],
+  "n_tiles": [
+   "fx.Int64",
+   "",
+   "grid.x = ceil(i64_run/span)"
+  ]
+ }
+}

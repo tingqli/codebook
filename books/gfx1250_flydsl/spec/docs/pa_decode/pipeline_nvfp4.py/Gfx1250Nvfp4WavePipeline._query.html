@@ -1,0 +1,1 @@
+<p>e2m1 的 K 要和查询相乘，查询却是 bf16 / fp16：把每个 16 维块的查询拆成几个 FP8 项之和，第 i 项的尺度是 2^(E − 7 − 4i)（E 是块内最大值的指数），<code>v_cvt_scalef32_pk8_fp8_f32</code> 打包，再用 <code>v_cvt_scale_pk8_f32_fp8</code> 转回求余量。bf16 两项、fp16 三项，和与原查询的差在块最大值的 2^-21 以内。尺度字节经 shuffle_xor(16) 与另一半 wave 交换后按块重排。</p>

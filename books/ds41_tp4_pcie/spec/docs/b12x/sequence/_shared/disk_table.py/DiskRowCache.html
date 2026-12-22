@@ -1,0 +1,1 @@
+<p>暂存区按一批的最大查表数分配：max_tokens × 24 行 × 256 B（+ 8 B 标度），都是映射的 WC 主机内存。<code>transaction</code> 保证上一批的 GPU 读者用完之前不覆盖暂存区；<code>_stage_ids</code> 把行号非阻塞拷回锁页主机内存，<code>_read_staged</code> 等这次拷贝（也就等了流上之前的全部工作）再调 C 读盘。</p>

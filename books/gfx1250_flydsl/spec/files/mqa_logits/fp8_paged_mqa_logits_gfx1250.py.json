@@ -1,0 +1,564 @@
+{
+ "mod_doc": "DSA 索引器的 paged FP8 MQA logits（gfx1250）：不用 LDS，预洗牌缓存直接进 WMMA，两级寄存器流水。",
+ "func_docs": {
+  "udiv": {
+   "summary": "把 Int32 按无符号整除（除以常量时编译成乘法 / 移位，比有符号除便宜）。",
+   "params": {
+    "b": "除数"
+   },
+   "ret": "fx.Int32：a / b",
+   "helper": true
+  },
+  "umod": {
+   "summary": "无符号取模。",
+   "params": {
+    "b": "模数"
+   },
+   "ret": "fx.Int32：a mod b",
+   "helper": true
+  },
+  "uceildiv": {
+   "summary": "无符号向上取整除 (a + b − 1) / b。",
+   "params": {
+    "a": "被除数",
+    "b": "除数"
+   },
+   "ret": "fx.Int32：⌈a / b⌉",
+   "helper": true
+  },
+  "_imin": {
+   "summary": "用比较加 select 取较小值。",
+   "params": {
+    "a": "第一个值",
+    "b": "第二个值"
+   },
+   "ret": "与参数同型：min(a, b)",
+   "helper": true
+  },
+  "_guarded": {
+   "summary": "把 fn 包进带默认参数的 @flyc.jit 小函数再调用，让 if pred 成为动态分支（scf.if），闭包里的下标写也不会被重写器当成赋值。",
+   "params": {
+    "pred": "动态布尔条件",
+    "fn": "无参回调（写操作）"
+   },
+   "helper": true
+  },
+  "_guarded._do": {
+   "summary": "_guarded 内的 jit 体：_pred 为真才调用 _fn。",
+   "params": {
+    "_pred": "默认参数绑定的 pred",
+    "_fn": "默认参数绑定的 fn"
+   },
+   "helper": true
+  },
+  "_concat4": {
+   "summary": "把四个 4×i32 片段（4 次 16 B 读）拼成 16×i32 的 FP8 WMMA 操作数。",
+   "params": {
+    "chunks": "4 个 4×i32 片段"
+   },
+   "ret": "fx.Vector[16×i32]",
+   "helper": true
+  },
+  "_rmem": {
+   "summary": "建 n 元寄存器张量并存入 value，作为 fx.gemm 的片段。",
+   "params": {
+    "n": "元素数",
+    "value": "初值向量"
+   },
+   "ret": "rmem 张量",
+   "helper": true
+  },
+  "_global_load": {
+   "summary": "把 64 位地址转成对齐 4n 字节的全局指针，做标量或 n 元向量 load（≥ 2 GiB 缓存的变体用）。",
+   "params": {
+    "addr_i64": "64 位全局字节地址",
+    "n": "元素数（1 为标量）",
+    "elem": "元素 MLIR 类型"
+   },
+   "ret": "标量或 Vector[n×elem]",
+   "helper": true
+  },
+  "_make_out_row_view": {
+   "summary": "以 64 位字节偏移 row·stride_out·4 建输出第 row 行的 f32 GTensor 视图，避免大输出的 32 位溢出。",
+   "params": {
+    "logits": "out_logits 张量",
+    "stride_out": "输出行步长（fp32 元素）",
+    "row": "输出行号 b·next_n + j"
+   },
+   "ret": "GTensor：输出行视图",
+   "helper": true
+  },
+  "device_cu_count": {
+   "summary": "查询设备 CU 数（结果缓存），失败时返回 256。",
+   "params": {
+    "device_index": "设备号"
+   },
+   "ret": "int：CU 数",
+   "helper": true
+  },
+  "_build_kernel": {
+   "summary": "按 (heads, next_n, block_size, ctx_stride, unroll, waves, wide_cache, row_dim) 生成并缓存 kernel 与 launch：每个 WG 32·waves 线程，处理一个 (序列, split) 的一段 16-token tile。",
+   "params": {
+    "heads": "查询头数 H（16 的倍数）",
+    "next_n": "每序列查询行数（MTP，≤ 8）",
+    "block_size": "KV 页大小（token）",
+    "ctx_stride": "context_lens 每序列步长（1 或 next_n）",
+    "unroll": "每 wave 每半步的 tile 数",
+    "waves": "每 WG 的 wave 数",
+    "wide_cache": "缓存 ≥ 2 GiB 时用 64 位全局 load",
+    "row_dim": "缓存每行字节数 R（≥ 132：128 B key + 4 B 尺度 + 填充）"
+   },
+   "ret": "launch：@flyc.jit 启动函数（带 kernel_name 属性）"
+  },
+  "_build_kernel.kernel": {
+   "summary": "一个 WG 负责序列 pid_batch 第 pid_split 段的 16-token tile；wave 交错取 tile，每 lane 用 buffer load 把预洗牌 FP8 key 直接读进 VGPR，与常驻 VGPR 的 Q 做 WMMA 16×16×128（M = 16 头，N = 16 token），relu(·×scale)×w 在 lane 内对头求和再 permlanex16 合并，写 logits。",
+   "params": {
+    "stride_q_head": "Q 的头步长（字节）"
+   },
+   "helper": true
+  },
+  "_build_kernel.kernel._tile_of": {
+   "summary": "半步 it、展开位置 u 上本 wave 的 tile 号：tile_lo + it·step + u·waves + wave。",
+   "params": {
+    "it": "半步序号",
+    "u": "展开位置（0..unroll−1）"
+   },
+   "ret": "fx.Int32：tile 号",
+   "helper": true
+  },
+  "_build_kernel.kernel._token_of": {
+   "summary": "tile 中本 lane 的 token（tile·16 + lane16），钳到最后一个有效 token，使越界读仍然合法。",
+   "ret": "fx.Int32：token 下标",
+   "helper": true
+  },
+  "_build_kernel.kernel._load_physical": {
+   "summary": "用 buffer load 从 kv_indices 读本 lane token 所在逻辑块的物理页号。",
+   "ret": "fx.Int32：物理页号",
+   "helper": true
+  },
+  "_build_kernel.kernel._load_key": {
+   "summary": "按预洗牌布局算字节偏移（组 in_page/bn、半 half、组内行 in_page%bn），4 次 16 B 读得本 lane 的 key 列（维 kc·32 + 16half + [0,16)），再读该 token 的 fp32 尺度；wide_cache 用 64 位全局 load，否则 buffer load。",
+   "params": {
+    "physical": "该 token 所在物理页号"
+   },
+   "ret": "(fx.Vector[16×i32] key 操作数, fx.Float32 尺度)"
+  },
+  "_build_kernel.kernel._store_logit": {
+   "summary": "写一个 logit 到行 pid_batch·next_n + row、列 col：col 大于 context_len − nn + row 时写 −inf（MTP 因果）；只由 half 0 且 col 小于上下文、row 小于 nn 的 lane 写。",
+   "params": {
+    "row": "查询行 j（0..next_n−1）",
+    "col": "token 列号",
+    "value": "logit 值"
+   },
+   "helper": true
+  },
+  "_build_kernel.kernel._store_logit._write": {
+   "summary": "_store_logit 的受保护写：_out[_col] = _value。",
+   "params": {
+    "_out": "输出行视图",
+    "_value": "已掩码的值"
+   },
+   "helper": true
+  },
+  "_build_kernel.kernel._score": {
+   "summary": "一个 key 对第 j 个查询行：每个 M tile 一次 FP8 WMMA 16×16×128，8 个累加值各取 relu(acc·scale)·w 累加，再用 _xor16_f32 加上另一半 lane 的 8 个头。",
+   "params": {
+    "key": "本 lane 的 key 操作数 16×i32",
+    "scale": "该 token 的 fp32 尺度",
+    "j": "查询行号（编译期）"
+   },
+   "ret": "fx.Float32：该 token 对第 j 行的 logit（两半 lane 相同）",
+   "helper": true
+  },
+  "_build_kernel.kernel._score_tiles": {
+   "summary": "对 unroll 个 tile 和 next_n 个查询行逐一 _score，tile 小于 tile_hi 时写出。",
+   "params": {
+    "tiles": "unroll 个 tile 号",
+    "keys": "对应的 (key, scale) 列表"
+   },
+   "helper": true
+  },
+  "_build_kernel.kernel._score_tiles._st": {
+   "summary": "_score_tiles 的受保护写：_store_logit(_j, _col, _value)。",
+   "params": {
+    "_j": "查询行号",
+    "_value": "logit 值"
+   },
+   "helper": true
+  },
+  "_build_kernel.kernel._phys": {
+   "summary": "发出半步 h 全部 unroll 个 tile 的页表读取。",
+   "ret": "list[fx.Int32]：物理页号",
+   "helper": true
+  },
+  "_build_kernel.kernel._keys": {
+   "summary": "用已到的页号发出半步 h 的 unroll 个 key 与尺度读取。",
+   "params": {
+    "phys": "该半步各 tile 的物理页号"
+   },
+   "ret": "list[(key, scale)]",
+   "helper": true
+  },
+  "_build_kernel.kernel._flat": {
+   "summary": "把 (key, scale) 列表摊平成 [keys…, scales…]，作循环携带值。",
+   "params": {
+    "keys": "(key, scale) 列表"
+   },
+   "ret": "list：摊平的值",
+   "helper": true
+  },
+  "_build_kernel.launch": {
+   "summary": "@flyc.jit 启动函数：给 kernel 定名后以 grid=(grid_blocks,1,1)、block=(32·waves,1,1) 在 stream 上启动。",
+   "params": {
+    "grid_blocks": "WG 总数 B·split_kv",
+    "stride_q_head": "Q 的头步长（字节）",
+    "stream": "HIP 流"
+   },
+   "helper": true
+  },
+  "_context_lens_stride": {
+   "summary": "校验 context_lens 为连续 int32：形状 [B] 或 [B,1] 返回 1，[B, next_n] 返回 next_n（kernel 读每序列最后一列）。",
+   "params": {
+    "context_lens": "上下文长度张量",
+    "next_n": "每序列查询行数"
+   },
+   "ret": "int：每序列在 context_lens 里的步长",
+   "helper": true
+  },
+  "default_split_kv": {
+   "summary": "每序列 split 数：全卡约 2 个 WG/CU，且每个 split 至少 12 个 16-token tile；只用 max_model_len，不读设备数据，可在图捕获中调用。",
+   "params": {
+    "max_model_len": "最大上下文长度（token）",
+    "total_cu": "CU 总数"
+   },
+   "ret": "int：split_kv",
+   "helper": true
+  },
+  "flydsl_fp8_paged_mqa_logits_gfx1250": {
+   "summary": "主机入口，参数同 deepgemm_fp8_paged_mqa_logits(Preshuffle=True)：校验形状、类型、对齐，选 split_kv，取缓存的 kernel（缓存 ≥ 2 GiB 用 64 位变体），以 B·split_kv 个 WG 启动。",
+   "params": {
+    "q_fp8": "FP8 E4M3 查询 [B, next_n, H, 128]",
+    "kv_cache": "预洗牌缓存 [num_blocks, KVBlockSize, 1, R]",
+    "out_logits": "输出 [B·next_n, N] fp32",
+    "max_model_len": "最大上下文长度，用于默认 split",
+    "Preshuffle": "必须为 True",
+    "KVBlockSize": "页大小，取 8/16/32/64/128/256",
+    "next_n_lens": "可选 int32 [B]，限制每序列有效行数",
+    "SplitKV": "每序列 WG 数，None 或 ≤ 0 时自动选",
+    "TotalCuCount": "覆盖 CU 数",
+    "Unroll": "每 wave 每半步 tile 数（默认 2）",
+    "Waves": "每 WG wave 数（默认 4）",
+    "_wide_cache": "强制 64 位缓存寻址",
+    "stream": "HIP 流，默认当前流",
+    "_ignored": "被忽略的 Triton 调参参数（ChunkK、WavePerEU）"
+   },
+   "ret": "torch.Tensor：out_logits（原地写）"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 62,
+   "needle": "INDEX_DIM = HEAD_DIM + 4",
+   "title": "行字节数",
+   "body": "一行 = 128 B FP8 key + 4 B fp32 尺度；调用者可再加填充（row_dim）。"
+  },
+  {
+   "line": 72,
+   "needle": "MAX_Q_VGPRS = 256",
+   "title": "Q 驻留上限",
+   "body": "所有查询行的 Q 片段常驻 VGPR，每 lane next_n·heads 个 i32，最多 256。"
+  },
+  {
+   "line": 95,
+   "needle": "def _do(_pred=pred, _fn=fn):",
+   "title": "默认参数绑定",
+   "body": "用默认参数把值传进 jit 函数：if 成为动态分支，闭包里的下标写不会被当成变量赋值。"
+  },
+  {
+   "line": 123,
+   "needle": "byte = fx.Int64(fx.Uint32(row)) * fx.Int64(fx.Uint32(stride_out)) * 4",
+   "title": "64 位行基址",
+   "body": "行号乘步长可能超过 2^31 字节，先扩成 64 位再乘。"
+  },
+  {
+   "line": 195,
+   "needle": "context_len = fx.Int32(context_t[pid_batch * ctx_stride + (ctx_stride - 1)])",
+   "title": "取最后一列",
+   "body": "context_lens 为 [B, next_n] 时取每序列最后一列，即最后一个查询行的上下文。"
+  },
+  {
+   "line": 208,
+   "needle": "return _imin(tile * TILE + lane16, last_token)",
+   "title": "钳到末 token",
+   "body": "越过上下文或 split 的 lane 读最后一个 token：读取合法，结果不写出。"
+  },
+  {
+   "line": 221,
+   "needle": "udiv(in_page, bn) * (bn * HEAD_DIM)",
+   "title": "预洗牌偏移",
+   "body": "bn 行一组；组内每个 32 维块的两半各自把 bn 行的 16 B 连续存放。"
+  },
+  {
+   "line": 254,
+   "needle": "masked = col > context_len - nn + row",
+   "title": "MTP 因果",
+   "body": "第 row 个查询行只能看到 context_len − nn + row 及之前的 token，其余写 −inf。"
+  },
+  {
+   "line": 316,
+   "needle": "s = (fx.Float32(acc[i]) * scale).maximumf(zero)",
+   "title": "ReLU",
+   "body": "先乘 key 的 fp32 尺度再 relu，然后乘头权重累加。"
+  },
+  {
+   "line": 318,
+   "needle": "return total + _xor16_f32(total)",
+   "title": "跨半波求和",
+   "body": "permlanex16 取另一半 lane 同一 token 的另外 8 个头的部分和。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    204,
+    250
+   ],
+   "title": "从 tile 到预洗牌字节",
+   "html": "<p>tile 按 wave 交错：半步 h 的第 u 个是 tile_lo + h·step + u·waves + wave。lane 的 token = tile·16 + lane16（钳到末 token），页号来自 kv_indices；页内字节 = (in_page/bn)·bn·128 + half·bn·16 + (in_page%bn)·16，再加 kc·bn·32（kc = 0..3）得 4 个 16 B 块，正是 WMMA 的 B 操作数；尺度在 K 平面之后。16-token tile 可以跨页。</p>"
+  },
+  {
+   "lines": [
+    262,
+    302
+   ],
+   "title": "Q 与权重常驻 VGPR",
+   "html": "<p>有工作的 WG 先把全部 next_n 行、每个 16 头 M tile 的 Q（lane 持维 kc·32+16half+[0,16)，4 次 16 B buffer load）和对应 8 个头的权重（两次 4×f32）读进寄存器，整个 kernel 复用；next_n·heads ≤ 256 保证装得下。</p>"
+  },
+  {
+   "lines": [
+    307,
+    318
+   ],
+   "title": "打分",
+   "html": "<p>每个 M tile 一次 FP8 WMMA 16×16×128：A = 16 头的 Q，B = 16 token 的 key，累加器 lane 持 token lane16、头 8·half+[0,8)。每个值 relu(acc·scale) 乘该头权重在 lane 内累加，最后 <code>permlanex16</code> 加上另一半的 8 个头，两半 lane 都得到完整的和。</p>"
+  },
+  {
+   "lines": [
+    335,
+    373
+   ],
+   "title": "两级寄存器流水",
+   "html": "<p>每次迭代跑两个半步 A、B：先用携带的页号发 B 的 key，再发 h+3 的页表；对 A（上次迭代读好的 key）打分；然后发 h+2 的 key 与 h+4 的页表，再对 B 打分。下一 A 的 key 直接落在循环携带寄存器里，回边不需要拷贝（拷贝会迫使等待）。越过 split 的读钳在末 token，结果不写。</p>"
+  },
+  {
+   "lines": [
+    544,
+    563
+   ],
+   "title": "选 split 与编译变体",
+   "html": "<p>SplitKV 未给时由 <code>default_split_kv</code> 按 max_model_len 与 CU 数算，无设备同步、可图捕获。<code>_build_kernel</code> 以形状与 unroll / waves 为键缓存；缓存 ≥ 2 GiB 时选 64 位全局 load 变体（buffer 偏移只有 32 位）。</p>"
+  }
+ ],
+ "vars": {
+  "HEAD_DIM": [
+   "int 常量",
+   "",
+   "索引 key 维度 128"
+  ],
+  "INDEX_DIM": [
+   "int 常量",
+   "",
+   "缓存一行最小字节数 132 = 128 B FP8 key + 4 B fp32 尺度"
+  ],
+  "TILE": [
+   "int 常量",
+   "",
+   "一个 tile = WMMA N = 16 个 token"
+  ],
+  "WAVE": [
+   "int 常量",
+   "",
+   "wave32"
+  ],
+  "ACC": [
+   "int 常量",
+   "",
+   "16×16 WMMA 每 lane 的 f32 累加器数 8"
+  ],
+  "OPND": [
+   "int 常量",
+   "",
+   "16×128 FP8 WMMA 操作数每 lane 的 i32 数 16"
+  ],
+  "MAX_Q_VGPRS": [
+   "int 常量",
+   "",
+   "常驻 Q 片段上限：next_n·heads ≤ 256 个 i32 / lane"
+  ],
+  "threads": [
+   "Constexpr[int]",
+   "",
+   "每 WG 线程数 32·waves"
+  ],
+  "m_tiles": [
+   "Constexpr[int]",
+   "",
+   "头方向的 M tile 数 heads/16"
+  ],
+  "bn": [
+   "Constexpr[int]",
+   "",
+   "预洗牌分组行数 min(block_size, 16)"
+  ],
+  "page_bytes": [
+   "Constexpr[int]",
+   "",
+   "一页字节数 block_size·row_dim"
+  ],
+  "scale_off": [
+   "Constexpr[int]",
+   "",
+   "页内 fp32 尺度区起点 block_size·128"
+  ],
+  "wave": [
+   "fx.Int32",
+   "",
+   "WG 内 wave 号"
+  ],
+  "lane16": [
+   "fx.Int32",
+   "",
+   "lane mod 16：WMMA 的行 / 列号（头或 token）"
+  ],
+  "half": [
+   "fx.Int32",
+   "",
+   "lane / 16：选 K 的 16 B 半块，也选累加器的 8 个头"
+  ],
+  "pid_batch": [
+   "fx.Int32",
+   "",
+   "序列号 bid mod B"
+  ],
+  "pid_split": [
+   "fx.Int32",
+   "",
+   "split 号 bid / B"
+  ],
+  "kv_rsrc": [
+   "buffer 资源描述符",
+   "",
+   "KV 缓存的 buffer 资源（32 位偏移）"
+  ],
+  "kv_base": [
+   "fx.Int64",
+   "",
+   "KV 缓存 64 位基址（wide 变体）"
+  ],
+  "nn": [
+   "fx.Int32",
+   "",
+   "本序列有效查询行数"
+  ],
+  "context_len": [
+   "fx.Int32",
+   "",
+   "本序列上下文长度"
+  ],
+  "tile_count": [
+   "fx.Int32",
+   "",
+   "16-token tile 总数"
+  ],
+  "tiles_per_split": [
+   "fx.Int32",
+   "",
+   "每个 split 的 tile 数"
+  ],
+  "tile_lo": [
+   "fx.Int32",
+   "",
+   "本 WG 的首 tile"
+  ],
+  "tile_hi": [
+   "fx.Int32",
+   "",
+   "本 WG 的末 tile（不含）"
+  ],
+  "last_token": [
+   "fx.Int32",
+   "",
+   "最后一个有效 token，越界读钳到它"
+  ],
+  "step": [
+   "fx.Int32",
+   "",
+   "一个半步覆盖的 tile 数 waves·unroll"
+  ],
+  "q_frags": [
+   "list[list[Vector[16×i32]]]",
+   "next_n × m_tiles",
+   "常驻 VGPR 的 Q（WMMA A 操作数）"
+  ],
+  "w_frags": [
+   "list[list[Vector[8×f32]]]",
+   "next_n × m_tiles",
+   "本 lane 8 个头的权重"
+  ],
+  "atom": [
+   "MMA atom",
+   "",
+   "WMMA 16×16×128 FP8 → f32"
+  ],
+  "b_frag": [
+   "rmem 张量",
+   "16×i32",
+   "key（B 操作数）"
+  ],
+  "a_frag": [
+   "rmem 张量",
+   "16×i32",
+   "Q（A 操作数）"
+  ],
+  "c_frag": [
+   "rmem 张量",
+   "8×f32",
+   "累加器"
+  ],
+  "total": [
+   "fx.Float32",
+   "",
+   "本 lane 所持头的 relu 加权和"
+  ],
+  "iters": [
+   "fx.Int32",
+   "",
+   "半步数 ⌈(tile_hi − tile_lo)/step⌉"
+  ],
+  "pairs": [
+   "fx.Int32",
+   "",
+   "循环次数，每次两个半步"
+  ],
+  "init": [
+   "list",
+   "4·unroll",
+   "初始循环携带：半步 1、2 的页号 + 半步 0 的 key 与尺度"
+  ],
+  "state": [
+   "循环携带 list",
+   "4·unroll",
+   "[页号 h+1, 页号 h+2, keys h, scales h]"
+  ],
+  "keys_b": [
+   "list[(key, scale)]",
+   "unroll",
+   "半步 h+1 的 key，本迭代内发出并使用"
+  ],
+  "split_kv": [
+   "int / fx.Int32",
+   "",
+   "每序列 WG 数"
+  ]
+ }
+}

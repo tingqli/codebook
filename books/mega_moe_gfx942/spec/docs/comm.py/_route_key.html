@@ -1,0 +1,2 @@
+<p>发往 expert g 第 <code>row</code> 行的路由的发送优先级 = 该行所在 block 在目标卡所属 XCD 队列里的相对序号（0..63，超出或越界取 63）。
+目标卡的 9 个队列起点在 LDS，三步二分（4/2/1）找到 block 所在队列 q，key = <code>block − qstart[q]</code>。key 小 = 对端越早要用，plan 按 key 桶排序后 Producer 先发它们。</p>

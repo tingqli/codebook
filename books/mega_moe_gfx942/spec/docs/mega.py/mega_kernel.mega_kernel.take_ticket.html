@@ -1,0 +1,17 @@
+<pre class="algo" title="\code{take_ticket}：Producer 优先、本 XCD 优先、空了就退">\Input{$\v{mk.tp}$：上一任务 epilogue 里预取的本 XCD 队列票（可无）}
+\Output{$\v{mk.q}, \v{mk.tau}$；$\v{mk.tau} = -1$：全部队列已空，WG 退出}
+\State barrier \Comment{上一任务的 LDS 读都已完成}
+\If{wave $= 0$} \Comment{只有 wave 0 决定；分支必须 wave 一致，否则 LLVM 会移动 barrier}
+\State $\v{mk.q} \gets \v{mk.home}$；$\v{mk.tau} \gets \v{mk.tp}$ 若 $\v{mk.tp} &lt; \v{mk.nq}[\v{mk.home}]$，否则 $-1$ \Comment{预取的票仍在范围内：直接用，不碰全局计数}
+\If{$\v{mk.tau} &lt; 0$}
+\State 普通 load 读 $\v{mk.tk}$：$\v{mk.open} \gets \{q : \v{mk.tk}[q] &lt; \v{mk.nq}[q]\}$，$\v{mk.prod} \gets \{q : \v{mk.tk}[q] &lt; \v{mk.Pq}\}$
+\State $M \gets \v{mk.prod}$；为空时 $M \gets \v{mk.open}$ \Comment{有 Producer 没领完就只领 Producer：GEMM1 可能要等全部 Producer，而某些 XCD 上可能暂时没有 WG}
+\For{$i = 0, \dots, 7$，直到 $\v{mk.tau} \ge 0$} \Comment{只对 $M$ 里的队列发原子：全空就一次都不发，免得尾声的原子风暴拖慢还在算的 WG}
+\State $\v{mk.q} \gets (\v{mk.home} + i) \bmod 8$
+\If{$\v{mk.q} \in M$} $\v{mk.tau} \gets \mathrm{atomicAdd}(\v{mk.tk}[\v{mk.q}], 1)$，越界（$\ge \v{mk.nq}[\v{mk.q}]$）则 $-1$
+\EndFor
+\EndIf
+\State $\v{mk.ab}[0], \v{mk.ab}[1] \gets \v{mk.q}, \v{mk.tau}$ \Comment{hybrid 再加该队列的首个任务与任务数，传给 run_task}
+\EndIf
+\State wait lgkmcnt $= 0$；barrier；$\v{mk.q}, \v{mk.tau} \gets \v{mk.ab}[0], \v{mk.ab}[1]$；barrier
+\Return $\v{mk.q}, \v{mk.tau}$</pre>

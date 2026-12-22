@@ -1,0 +1,90 @@
+{
+ "mod_doc": "奇数引擎探针：逐引擎检验 kernel 写的门铃是否敲到了本引擎，并检查 connect 建的通道。",
+ "func_docs": {
+  "PostCopy": {
+   "summary": "一个 lane 一次预留 COPY + FENCE、写入并发布：整条提交路径在设备上执行，用来检验 kernel 敲门铃是否有效。",
+   "params": {
+    "dh": "队列的设备句柄（设备内存）",
+    "flag": "FENCE 写入的标志（一致的主机内存）",
+    "value": "要写入或比较的值"
+   }
+  },
+  "NowMs": {
+   "summary": "主机侧毫秒时钟（steady_clock）。",
+   "ret": "double：毫秒",
+   "helper": "主机侧的毫秒时钟（steady_clock），探针用它给“等 FENCE”计时 200 ms。"
+  },
+  "main": {
+   "summary": "奇数引擎探针：逐引擎建队列、设备侧提交、主机等 FENCE，没等到就由主机补敲同一门铃区分“包坏”与“门铃敲错引擎”；再检查 connect() 的通道。",
+   "params": {
+    "argc": "命令行参数个数",
+    "argv": "命令行：[引擎列表] [每引擎队列数] [HIP 设备]"
+   },
+   "ret": "int：0 通过，1 失败"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 69,
+   "needle": "handle.ReserveQueueSpace(sizeof(SDMA_PKT_COPY_LINEAR) + sizeof(SDMA_PKT_FENCE), offset);",
+   "title": "一次预留",
+   "body": "COPY + FENCE 共 44 B。"
+  },
+  {
+   "line": 112,
+   "needle": "hipHostMalloc((void**)&flag, sizeof(uint64_t), hipHostMallocCoherent)",
+   "title": "一致的主机内存",
+   "body": "FENCE 写、主机轮询。"
+  },
+  {
+   "line": 128,
+   "needle": "const bool ringable = anvil::KernelCanRingSdmaDoorbell(db, queue.engineId());",
+   "title": "预言",
+   "body": "按判据推断 kernel 能否敲响。"
+  },
+  {
+   "line": 144,
+   "needle": "*handle.doorbell = *handle.wptr;",
+   "title": "主机补敲",
+   "body": "此时完成说明包是好的，是 kernel 的门铃敲错了引擎。"
+  },
+  {
+   "line": 163,
+   "needle": "if (ringable && !ran) ++failures;",
+   "title": "只记真失败",
+   "body": "判据拒绝的队列偶尔也能跑，不计。"
+  },
+  {
+   "line": 195,
+   "needle": "anvil::anvil.connect(srcNode, dstNode, kConnectChannels);",
+   "title": "真实路径",
+   "body": "connect 选引擎、建 2 条通道，每条都要过关。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    122,
+    165
+   ],
+   "title": "设备敲门铃，主机补敲",
+   "html": "<p>先按判据预言这条队列能否被 kernel 敲响，再从设备提交 COPY + FENCE 并等 200 ms；没等到就由主机写同一个 wptr 再等。只把“判据接受却没跑”和“数据不对”记为失败。</p>"
+  },
+  {
+   "lines": [
+    167,
+    179
+   ],
+   "title": "所有队列留到最后",
+   "html": "<p>销毁的队列会把门铃槽立刻还给下一次建队列；留着它们可以塑造 connect 看到的槽位：奇数引擎先建 4 个就占住坏槽，建 8 个则占满引擎。</p>"
+  },
+  {
+   "lines": [
+    181,
+    207
+   ],
+   "title": "connect 建的通道也要过关",
+   "html": "<p>对相邻 GPU 调 connect 建两条通道，每条都要通过判据、并从设备提交拷贝到对端显存成功。</p>"
+  }
+ ]
+}

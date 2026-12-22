@@ -1,0 +1,73 @@
+{
+ "mod_doc": "根据各 EP rank 的行数决定 `MegaMoEGfx942` 的执行路径：最忙卡不超过 `small_max` 走 `small_M`，否则走 `hybrid`（或 `main`）。阈值通过 `bench_mega_moe_gfx942.py --tune` 按硬件与模型维度实测得到。当最忙卡占总行数 ≥ `hybrid_main_pct`（如单卡 prefill）时，所有卡的 Combine 汇聚到该卡的单条链路上成为瓶颈，128-row main 任务比 256-row large_M 更早返回行开始流水；最忙卡 ≤ `hybrid_main_max` 时同理。这类调用直接走独立的 `main` 路径（而非 hybrid 的 `main_only`），避免携带 `large_M` 代码带来的额外寄存器 spill（快 0.3–2.6%）。",
+ "func_docs": {
+  "RoutePolicy": {
+   "summary": "路径切换行数阈值配置类（除 `small_max` 外均需关键字传参；默认把 `small_M` 接不下的所有调用送往 `hybrid`）。",
+   "ret": ""
+  },
+  "RoutePolicy.hybrid_main_only": {
+   "summary": "判断给定各卡行数 `counts` 的调用是否应仅跑 main 任务：最忙卡占比 ≥ `hybrid_main_pct%` 或最忙卡行数 ≤ `hybrid_main_max`。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": ""
+  },
+  "RoutePolicy.pick": {
+   "summary": "根据各卡行数 `counts` 与 `small_M` 容量 `small_rows` 选择执行路径（空行按 1 个 padding 行计）。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ],
+    "small_rows": [
+     "int",
+     "small_M 的容量（每卡 token 上限，0：没有 small_M）"
+    ]
+   },
+   "ret": ""
+  },
+  "policy_for": {
+   "summary": "查询当前层的实测 `RoutePolicy`，未命中则取最接近的 `e_local` 实测配置，否则回退到设备默认策略。",
+   "params": {
+    "cus": [
+     "int",
+     "当前 GPU 的实际 CU 数量。（304 | 80）"
+    ]
+   },
+   "ret": ""
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 35,
+   "needle": "class RoutePolicy:",
+   "title": "三路分流策略数据类",
+   "body": "三个核心阈值：<code>small_max</code>（Decode 小 batch 上限）、<code>hybrid_main_pct</code>（单卡 token 占比 ≥ 75% 退回 main）、<code>hybrid_main_max</code>（最忙卡 ≤ 448/512 行退回 main）。"
+  },
+  {
+   "line": 45,
+   "needle": "def hybrid_main_only(",
+   "title": "为何单卡 Prefill 占比高要退回 Main？",
+   "body": "当单卡占 ≥ 75% token 时，其余所有卡的 Combine 都要通过单条 xGMI 链路回传到这张卡，通信成为瓶颈。128-row 的 Main 任务比 256-row 的 Large_M 更早算完首批行、更早启动 Combine 流水！且不走 hybrid kernel 的 main_only 是因为 hybrid 背着 large_M 代码有更多寄存器 spill。"
+  },
+  {
+   "line": 68,
+   "needle": "_TUNED = {",
+   "title": "实测调优表",
+   "body": "记录不同 (CU, EP, H, I, e_local, topk) 在真实分布（LongBench-v2 / random-token / uniform）上的实测最优阈值；未命中时由 <code>policy_for</code> 回退到最近配置或设备默认值。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    67,
+    107
+   ],
+   "title": "实测结论：每种设备的阈值从哪来",
+   "html": "<p>两张表都来自 <code>bench_mega_moe_gfx942.py</code>（8 层、ABBA 或两轮，expert 分布取 sglang 在模型上记录的 random-token / LongBench-v2 两种 prompt，外加均匀路由）：</p>\n<table>\n<tr><th>场景</th><th>结论</th></tr>\n<tr><td>MI308X · V4.1-Flash · 4 卡（<code>_TUNED</code>）</td><td>hybrid 比 main / large_M 中较快者快 5–10%；small_M 在 ≤ 288/352/448 行时更快（512 行慢 11–13%）；单卡占 ≥ 75% 或 ≤ 512 行时 main 更快 0.5–4%</td></tr>\n<tr><td>MI300X 默认</td><td>hybrid 在所有 extend 步都在较快者的 2.5% 以内、在记录的分布上快 1.5–4%；small_M ≤ 256 行最快；main 用于单卡 ≥ 75% 或 ≤ 448 行</td></tr>\n<tr><td>MI308X 默认</td><td>hybrid 快约 6%；main 用于 ≤ 512 行与单卡 prefill；small_M 在约 320 / 224 行以内胜出（V4-Flash / MiMo）</td></tr>\n</table>\n<p>large_M 单独成路只在「所有 expert 行数相同且很多」时略快，从未在真实分布上最快，所以只作为 hybrid 的任务存在。</p>"
+  }
+ ]
+}

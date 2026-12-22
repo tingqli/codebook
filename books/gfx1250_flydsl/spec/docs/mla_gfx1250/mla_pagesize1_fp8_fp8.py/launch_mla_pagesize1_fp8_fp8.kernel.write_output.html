@@ -1,0 +1,1 @@
+<p>输出 = 累加器 × (sum > 0 ? 1/sum : 0) × kv_descale（P 量化的尺度是 1，V 的反量化在这里补）。每趟 64 列（fp32 的 split 输出）或 128 列（bf16 的最终输出）：ds_store_b128 进暂存 chunk，s_wait_dscnt(0)，每 wave 一条 TDM TensorStore。chunk 按 (1, 0, 2) 轮转，最后一趟落在尾部 chunk 1；chunk 0 / 2 复用环的最后两个槽。LSE = max + ln(sum)。</p>

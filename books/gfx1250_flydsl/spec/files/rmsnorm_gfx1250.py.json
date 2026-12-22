@@ -1,0 +1,215 @@
+{
+ "mod_doc": "MoE route 行的 BF16 input-scale RMSNorm：一 WG 一行，零长描述符跳过不存活的 route。",
+ "func_docs": {
+  "build_rmsnorm_gfx1250": {
+   "summary": "构建按行的 RMSNorm 内核：一个 WG 归一化一行（或经 row_map 的一个 route），线程数取不小于 hidden/8 的 2 的幂（32..256），每线程处理若干个 8×bf16 向量。按 (hidden, row_map) 缓存。",
+   "params": {
+    "hidden": "行宽（bf16 元素数），须为 8 的正整数倍",
+    "row_map": "是否经 row_map 间接寻址（每个 WG 一个 route）"
+   },
+   "ret": "Callable：launch(...) JIT 启动器"
+  },
+  "build_rmsnorm_gfx1250.kernel": {
+   "summary": "内核体：有 row_map 时先查出本 route 对应的行并判断是否存活；每线程以 16 B 读入 x 与 w，算 bf16(x×(w+gain_center)) 留在寄存器并累加平方和；wave 内 shuffle_xor 求和、经 LDS 跨 wave 求和，得 rsqrt(均方+eps) 后乘回，以 16 B 写出 bf16。",
+   "params": {
+    "input_addr": "输入 bf16 基址（字节地址）",
+    "output_addr": "输出 bf16 基址",
+    "weight_addr": "权重 bf16 [hidden] 基址",
+    "row_map_addr": "row_map i32 [token, routes] 基址（无映射时为 0）",
+    "num_valid_tokens_addr": "有效 token 数（i32 标量）地址，0 表示不限制",
+    "routes_per_token": "每 token 的 route 数，block / 它 = token 号",
+    "epsilon": "RMS 的 eps",
+    "gain_center": "权重偏置：0.0，或 zero_centered 时 1.0（用 1+gamma）"
+   },
+   "helper": true
+  },
+  "build_rmsnorm_gfx1250.launch": {
+   "summary": "JIT 启动器：grid=(rows,1,1)、block=threads 启动 kernel。",
+   "params": {
+    "input_addr": "输入基址",
+    "output_addr": "输出基址",
+    "weight_addr": "权重基址",
+    "row_map_addr": "row_map 基址或 0",
+    "num_valid_tokens_addr": "有效 token 数地址或 0",
+    "rows": "WG 数：行数或 token×routes",
+    "routes_per_token": "每 token 的 route 数",
+    "gain_center": "权重偏置 0.0 或 1.0",
+    "stream": "HIP 流"
+   },
+   "helper": true
+  },
+  "preload_rmsnorm_gfx1250": {
+   "summary": "用占位参数（空指针、rows=1）调用 _preload_compiled，提前编译并加载内核（AOT 预热），不派发 GPU 工作。",
+   "params": {
+    "hidden": "行宽（bf16 元素数）",
+    "row_map": "是否为 row_map 版本"
+   },
+   "ret": "_preload_compiled 的返回值（已加载的编译产物）",
+   "helper": true
+  },
+  "rmsnorm_flydsl_out": {
+   "summary": "主机端入口：校验形状、dtype 与行连续性；有 row_map 时 rows = token 数×routes_per_token 并取 num_valid_tokens 指针；rows 为 0 直接返回，否则用 _run_compiled 派发，zero_centered 时 gain_center=1.0。",
+   "params": {
+    "out": "输出 bf16 [rows, hidden]，行连续，可与 input 相同（原地）",
+    "input": "输入 bf16 [rows, hidden]，行连续",
+    "weight": "权重 bf16 [hidden]，连续",
+    "zero_centered": "为真时权重按 1+gamma 使用",
+    "row_map": "可选 i32 [token, routes] 的 topids_to_rows 映射，负值为丢弃的 route",
+    "num_valid_tokens": "可选 i32 张量，第 0 项为有效 token 数（需配 row_map）"
+   },
+   "ret": "None（结果写入 out）",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 41,
+   "needle": "while threads < vectors",
+   "title": "线程数选择",
+   "body": "线程数从 32 翻倍到不小于向量数（上限 256），每线程处理 ceil(vectors/threads) 个 16 B 向量。"
+  },
+  {
+   "line": 76,
+   "needle": "live = (block // routes_per_token",
+   "title": "跳过条件",
+   "body": "route 所属 token 不小于有效 token 数，或映射为负（被丢弃的 route），该 WG 不处理。"
+  },
+  {
+   "line": 78,
+   "needle": "live_bytes = live.select",
+   "title": "零长描述符",
+   "body": "不存活时输入/输出描述符长度为 0：所有 buffer 读返回 0、写被丢弃，内核无需分支。"
+  },
+  {
+   "line": 117,
+   "needle": "raw[i] * (weight[i] + gain_center)",
+   "title": "先缩放后归一",
+   "body": "先乘权重（zero_centered 时为 1+gamma）并舍入成 bf16 一次，平方和在 bf16(x×w) 上计算，归一后不再乘增益。"
+  },
+  {
+   "line": 135,
+   "needle": "lds_st(lds, fx.Int32(4) + wave",
+   "title": "每 wave 一槽",
+   "body": "每个 wave 的 lane 0 把 wave 内和写到 LDS 槽 1+wave（注释写的 wave 0 实指各 wave 的 lane 0）。"
+  },
+  {
+   "line": 162,
+   "needle": "bst(output, output_rsrc",
+   "title": "16 B 写回",
+   "body": "每线程把 8 个 bf16 作为 4 个 dword 写出，存储带 aux=1 缓存策略位。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    70,
+    89
+   ],
+   "title": "行映射与描述符",
+   "html": "<p>无映射时 WG r 处理第 r 行。有映射时读 <code>row_map[block]</code> 与可选的有效 token 数，不存活就把行设为 0、描述符长度设为 0。</p><p>输入/输出描述符直接从本行起点（行号用 i64 防溢出）建立，长度 <code>live_bytes</code>；权重描述符不限长度。这样被跳过的 WG 照常执行，但既不读也不写内存。</p>"
+  },
+  {
+   "lines": [
+    96,
+    129
+   ],
+   "title": "读入、缩放与平方和",
+   "html": "<p>每步线程读一个 16 B 向量（8 个 bf16）的 x 和 w，越界向量改读下标 0 并把值置 0。值为 <code>bf16(x×(w+gain_center))</code> 再转回 f32，保存在 <code>cached</code> 中，第二遍不再读内存。</p><p>平方和按 8 个元素先在线程内归约。</p>"
+  },
+  {
+   "lines": [
+    131,
+    156
+   ],
+   "title": "两级归约",
+   "html": "<p>wave 内用 shuffle_xor 16/8/4/2/1 归约，各 wave 的 lane 0 写 LDS 槽；barrier 后 wave 0 读回 waves 个部分和再归约一次，写入槽 0；第二次 barrier 后所有线程读槽 0，算出 <code>rsqrt(sum/hidden + eps)</code>。</p>"
+  }
+ ],
+ "vars": {
+  "vectors": [
+   "int",
+   "",
+   "一行的 16 B 向量数 hidden/8。"
+  ],
+  "threads": [
+   "int",
+   "",
+   "WG 线程数：不小于 vectors 的 2 的幂，32..256。"
+  ],
+  "waves": [
+   "int",
+   "",
+   "wave 数 threads/32。"
+  ],
+  "vectors_per_thread": [
+   "int",
+   "",
+   "每线程处理的向量数 ceil(vectors/threads)。"
+  ],
+  "row_bytes": [
+   "int",
+   "",
+   "一行字节数 hidden×2。"
+  ],
+  "mapped": [
+   "Int32",
+   "",
+   "row_map[block]：本 route 对应的行，负数表示丢弃。"
+  ],
+  "valid_tokens": [
+   "Int32",
+   "",
+   "有效 token 数；未给出时为 0x7FFFFFFF。"
+  ],
+  "live": [
+   "Boolean",
+   "",
+   "本 route 是否需要处理（token 有效且映射非负）。"
+  ],
+  "live_bytes": [
+   "Int32",
+   "",
+   "输入/输出描述符的字节数：存活为 row_bytes，否则 0。"
+  ],
+  "input_rsrc": [
+   "buffer 资源",
+   "",
+   "从本行起始、长 live_bytes 的输入描述符。"
+  ],
+  "output_rsrc": [
+   "buffer 资源",
+   "",
+   "从本行起始、长 live_bytes 的输出描述符。"
+  ],
+  "weight_rsrc": [
+   "buffer 资源",
+   "",
+   "权重描述符（不限长度）。"
+  ],
+  "lds": [
+   "Int32",
+   "",
+   "LDS 归约区基址：槽 0 为全块和，槽 1..waves 为各 wave 的和。"
+  ],
+  "cached": [
+   "list",
+   "vectors_per_thread 个 8×f32",
+   "寄存器里缓存的 bf16(x×w) 值，供第二遍直接乘 rsqrt。"
+  ],
+  "local_sum": [
+   "Float32",
+   "",
+   "线程（之后为 wave）的平方和。"
+  ],
+  "block_sum": [
+   "Float32",
+   "",
+   "wave 0 汇总的全行平方和。"
+  ],
+  "inverse_rms": [
+   "Float32",
+   "",
+   "rsqrt(平方和/hidden + eps)。"
+  ]
+ }
+}

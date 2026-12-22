@@ -1,0 +1,541 @@
+{
+ "mod_doc": "cco 设备 API 的 FlyDSL 句柄：DevComm、Window / CachedWindow、Gda、Sdma。方法在追踪时按编译期关键字选出 extern 符号、拼出 flags，kernel 里只留一次对包装的直接调用。本书只细读 Sdma 及其依赖，Gda 折叠为辅助函数。",
+ "func_docs": {
+  "_const": {
+   "summary": "要求编译期常数（Python int）：这个轴在追踪时选符号，DSL 运行期值直接 TypeError。",
+   "params": {
+    "value": "要检查的值",
+    "name": "参数名（报错用）"
+   },
+   "ret": "int",
+   "helper": true
+  },
+  "_tc": {
+   "summary": "(ThreadMode, Coop) → GDA 数据路径 tag；aggregate 只能配 THREAD。",
+   "params": {
+    "thread_mode": "ThreadMode（编译期）"
+   },
+   "ret": "str",
+   "helper": true
+  },
+  "_gda_flags": {
+   "summary": "检查 team 与 value_bytes 都是编译期常量，再用 gda_flags 拼出 GdaFlags 标志字。",
+   "ret": "int：flags 字",
+   "helper": true
+  },
+  "_signal_args": {
+   "summary": "按 signal_op 选出包装函数要的信号参数：WINDOW_ADD 返回（窗口句柄，偏移，值），并检查 signal_win 非空、偏移 8 字节对齐；其他返回（槽号，值），且不许给 signal_win。",
+   "ret": "tuple：信号参数",
+   "helper": true
+  },
+  "_flush_tag": {
+   "summary": "flush 类操作的协作标签：BLOCK 取 block，THREAD / WARP 都取 warp（flush 至少要一个 warp）。",
+   "params": {
+    "coop": "协作范围（CoopScope：THREAD / WARP / BLOCK，编译期常量）"
+   },
+   "ret": "str：block 或 warp",
+   "helper": true
+  },
+  "_win": {
+   "summary": "接受 Window 句柄或裸 uint64 句柄，返回句柄值。",
+   "params": {
+    "x": "Window 或 uint64 句柄"
+   },
+   "ret": "fx.Int64 或 int",
+   "helper": true
+  },
+  "Window": {
+   "summary": "窗口句柄（cco_struct，一个字段 handle）：lsa_ptr 给出对端那份的地址，供 kernel 直接读写。",
+   "helper": true
+  },
+  "Window.lsa_ptr": {
+   "summary": "对端那份窗口在本机平坦 VA 里的地址（一次 extern cco_lsa_ptr，每次都读窗口描述符）。",
+   "params": {
+    "self": "句柄本身"
+   },
+   "ret": "fx.Int64",
+   "helper": true
+  },
+  "CachedWindow": {
+   "summary": "构造时读一次窗口基址与跨度的 Window 替身：之后 lsa_ptr 只是整数运算；普通 Python 对象，不能被动态分支捕获。"
+  },
+  "CachedWindow.__init__": {
+   "summary": "读窗口基址与 rank 跨度（各一次 global_load）。",
+   "params": {
+    "self": "句柄本身",
+    "win": "窗口句柄（Int64）"
+   },
+   "helper": true
+  },
+  "CachedWindow.lsa_ptr": {
+   "summary": "base + peer_lsa_rank·stride + offset，不调用 extern。",
+   "params": {
+    "self": "句柄本身"
+   },
+   "ret": "fx.Int64",
+   "helper": true
+  },
+  "Gda": {
+   "summary": "GDA 句柄（FlyDSL 结构）：dev_comm 是唯一的 IR 值，ctx 与 doorbell 是编译期字段；各方法按编译期参数选出完全特化的包装符号，直接调用一次。",
+   "helper": true
+  },
+  "Gda._ctx": {
+   "summary": "本次调用的上下文号：给了 ctx 就用它，否则用句柄自己的 ctx。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）"
+   },
+   "ret": "int 或 fx.Int32：上下文号",
+   "helper": true
+  },
+  "Gda._db": {
+   "summary": "句柄 doorbell 模式对应的符号后缀；flush 为真时查 flush 类后缀表。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）",
+    "flush": "为真时取 flush 类操作的符号后缀"
+   },
+   "ret": "str：符号后缀",
+   "helper": true
+  },
+  "Gda.put": {
+   "summary": "GDA 写：把本地 src_win 中 nbytes 字节写到 peer 的 dst_win，可附带信号；按 coop、thread_mode、signal_op 与 doorbell 选包装符号。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）",
+    "peer": "对端号（按 team 编号）",
+    "dst_win": "对端的目标窗口（Window 或 uint64 句柄）",
+    "dst_off": "目标窗口内的字节偏移",
+    "src_win": "本地源窗口（Window 或 uint64 句柄）",
+    "src_off": "源窗口内的字节偏移",
+    "nbytes": "传输字节数",
+    "coop": "协作范围（CoopScope：THREAD / WARP / BLOCK，编译期常量）"
+   },
+   "helper": true
+  },
+  "Gda.put_value": {
+   "summary": "GDA 立即数写：把 value 的低 value_bytes 字节写到 peer 的 dst_win 偏移处，可附带信号。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）",
+    "peer": "对端号（按 team 编号）",
+    "dst_win": "对端的目标窗口（Window 或 uint64 句柄）",
+    "dst_off": "目标窗口内的字节偏移",
+    "value": "要写的立即数（取低 value_bytes 字节）",
+    "coop": "协作范围（CoopScope：THREAD / WARP / BLOCK，编译期常量）"
+   },
+   "helper": true
+  },
+  "Gda.get": {
+   "summary": "GDA 读：把 peer 的 remote_win 中 nbytes 字节读到本地 local_win。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）",
+    "peer": "对端号（按 team 编号）",
+    "remote_win": "对端的源窗口",
+    "remote_off": "对端源窗口内的字节偏移",
+    "local_win": "本地的目标窗口",
+    "local_off": "本地窗口内的字节偏移",
+    "nbytes": "传输字节数",
+    "coop": "协作范围（CoopScope：THREAD / WARP / BLOCK，编译期常量）"
+   },
+   "helper": true
+  },
+  "Gda.signal": {
+   "summary": "只发信号：向 peer 发 INC / ADD / WINDOW_ADD；拒绝 NONE，也拒绝 CALLER_ORDERED 句柄（应改用带 signal_op 的 put）。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）",
+    "peer": "对端号（按 team 编号）",
+    "coop": "协作范围（CoopScope：THREAD / WARP / BLOCK，编译期常量）"
+   },
+   "helper": true
+  },
+  "Gda.read_signal": {
+   "summary": "读本地信号槽 signal_id 的当前值（cco_gda_read_signal，默认 64 位）。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）"
+   },
+   "ret": "uint64 标量（DSL 值）：信号值",
+   "helper": true
+  },
+  "Gda.reset_signal": {
+   "summary": "复位本地信号槽 signal_id（cco_gda_reset_signal）。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）"
+   },
+   "helper": true
+  },
+  "Gda.wait_signal": {
+   "summary": "按 coop 选包装符号，阻塞到本地信号槽 signal_id 达到 least。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）",
+    "coop": "协作范围（CoopScope：THREAD / WARP / BLOCK，编译期常量）"
+   },
+   "helper": true
+  },
+  "Gda.counter": {
+   "summary": "像 flush 一样敲门铃并排空该上下文上每个 GDA team 对端的 QP，然后给本地计数器 counter_id 加一；须 WARP 或 BLOCK 整组一起调用。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）",
+    "coop": "协作范围（CoopScope：THREAD / WARP / BLOCK，编译期常量）"
+   },
+   "helper": true
+  },
+  "Gda.read_counter": {
+   "summary": "读本地计数器 counter_id 的当前值（cco_gda_read_counter，默认 56 位）。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）"
+   },
+   "ret": "uint64 标量（DSL 值）：计数值",
+   "helper": true
+  },
+  "Gda.reset_counter": {
+   "summary": "复位本地计数器 counter_id（cco_gda_reset_counter）。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）"
+   },
+   "helper": true
+  },
+  "Gda.wait_counter": {
+   "summary": "阻塞到本地计数器 counter_id 不小于绝对值 least；等待不消耗计数（与 wait_signal 不同）。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）",
+    "coop": "协作范围（CoopScope：THREAD / WARP / BLOCK，编译期常量）"
+   },
+   "helper": true
+  },
+  "Gda.rank": {
+   "summary": "属性：本 rank 在 DevComm 的 GDA team 中的序号。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）"
+   },
+   "ret": "int32 标量（DSL 值）",
+   "helper": true
+  },
+  "Gda.n_ranks": {
+   "summary": "属性：GDA team 大小：FULL 连接为全体，RAIL 为节点数，CROSSNODE 为 worldSize - lsaSize + 1，无 GDA 为 0。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）"
+   },
+   "ret": "int32 标量（DSL 值）",
+   "helper": true
+  },
+  "Gda.world_peer": {
+   "summary": "把按 team（默认 Team.GDA）编号的 peer 换算成世界 rank。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）",
+    "peer": "对端号（按 team 编号）"
+   },
+   "ret": "int32 标量（DSL 值）：世界 rank",
+   "helper": true
+  },
+  "Gda.flush": {
+   "summary": "按 coop（至少 warp）与 doorbell 选 flush 符号：敲门铃并排空该上下文上每个对端的 QP。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）",
+    "coop": "协作范围（CoopScope：THREAD / WARP / BLOCK，编译期常量）"
+   },
+   "helper": true
+  },
+  "Gda.flush_peer": {
+   "summary": "只排空 peer 的 QP：敲门铃并等其已投递操作完成；至少 warp。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）",
+    "peer": "对端号（按 team 编号）",
+    "coop": "协作范围（CoopScope：THREAD / WARP / BLOCK，编译期常量）"
+   },
+   "helper": true
+  },
+  "Gda.flush_async": {
+   "summary": "把 peer 的 QP 门铃敲到当前预留位置（含延迟投递），不等完成，返回请求供 wait 使用，中间可插入其他工作。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）",
+    "peer": "对端号（按 team 编号）",
+    "coop": "协作范围（CoopScope：THREAD / WARP / BLOCK，编译期常量）"
+   },
+   "ret": "uint64 标量（DSL 值）：请求",
+   "helper": true
+  },
+  "Gda.wait": {
+   "summary": "轮询 CQ 直到 flush_async 返回的请求完成；coop 须与 flush_async 相同；请求自带 QP，故无需 ctx。",
+   "params": {
+    "self": "GDA 句柄（FlyDSL 结构：dev_comm 加编译期 ctx 与 doorbell）",
+    "request": "flush_async 返回的请求（uint64）",
+    "coop": "协作范围（CoopScope：THREAD / WARP / BLOCK，编译期常量）"
+   },
+   "helper": true
+  },
+  "Sdma": {
+   "summary": "SDMA 句柄（cco_struct，一个字段 dev_comm）：方法对应 ccoSdma 的成员，关键字对应它的模板实参。"
+  },
+  "Sdma.put": {
+   "summary": "窗口版 put：cco_lsa_ptr / cco_local_ptr 算出地址，按信号的旧默认（都不写时带本地信号）补齐关键字，调 put_ptr。",
+   "params": {
+    "self": "句柄本身"
+   }
+  },
+  "Sdma.get": {
+   "summary": "窗口版 get：目的本地、源在对端，其余同 put。",
+   "params": {
+    "self": "句柄本身"
+   },
+   "helper": true
+  },
+  "Sdma.put_ptr": {
+   "summary": "指针版 put：dst_ptr 是对端内存在本机的地址，src_ptr 是本地地址，都不检查；交给 _ptr。",
+   "params": {
+    "self": "句柄本身"
+   },
+   "helper": true
+  },
+  "Sdma.get_ptr": {
+   "summary": "指针版 get：dst_ptr 本地，src_ptr 在对端；交给 _ptr。",
+   "params": {
+    "self": "句柄本身"
+   },
+   "helper": true
+  },
+  "Sdma._ptr": {
+   "summary": "put_ptr / get_ptr 的共同实现：检查关键字是常数，拼 SdmaFlags，按 coop 取 extern 并调用。",
+   "params": {
+    "self": "句柄本身"
+   }
+  },
+  "Sdma._xfer2d": {
+   "summary": "窗口版 2D 的共同实现：按 coop 与 signal 拼符号 tag（不带信号加 _ns），flags 只有 aggregate。",
+   "params": {
+    "self": "句柄本身",
+    "op": "\"put\" 或 \"get\""
+   },
+   "helper": true
+  },
+  "Sdma.put2d": {
+   "summary": "窗口版 2D put：一个矩形一个包；线程级同队列的 lane 合成一批、一个信号。",
+   "params": {
+    "self": "句柄本身"
+   }
+  },
+  "Sdma.get2d": {
+   "summary": "窗口版 2D get。",
+   "params": {
+    "self": "句柄本身"
+   },
+   "helper": true
+  },
+  "Sdma.put2d_ptr": {
+   "summary": "指针版 2D put：可带 local / remote 信号；交给 _ptr2d。",
+   "params": {
+    "self": "句柄本身"
+   },
+   "helper": true
+  },
+  "Sdma.get2d_ptr": {
+   "summary": "指针版 2D get；交给 _ptr2d。",
+   "params": {
+    "self": "句柄本身"
+   },
+   "helper": true
+  },
+  "Sdma._ptr2d": {
+   "summary": "2D 指针版的共同实现：flags 只有 local、remote、aggregate 三位。",
+   "params": {
+    "self": "句柄本身"
+   },
+   "helper": true
+  },
+  "Sdma.post_wait_mem": {
+   "summary": "引擎侧等待：在 (peer, qid) 上放 POLL_REGMEM，等本机 win[offset] 的 u32 满足 cmp；cmp 是编译期常数。",
+   "params": {
+    "self": "句柄本身",
+    "win": "标志所在窗口（本机）",
+    "offset": "标志在窗口内的偏移",
+    "value": "要检查的值",
+    "cmp": "比较方式 SdmaCmp（编译期）",
+    "mask": "比较前与上的掩码（低 32 位）"
+   }
+  },
+  "Sdma.post_wait_mem_put_ptr": {
+   "summary": "等待 + put_ptr 合成一次预留、一个门铃（只有线程级）；0 字节且无信号时什么也不发。",
+   "params": {
+    "self": "句柄本身",
+    "win": "标志所在窗口（本机）",
+    "offset": "标志在窗口内的偏移",
+    "value": "要检查的值",
+    "cmp": "比较方式 SdmaCmp（编译期）",
+    "mask": "比较前与上的掩码（低 32 位）"
+   },
+   "helper": true
+  },
+  "Sdma.post_wait_signal": {
+   "summary": "在自己的信号槽 (src_lsa_rank, sig_qid) 上做引擎侧等待：累计到 expected 才执行队列后面的包。",
+   "params": {
+    "self": "句柄本身",
+    "sig_qid": "信号槽的队列号"
+   },
+   "helper": true
+  },
+  "Sdma.put_broadcast": {
+   "summary": "广播 put：一个源写到 peer 与 peer2 两处（一个 COPY 包），默认不带信号。",
+   "params": {
+    "self": "句柄本身",
+    "dst_win2": "第二个目的窗口",
+    "dst_off2": "第二个目的窗口内偏移"
+   }
+  },
+  "Sdma.commit": {
+   "summary": "敲响 aggregate=True 的包：THREAD 敲 qid 一条，WARP / BLOCK 敲全部。",
+   "params": {
+    "self": "句柄本身"
+   }
+  },
+  "Sdma.quiet": {
+   "summary": "等发往 peer 的全部队列被引擎执行完。",
+   "params": {
+    "self": "句柄本身"
+   }
+  },
+  "Sdma.quiet_queue": {
+   "summary": "只等 (peer, qid) 一条队列。",
+   "params": {
+    "self": "句柄本身"
+   },
+   "helper": true
+  },
+  "Sdma.wait_signal": {
+   "summary": "自旋到 signal_slot(src_lsa_rank, qid) ≥ expected（调用方维护的累计值，计数从不清零）。",
+   "params": {
+    "self": "句柄本身"
+   }
+  },
+  "Sdma.signal_slot": {
+   "summary": "自己那个 (src_lsa_rank, qid) 信号计数的地址；越界为 0。引擎写它，轮询要用系统域原子读。",
+   "params": {
+    "self": "句柄本身"
+   },
+   "ret": "fx.Int64：地址",
+   "helper": true
+  },
+  "DevComm": {
+   "summary": "DevComm 句柄（cco_struct，一个字段 ptr）：读拓扑字段，生成 GDA / SDMA 句柄。",
+   "helper": true
+  },
+  "DevComm.rank": {
+   "summary": "本 rank 的 world 号（extern 读字段）。",
+   "params": {
+    "self": "句柄本身"
+   },
+   "ret": "fx.Int32",
+   "helper": true
+  },
+  "DevComm.world_size": {
+   "summary": "world size（extern 读字段）。",
+   "params": {
+    "self": "句柄本身"
+   },
+   "ret": "fx.Int32",
+   "helper": true
+  },
+  "DevComm.lsa_rank": {
+   "summary": "本 rank 的 LSA 号。",
+   "params": {
+    "self": "句柄本身"
+   },
+   "ret": "fx.Int32",
+   "helper": true
+  },
+  "DevComm.lsa_size": {
+   "summary": "本机 LSA 团队的 rank 数。",
+   "params": {
+    "self": "句柄本身"
+   },
+   "ret": "fx.Int32",
+   "helper": true
+  },
+  "DevComm.gda": {
+   "summary": "生成 GDA 句柄：ctx 与门铃模式都是编译期常数。",
+   "params": {
+    "self": "句柄本身",
+    "ctx": "GDA 上下文号（编译期）",
+    "doorbell": "GDA 门铃模式（编译期）"
+   },
+   "ret": "Gda",
+   "helper": true
+  },
+  "DevComm.sdma": {
+   "summary": "生成 SDMA 句柄：只是把 dev_comm 包一层，不产生指令。",
+   "params": {
+    "self": "句柄本身"
+   },
+   "ret": "Sdma"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 211,
+   "needle": "self.base = fx.Int64(raw.cco_lsa_win_base(self.handle))",
+   "title": "读一次",
+   "body": "两次 global_load 取出基址与跨度，之后的 lsa_ptr 只是整数运算。"
+  },
+  {
+   "line": 510,
+   "needle": "local_signal, remote_signal = sdma_signals(signal, local_signal, remote_signal)",
+   "title": "旧默认",
+   "body": "三个信号关键字都没写时带本地信号；写了 remote_signal 而没写 local_signal，本地信号关掉。"
+  },
+  {
+   "line": 513,
+   "needle": "raw.cco_lsa_ptr(_win(dst_win), peer, dst_off),",
+   "title": "目的地址",
+   "body": "对端那份窗口在本机平坦 VA 里的地址，用的是本 rank 的窗口句柄。"
+  },
+  {
+   "line": 647,
+   "needle": "table[_COOP_TAG[coop]](",
+   "title": "一次 extern 调用",
+   "body": "按 coop 取符号，flags 是常数：包装内联后只剩一个 putPtr 实例。"
+  },
+  {
+   "line": 670,
+   "needle": "tag += \"_ns\"",
+   "title": "不带信号",
+   "body": "窗口版 2D 用符号后缀 _ns 表示不带本地信号。"
+  },
+  {
+   "line": 671,
+   "needle": "flags = 1 if aggregate else 0",
+   "title": "只有 aggregate",
+   "body": "窗口版 2D 的 flags 只认 Aggregate；远端信号要用 2d_ptr 版。"
+  },
+  {
+   "line": 904,
+   "needle": "_const(cmp, \"cmp\"),",
+   "title": "cmp 是常数",
+   "body": "比较方式必须是编译期常数；包装再检查一次 ≤ GT。"
+  },
+  {
+   "line": 940,
+   "needle": "raw.cco_sdma_post_wait_mem_put_ptr_thread(",
+   "title": "只有线程级",
+   "body": "等待 + 拷贝 + 信号一次预留、一个门铃；没有 warp / block 版本。"
+  },
+  {
+   "line": 1096,
+   "needle": "return Sdma(dev_comm=self.ptr)",
+   "title": "不产生指令",
+   "body": "Sdma 只是同一个 dev_comm 值换了一组方法。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    478,
+    490
+   ],
+   "title": "Sdma 的约定",
+   "html": "<p>方法名与 ccoSdma 一一对应，关键字就是它的模板实参，全部是编译期常数。信号是拷贝后面的 ATOMIC，打到 signal_slot(发送方的 LSA 号, qid)：local 打自己的，remote 打对端的。无论带不带信号，本端完成都用 quiet / quiet_queue；aggregate 不敲门铃，要 commit。</p>"
+  },
+  {
+   "lines": [
+    868,
+    872
+   ],
+   "title": "单发者",
+   "html": "<p>等待与广播不分组：线程级让活动 lane 依次一个一个发，warp / block 级由组长发。同一条队列上多个 lane 一起预留、一起发布会在锁步执行下互相等住。</p>"
+  }
+ ]
+}

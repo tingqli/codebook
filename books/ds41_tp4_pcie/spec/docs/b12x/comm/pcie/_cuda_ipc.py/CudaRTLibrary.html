@@ -1,0 +1,1 @@
+<p>不编译任何扩展：从 <code>/proc/self/maps</code> 找到进程里已加载的 libcudart，用 ctypes 声明 9 个函数。句柄结构按 128 字节声明（CUDA 头文件里 IPC 句柄是 64 字节；多出的部分不被读写，vLLM 的 cuda_wrapper 也这样写）。</p>

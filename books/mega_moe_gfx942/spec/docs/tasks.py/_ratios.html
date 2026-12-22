@@ -1,0 +1,8 @@
+<p>per 1×128 量化下，A 的每个 128-K 组有自己的 scale <code>s_g</code>。与其在 K-loop 里给每个 MFMA 结果乘 scale，不如在每组开头把累加器整体乘上
+<code>s_{g-1} / s_g</code>：累加器始终以「当前组的 scale」为单位，最后在 epilogue 乘一次 <code>fin = s_last</code>。表在 LDS：<code>ratio[g][row]</code> 与 <code>fin[row]</code>。</p>
+<ul>
+<li>scale 为 0（全零组）按 1 处理；第 0 组比值为 1；</li>
+<li><code>split</code>：所有 load 放在第一批 A load 之前（pre_a），store 放在之后（post_a），延迟互相掩盖；否则逐趟 load + store；</li>
+<li><code>raw</code>（GEMM2 的 a2 scale：有效行从不为 0）：只把除数的 0 当 1，不必先等 prv 再除——那会顺带等住在途的 W 预取。</li>
+</ul>
+<p>数值上要求一行的 x scale 沿 K 下降不超过约 2⁹⁹（比值连乘不溢出）。</p>

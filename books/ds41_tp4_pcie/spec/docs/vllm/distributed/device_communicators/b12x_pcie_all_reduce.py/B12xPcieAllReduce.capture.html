@@ -1,0 +1,1 @@
+<p>vLLM 捕获 CUDA graph 时进入这个上下文：记下捕获流，交给 B12X 运行时的 <code>capture</code>。捕获中的调用若发现 launcher 没准备好会直接报错（“cold PCIe oneshot CUDA graph capture is not allowed”），不会临时编译。第一次捕获还会把这个通道永久切换成“设备端选槽”：graph 里冻结的是槽 0 的指针表与一个偏置，每次重放由 kernel 读 epoch 交替两个槽，主机不再参与。</p>

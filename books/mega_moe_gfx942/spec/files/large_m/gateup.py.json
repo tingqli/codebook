@@ -1,0 +1,113 @@
+{
+ "mod_doc": "large_M 的 GateUp 任务：256 排序行 × (128 gate + 128 up) 列；计算 `SiLU(gate) * up`（可选 `swiglu_limit` 截断），按 `(row, 128 列)` 量化为 FP8 存入 `a2 [blocks*256, I]`（转置 scale `[I/128, blocks*256]`），经 LDS 以每条 `dwordx4` 写穿 8 行 × 128 B。B 的 4 个 64 行 packet 按 `gate0, gate1, up0, up1` 排布，使每 wave 的 gate 与 up 列保持连续。",
+ "func_docs": {
+  "gateup_task_emitter": {
+   "summary": "构建单个 GateUp 任务发射器 → `SimpleNamespace(n_tiles, emit)`；`emit(...)` 执行起始于 `row0` 的 256 行块的第 `n_tile` 个 N tile。`swiglu_limit > 0` 时启用 `SiLU(min(gate, limit)) * clamp(up, -limit, limit)`；`wide=True` 时 `pA`/`pC` 按块用 64-bit 基址；`pScaleA` 为转置 `[K/128, rows]`，或在 `a1_token` 模式下为每行一个 scale `[rows]`（在 epilogue 应用）。",
+   "params": {
+    "hidden_dim": [
+     "int",
+     "H：GateUp 的 K"
+    ]
+   },
+   "ret": ""
+  },
+  "gateup_task_emitter.emit_task": {
+   "summary": "执行单个 256×(128 gate+128 up) GateUp tile：调用 large_m.k_loop → SiLU(gate)*up → 跨 wave_n 经 LDS 归约行 amax → FP8 写穿 a2 与转置 a2_scale_t。",
+   "params": {
+    "pC": [
+     "fx.Pointer",
+     "GEMM1 输出 a2 指针"
+    ],
+    "pScaleC": [
+     "fx.Pointer",
+     "GEMM1 输出转置 scale 指针"
+    ]
+   },
+   "ret": "None"
+  },
+  "gateup_task_emitter.emit_task.barrier": {
+   "summary": "带前后 sched_fence 的 workgroup 同步栅栏，防止编译器跨 barrier 重排指令。",
+   "ret": "None"
+  },
+  "gateup_task_emitter.emit_task.acc_values": {
+   "summary": "读取 accum 中 (m_slice, n_slice) 的 4 个 f32 累加结果；若为 a1_token 模式则在此处乘以该行唯一 A scale。",
+   "ret": "Vec[4, f32]"
+  },
+  "gateup_task_emitter.emit_task.silu_mul": {
+   "summary": "对 4 个元素计算 SiLU(gate) * up，并在 swiglu_limit > 0 时按 limit 做 clamp。",
+   "params": {
+    "gate_values": [
+     "list[fx.Float32]",
+     "4 个 gate 值"
+    ],
+    "up_values": [
+     "list[fx.Float32]",
+     "同位置的 4 个 up 值"
+    ]
+   },
+   "ret": "list[fx.Float32] (4 个)"
+  },
+  "gateup_task_emitter.emit_task.row_max": {
+   "summary": "求当前行的 amax 位模式：归约同一行各列 wave 写入 LDS 的局部最大值。",
+   "ret": ""
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 50,
+   "needle": "def gateup_task_emitter(",
+   "title": "256×(128 gate + 128 up) 融合激活与量化",
+   "body": "B 的 4 个 64-row packet 按 <code>gate0, gate1, up0, up1</code> 排布，使每个 wave 的 gate 和 up 列紧邻。Epilogue 计算 <code>SiLU(gate)*up</code>（可选 clamp），跨 4 个 <code>wave_n</code> 通过 LDS 归约行 amax，量化为 FP8 后以 <code>dwordx4</code> 写穿 <code>a2</code>，同时写出转置的 <code>a2_scale_t [I/128, rows]</code>。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    106,
+    117
+   ],
+   "title": "B packet 的 W 与 scale 偏移",
+   "html": "<p>loader = <code>wave / 2</code>（4 个 loader 各管一个 16 行组），packet q 是 gate / up（<code>q / 2</code>）中的第 <code>loader·2 + q%2</code> 个 16 行组：所以 gate0、gate1、up0、up1 四个 packet\n覆盖 64 行 gate 与 64 行 up，每个 wave_n 的 gate 列与 up 列在 LDS 里相邻。偏移是 wave-uniform 的（soffset），lane 偏移由 <code>fd2_lane_offsets</code> 给出。</p>"
+  },
+  {
+   "lines": [
+    120,
+    131
+   ],
+   "title": "A 行与 A scale 的偏移：排序 id → token",
+   "html": "<p>线程负责 4 个 A packet 中的同一行位置（<code>copy_row + 64p</code>），8 个 M slice 各一行的 scale。排序 id <code>(slot&lt;&lt;24)|token</code> 解出 token 与有效性：\nlarge_M 的 A 按 token 索引（hybrid 里 token 就是接收行号），无效行用 <code>OOB_OFFSET</code> 读 0。</p>"
+  },
+  {
+   "lines": [
+    244,
+    259
+   ],
+   "title": "行 amax：shuffle + LDS",
+   "html": "<p>每个 M slice：lane 在自己的 2×4 个值里取 |x| 最大，<code>shuffle_idx</code> 到 lane^16 与 lane^32 合并同一行的其它列（用掩码后的 shuffle_idx：shuffle_xor 的 ds_swizzle\n让任务循环的 scratch 操作从 2 增到 9），lane &lt; 16 把本 wave_n 的行最大值写进 B 区后的 LDS <code>[row][4]</code>。</p>"
+  },
+  {
+   "lines": [
+    262,
+    284
+   ],
+   "title": "量化成 FP8 写回 LDS",
+   "html": "<p>barrier 后每行读 4 个 wave_n 的部分最大值合并，<code>inverse = 240 / max(amax, 2⁻¹¹⁷)</code>（amax 为 0 时 0），4 个值打包成一个 FP8 字写进 LDS 的 swizzle 位置——\n复用已经用完的 A 区，按 a2 的行主序排好。</p>"
+  },
+  {
+   "lines": [
+    287,
+    312
+   ],
+   "title": "8 整行 × 128 B 写穿 a2 与 scale",
+   "html": "<p>每线程每趟写一行中的 16 B（<code>tid / 8</code> 行、<code>tid % 8</code> 列块），4 趟覆盖 256 行 × 128 列，<code>STORE_AUX = sc1</code> 写穿。scale 写到转置布局\n<code>[I/128, rows]</code> 的第 n_tile 行（<code>amax / 240</code>，0 行为 0），只有 tid &lt; 256 的线程写。</p>"
+  }
+ ],
+ "vars": {
+  "lds": [
+   "fx.StructPtr (LDS)",
+   "64 KiB",
+   "Large_M 共享内存：K-loop 阶段存 A+B，Epilogue 复用为跨 wave_n 行 amax 归约与写穿暂存。",
+   "lds_large"
+  ]
+ }
+}

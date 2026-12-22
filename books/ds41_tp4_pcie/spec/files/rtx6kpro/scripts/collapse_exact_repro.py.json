@@ -1,0 +1,192 @@
+{
+ "mod_doc": "实验脚本：用 torch 跨卡拷贝（256 MB × 50）重放 WRX90 平台上出现过“posted 写坍塌”的 GPU 对，打印写/“读”带宽与比值。",
+ "func_docs": {
+  "concurrent_write": {
+   "summary": "测“写”：每对 (s, d) 在源 GPU s 上放 256 MiB 随机数据、在 d 上放空缓冲，流建在 s 上；dst.copy_(src) 由 PyTorch 在源设备当前流（即这一对的流）上发 cudaMemcpyAsync，由 s 的复制引擎把数据推进 d 的显存，PCIe 上是 posted 写。各对用各自的流并发，按 50 轮总字节 ÷ 墙钟时间计。",
+   "params": {
+    "pairs": [
+     "list[tuple[int, int]]",
+     "(源 GPU s, 目的 GPU d) 对，数据 s→d"
+    ],
+    "iters": [
+     "int",
+     "计时轮数，默认 ITERS=50"
+    ],
+    "size": [
+     "int",
+     "每次拷贝字节数，默认 SIZE=256 MiB"
+    ]
+   },
+   "ret": "float：所有对的聚合带宽，GB/s（1e9 B/s）"
+  },
+  "concurrent_read": {
+   "summary": "意图测“读”：缓冲方向反过来（源张量在 d、目的在 s），流建在目的 GPU s 上，想让 s 从对端拉取（non-posted 读）。但 PyTorch 跨设备 copy_ 总在源张量所在设备的当前流上发出拷贝（ATen Copy.cu 的 copy_device_to_device），s 上的流只参与事件同步，拷贝实际落在 d 的默认流上，通常由 d 的复制引擎推给 s，同一 d 的多对还在这条流上串行。因此这里很可能测的是并发度更低的反方向 posted 写，引用 READ 结果前需要复核。",
+   "params": {
+    "pairs": [
+     "list[tuple[int, int]]",
+     "(读者 GPU s, 数据所在 GPU d) 对，数据 d→s"
+    ],
+    "iters": [
+     "int",
+     "计时轮数，默认 50"
+    ],
+    "size": [
+     "int",
+     "每次拷贝字节数，默认 256 MiB"
+    ]
+   },
+   "ret": "float：所有对的聚合带宽，GB/s"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 24,
+   "needle": "SIZE = 256 * 1024 * 1024",
+   "title": "256 MiB",
+   "body": "每对每次拷贝 256 MiB、计时 50 轮；手册 WRITE/READ 表用的就是这一方法。"
+  },
+  {
+   "line": 33,
+   "needle": "torch.randn(size//4, device=f'cuda:{s}')",
+   "title": "源在 s",
+   "body": "写测试：数据在源 GPU s 上（float32，size/4 个元素），目的缓冲在 d 上。"
+  },
+  {
+   "line": 36,
+   "needle": "streams[(s,d)] = torch.cuda.Stream(torch.device(f'cuda:{s}'))",
+   "title": "流在 s",
+   "body": "每对一条建在 s 上的非默认流；写测试的拷贝就排在这条流上，各对并发。"
+  },
+  {
+   "line": 38,
+   "needle": "bufs[(s,d)][1].copy_(bufs[(s,d)][0])",
+   "title": "copy_ 即 DMA",
+   "body": "同类型连续张量的跨卡 copy_ 走 cudaMemcpyAsync，由复制引擎搬运；PyTorch 把它发在源张量所在设备的当前流上。这一轮是热身。"
+  },
+  {
+   "line": 39,
+   "needle": "torch.cuda.synchronize()",
+   "title": "只同步当前卡",
+   "body": "不带参数时只等当前设备（最后一对的 s）；其他卡上的拷贝若更慢，计时会提前结束。"
+  },
+  {
+   "line": 45,
+   "needle": "return size * iters * len(pairs)",
+   "title": "聚合带宽",
+   "body": "所有对的总字节 ÷ 墙钟时间，以 1e9 B 为 GB。"
+  },
+  {
+   "line": 50,
+   "needle": "torch.randn(size//4, device=f'cuda:{d}')",
+   "title": "源在 d",
+   "body": "读测试把方向反过来：数据在 d、目的在 s；PyTorch 因此在 d 的当前（默认）流上发拷贝，而不是 s 上的那条流。"
+  },
+  {
+   "line": 105,
+   "needle": "if w < r * 0.5:",
+   "title": "崩塌判定",
+   "body": "写不到读的一半标 COLLAPSE，0.5–0.9 之间标 partial。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    1,
+    21
+   ],
+   "title": "要验证的假设",
+   "html": "<p>原 WRX90 平台上 4 个交换机挂在 3 个不同的根复合体下，“一个源交换机同时写向两个不同根下的交换机”会让写带宽崩塌。写脚本时的机器只有 2 个根，脚本用完全相同的 GPU 对重跑，检验崩塌是否需要 3 个以上根复合体才触发。手册的 ASRockRack 平台没有观察到这种崩塌。</p>"
+  },
+  {
+   "lines": [
+    47,
+    62
+   ],
+   "title": "“读”其实在哪条流上",
+   "html": "<p>与 <code>concurrent_write</code> 只差缓冲方向：源张量在 <code>d</code>、目的在 <code>s</code>，流仍建在 <code>s</code> 上，意图是 s 从对端拉取（non-posted 读）。但 PyTorch 跨设备 <code>copy_</code> 总在<b>源张量所在设备</b>的当前流上发出 <code>cudaMemcpyAsync</code>，<code>streams</code> 里的流只记录、等待事件；拷贝落在 d 的默认流上，由 d 推给 s，共享同一 d 的多对还会串行。</p><p>因此 READ 数字更像“反方向的写、并发度更低”，引用前需要用 profiler 或显式的读内核复核。</p>"
+  },
+  {
+   "lines": [
+    77,
+    86
+   ],
+   "title": "关键崩塌组合",
+   "html": "<p>源都在 SW1（GPU0、1），目的一个在 SW2、一个在 SW3 或 SW4。原平台上两个目的挂在两个都不是源所在的根下，WRITE 跌到 11.6 / 13.3 GB/s，而反方向仍有 52.9 / 53.8 GB/s。当前拓扑下 SW2 与 SW1 同根，只剩一个跨根目的。</p>"
+  },
+  {
+   "lines": [
+    100,
+    109
+   ],
+   "title": "判定",
+   "html": "<p>每个组合先测写、再测读，W/R = 写 ÷ 读；写不到读的一半标 COLLAPSE，不到 0.9 标 partial。以读为基准的前提是读路径不受崩塌影响，而按 PyTorch 的语义这个基准本身也是写，只是方向相反。</p>"
+  }
+ ],
+ "vars": {
+  "SIZE": [
+   "int",
+   "B",
+   "每次拷贝 256 MiB"
+  ],
+  "ITERS": [
+   "int",
+   "轮",
+   "计时轮数 50"
+  ],
+  "bufs": [
+   "dict[tuple[int,int], tuple[Tensor, Tensor]]",
+   "float32 [size/4]",
+   "每对的 (源张量, 目的张量)"
+  ],
+  "streams": [
+   "dict[tuple[int,int], torch.cuda.Stream]",
+   "—",
+   "每对一条建在 s 上的流"
+  ],
+  "pairs": [
+   "list[tuple[int,int]]",
+   "(s, d)",
+   "同时进行的 GPU 对"
+  ],
+  "t0": [
+   "float",
+   "s",
+   "计时起点 perf_counter"
+  ],
+  "tests": [
+   "list[tuple]",
+   "(标签, pairs, 原平台结果)",
+   "7 个复现组合"
+  ],
+  "label": [
+   "str",
+   "—",
+   "组合说明"
+  ],
+  "orig_note": [
+   "str",
+   "—",
+   "原平台的 WRITE/READ 数值与结论"
+  ],
+  "w": [
+   "float",
+   "GB/s",
+   "写测试聚合带宽"
+  ],
+  "r": [
+   "float",
+   "GB/s",
+   "读测试聚合带宽"
+  ],
+  "ratio": [
+   "float",
+   "—",
+   "W/R"
+  ],
+  "flag": [
+   "str",
+   "—",
+   "崩塌 / 部分崩塌标记"
+  ]
+ }
+}

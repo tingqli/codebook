@@ -1,0 +1,588 @@
+{
+ "mod_doc": "FP8 预洗牌 B 的 WMMA GEMM：PTPC、MXFP8 1×32 / 1×128，可选 split-K、cluster 多播、批量与融合 MXFP8 输出量化。",
+ "func_docs": {
+  "launch_gemm_a8w8": {
+   "summary": "FP8×FP8、B 预洗牌的 WMMA GEMM 的 @flyc.jit 启动器：按编译期参数选择 PTPC（每 token / 每通道 f32 scale）、MXFP8 1×32 或 1×128（e8m0）缩放、split-K、batched、cluster 多播和融合 MXFP8 输出量化；校验参数组合、算出 LDS 布局和容量，再以 grid (⌈M/tile_m⌉, ⌈N/tile_n⌉, batch 或 split_k) 启动 kernel_gemm_a8w8。",
+   "params": {
+    "arg_c": "输出指针：bf16/f16 的 C [M, N]（行步长 ldc）；split_k 大于 1 时为 FP32 部分和 [split_k, M, ldc]；fuse_quant_out 时为 e4m3 字节 [M, B, N]",
+    "arg_a": "A 的全局指针：fp8 e4m3 [M, K] 行主序；batched 时 [M, B, K]；a_preshuffle 时为 [M/2, K/128, 2, 128] 洗牌布局",
+    "arg_b": "B（权重）的全局指针：fp8 [N, K]，每 16 行一组预洗牌（每组 K×16 字节，16 字节块交错）；batched 时每 batch N·K 字节",
+    "arg_scale_a": "A 的 scale：PTPC 为 f32 [M]；mx32 为 e8m0 [M, K/32]（或 32×4 预洗牌，batched 为 [M, B, K/32]）；mx128 为 e8m0 [K/128, M]（batched 为 [M, B, K/128]）",
+    "arg_scale_b": "B 的 scale：PTPC 为 f32 [N]；mx32 为 n32k4 洗牌 [N, K/32] 或 32×32 块 [N/32, K/32]；mx128 为 128×128 块 [N/128, K/128]",
+    "i32_m": "M（运行时行数）",
+    "N": "N（运行时列数）",
+    "K": "K（运行时；非 k_tail 时须为 tile_k·split_k 的倍数）",
+    "stride_ascale_k": "A scale 的行步长（元素）：mx128 非 batched 的 [K/128, M] 布局，或 batched 的 B·K/32、B·K/128",
+    "i32_lda": "A 的行步长（字节，等于 fp8 元素数）",
+    "i32_ldc": "C 的行步长（元素）",
+    "tile_m": "WG 的 M 方向 tile 行数",
+    "tile_n": "WG 的 N 方向 tile 列数",
+    "tile_k": "一个 K tile 的长度（128 的倍数，WMMA K=128）",
+    "out_is_f16": "1 输出 f16，0 输出 bf16（split_k 大于 1 时输出 f32）",
+    "num_buffers": "LDS 多缓冲 stage 数（TDM 环深度）",
+    "cluster_m": "cluster 在 M 方向的 WG 数（1 表示不沿 M 组簇）",
+    "cluster_n": "cluster 在 N 方向的 WG 数",
+    "is_mxscale": "True 为 MX 块缩放（WMMAScale），False 为 PTPC（epilogue 乘 f32 scale）",
+    "block_size": "MX 块大小：32（1×32）或 128（1×128 / 128×128）",
+    "split_k": "K 切分数（grid.z）；大于 1 时每个切片写一个 FP32 部分和平面",
+    "batched": "是否 batched：grid.z 为 batch，A 为 [M, B, K]；需 MX 缩放且 split_k 为 1",
+    "preload_ks": "batched mx128 时一次预载进 LDS 面板的 K/128 scale 个数（0 表示关闭）",
+    "batch": "batch 数（运行时，batched 时为 grid.z）",
+    "a_preshuffle": "A 是否为 shuffle_mxfp8fp4_a 的行对洗牌布局（仅 2-D）",
+    "a_scale_preshuffled": "mx32 的 A scale 是否为 32×4 预洗牌布局",
+    "b_scale_32x32": "mx32 的 B scale 是否为原始 32×32 块布局 [N/32, K/32]",
+    "k_tail": "允许 K 不是 tile_k 的倍数（须为 32 的倍数）：最后一个 tile 由 TDM 越界清零补齐",
+    "arg_scale_out": "融合量化时输出的 e8m0 scale 指针 [M, (B·N)/32]；默认为空指针占位",
+    "fuse_quant_out": "是否在 epilogue 融合 group-32 MXFP8 量化（输出 e4m3 + e8m0）"
+   }
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8": {
+   "summary": "一个 WG 计算 C 的一个 [tile_m, tile_n] 块（split-K 时只算第 bid_z 个 K 切片）：wave 0..3 发 TDM 把 A、B 及 scale 搬进 num_buffers 个 LDS stage，m_warp×n_warp 个 wave 各用 16×16×128 fp8 WMMA（或 WMMAScale）累加自己的 warp tile，最后把累加器经 LDS 用 TDM 存出，或在 epilogue 融合 MXFP8 量化。",
+   "params": {
+    "arg_c": "输出指针（同启动器的 arg_c）",
+    "arg_a": "A 的 fp8 全局指针",
+    "arg_b": "预洗牌 B 的 fp8 全局指针",
+    "arg_scale_a": "A 的 scale 指针（PTPC 为 f32，MX 为 e8m0）",
+    "arg_scale_b": "B 的 scale 指针（PTPC 为 f32，MX 为 e8m0）",
+    "i32_stride_ascale_k": "A scale 行步长（见启动器 stride_ascale_k）",
+    "i32_lda": "A 行步长（字节）",
+    "arg_scale_out_k": "融合量化时的 e8m0 输出 scale 指针，否则传入 arg_c 占位"
+   },
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8._bidx": {
+   "summary": "把 LDS 指针转成 64 位整数字节地址，作为 ds 读写的基址。",
+   "params": {
+    "p": "LDS 指针"
+   },
+   "ret": "fx.Int64：LDS 字节地址",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8._buf_ptr": {
+   "summary": "第 s 个 stage 的 LDS 起点 base_ptr + s·PITCH。",
+   "params": {
+    "s": "stage 序号（0..num_buffers−1）"
+   },
+   "ret": "LDS 指针",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8._gv": {
+   "summary": "在全局指针 base 偏移 off 处建立布局为 (shape, stride) 的 tensor 视图，作为 TDM 的全局源或目的。",
+   "params": {
+    "off": "元素偏移（64 位）",
+    "shape": "视图形状（行数常为有效行数，供越界裁剪）",
+    "stride": "各维步长（元素）"
+   },
+   "ret": "fx.Tensor：全局视图",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8._lv": {
+   "summary": "在 LDS 指针上建立布局为 (shape, stride) 的 tensor 视图。",
+   "params": {
+    "stride": "各维步长（元素）"
+   },
+   "ret": "fx.Tensor：LDS 视图",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8._tdm1": {
+   "summary": "为一个 scale 张量建单 wave（num_warps=1）的 2-D TDM 加载 atom：LDS 行宽 lds_row，写入多播掩码，并按 tile 切出沿 K 编号的 rest 坐标；全局视图覆盖整段 K，越界部分由 boundary_check 填零。",
+   "params": {
+    "gt": "覆盖整段 K 的全局 scale 视图",
+    "tile": "每次 TDM 的 tile 形状",
+    "lds_row": "LDS 中一行的字节数",
+    "mask": "MCAST workgroup_mask（0 表示不多播）",
+    "k_outer": "True 时 K 是外轴（mx128 非 m-major 的 A scale），rest 坐标取自外轴"
+   },
+   "ret": "(atom, blk)：TDM atom 与按 K tile 索引的坐标块",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8._tcopy": {
+   "summary": "由 wave w 发一次 TDM：tdm_partition 切出全局源和 LDS 目的，只有 wave == w 时执行 fx.copy，把第 kt_i32 个 K tile 搬到 LDS 的 ptr。",
+   "params": {
+    "w": "负责发射的 wave 号",
+    "atom": "TDM 加载 atom",
+    "blk": "按 K tile 划分的全局坐标块",
+    "ptr": "目标 LDS 指针（stage 起点加操作数偏移）",
+    "tile": "tile 形状",
+    "box_stride": "LDS 盒子的步长（含行填充）",
+    "stage": "此操作数在一个 stage 中占的字节数（LDS 视图第二维步长）",
+    "kt_i32": "全局 K tile 序号（已含 split-K 基）"
+   },
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8.issue": {
+   "summary": "向 stage s 发出第 kt 个 K tile 的全部 TDM：wave 0 发 A，wave 1 发 B，MX 模式且未预载时 wave 2/3 发 A/B 的 scale；split-K 时 K tile 号加上 kt_base。",
+   "params": {
+    "s": "目标 stage",
+    "kt": "本切片内的 K tile 序号"
+   }
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8.preload_scales": {
+   "summary": "batched mx128 的 scale 预载：把前 preload_ks 个 K/128 的 A/B scale 一次搬进 stage 环之后的 LDS 面板，然后 s_wait_tensorcnt(0) 并做 workgroup barrier。",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8._scale_buf": {
+   "summary": "返回读 mx128 scale 用的 LDS 位置：未预载时就是当前 stage，预载时是面板中第 cur_kt 个 K tile 的起点。",
+   "params": {
+    "pbuf": "当前 stage 的 LDS 指针",
+    "cur_kt": "当前 K tile 序号"
+   },
+   "ret": "LDS 指针",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8.load_a": {
+   "summary": "从 LDS 读一个 16 行 × 128 字节的 A 片段：lane 取第 lane16 行、K 字节 kgrp·16 + 32j（j=0..3），四次 ds_load_b128 拼成 16 个 i32；A 预洗牌时按行对布局寻址并跨过填充。",
+   "params": {
+    "wm": "warp tile 内第几个 16 行块",
+    "ks": "K tile 内第几个 128 宽 K 步"
+   },
+   "ret": "Vector[16×i32]：64 个 fp8",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8.load_b": {
+   "summary": "从预洗牌 B 读一个 16 列 × 128 K 的片段：组内偏移 ks·2048 + kgrp·256 + lane16·16，四次 ds_load_b128（相距 512 B）拼成 16 个 i32。",
+   "params": {
+    "wn": "warp tile 内第几个 16 列块"
+   },
+   "ret": "Vector[16×i32]：64 个 fp8",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8._bcast_byte": {
+   "summary": "用 v_perm_b32 把一个 e8m0 字节复制到 i32 的四个字节，让 WMMAScale 的 4 个 K/32 scale 槽都用同一个 1×128 scale。",
+   "params": {
+    "byte": "e8m0 scale 字节"
+   },
+   "ret": "fx.Int32：广播后的 scale 字",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8.load_sa": {
+   "summary": "取本 lane 的 A scale：mx128 读一个字节再广播；mx32 读一个 i32（4 个 K/32 scale），sa_opsel 时一个字的高低 16 lane 分别服务两个 16 行块，A scale 预洗牌时按 32×4 字布局寻址。",
+   "params": {
+    "buf": "stage 的 LDS 字节基址（mx32 用）",
+    "sbuf": "scale 所在 LDS 指针（mx128 用，预载时指向面板）",
+    "wm": "16 行块序号（sa_opsel 时为 32 行对序号）"
+   },
+   "ret": "fx.Int32：scale 字",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8.load_sb": {
+   "summary": "取本 lane 的 B scale：mx32 读 n32k4 洗牌或 32×32 块布局中的 i32 字；mx128 读本列所在 128 列块的字节再广播。",
+   "params": {
+    "sbuf": "scale 所在 LDS 指针"
+   },
+   "ret": "fx.Int32：scale 字",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8._rmem": {
+   "summary": "建一个 n 个 i32 的寄存器 tensor 并存入 v，把从 LDS 读出的片段固定在 VGPR 中。",
+   "params": {
+    "n": "i32 元素个数"
+   },
+   "ret": "寄存器 tensor",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8._mma": {
+   "summary": "对累加器 c_frags[idx] 发一条 WMMA：MX 模式用 WMMAScale（B 片段 wt 作 A 操作数，scale_a 传 B scale、scale_b 传 A scale，按 wm 奇偶选 opsel 变体），PTPC 用普通 fp8 WMMA。",
+   "params": {
+    "idx": "累加器下标 wm·wmma_n_rep + wn",
+    "wm": "16 行块序号",
+    "sa_k": "A scale 字（PTPC 为 None）",
+    "sb_k": "B scale 字（PTPC 为 None）"
+   },
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8._mma_rows": {
+   "summary": "对 wm_list 中每个 16 行块遍历全部 16 列块发 WMMA，奇数行块反向遍历 N（蛇形）。",
+   "params": {
+    "wm_list": "要计算的 16 行块序号列表",
+    "act": "与 wm_list 对应的 A 片段",
+    "wt": "全部 B 片段",
+    "sa_k": "A scale 列表",
+    "sb_k": "B scale 列表"
+   },
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8._load_state": {
+   "summary": "读一个 K 步所需的全部 B 片段，MX 模式下再读 B、A scale。",
+   "ret": "(wt, sb_k, sa_k)；PTPC 时后两项为 None",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8._kstep": {
+   "summary": "行调度的一个 K 步：读前半与后半 A 行块，等前半到位后发前半 WMMA，可在中间插入下一 tile 的 TDM 预取，等全部到位后发后半 WMMA，最后读下一 K 步的 B 与 scale。",
+   "params": {
+    "state": "本 K 步已读好的 (wt, sb_k, sa_k)",
+    "nxt_ks": "下一 K 步序号，None 表示 tile 末",
+    "prefetch_kt": "要在本步发射的预取 K tile（None 不发）"
+   },
+   "ret": "下一 K 步的 state，tile 末为 None"
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8.compute_ktile_row": {
+   "summary": "行调度计算一个 K tile：逐 K 步调用 _kstep，预取只在第 0 步发出；末尾用 sched_dsrd / sched_mfma 向调度器描述 DS 读与 WMMA 的交错。",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8._emit_block": {
+   "summary": "对一个象限（a_frags × b_frags）的所有块发 WMMA。",
+   "params": {
+    "wm0": "象限起始 16 行块",
+    "wn0": "象限起始 16 列块",
+    "a_frags": "象限的 A 片段",
+    "b_frags": "象限的 B 片段",
+    "sa_k": "A scale 列表",
+    "sb_k": "B scale 列表"
+   },
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8._load_b_half": {
+   "summary": "读 HALF_N 个 B 片段（左半或右半）到寄存器。",
+   "params": {
+    "wn0": "起始 16 列块"
+   },
+   "ret": "list[寄存器 tensor]",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8._load_scales": {
+   "summary": "MX 模式读本 K 步全部 B、A scale。",
+   "ret": "(sb_k, sa_k)，PTPC 时为 (None, None)",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8.compute_ktile_quad": {
+   "summary": "象限调度计算一个 K tile：每个 K 步按 TL、BL、TR、BR 发 WMMA，象限之间读下一象限的 A/B 片段和下一 K 步的左半 B，MX 模式用精确的 s_wait_dscnt 只等需要的读；下一 tile 的 TDM 预取插在 TL 或 BL 之后。",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8.compute_ktile": {
+   "summary": "按 use_quadrant 选择象限调度或行调度计算一个 K tile。",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8.issue_ptpc_scale_loads": {
+   "summary": "PTPC：用 buffer load 预取本 lane 需要的 A 行 scale（每 16 行块一个 f32）和 B 列 scale（每 16 列块 8 个 f32，两次 128 位读）。",
+   "ret": "(sa_r, sb_r)：寄存器 tensor 列表",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8.issue_ptpc_scale_loads._issue": {
+   "summary": "从按 lay 分块的 buffer 视图取第 tile_idx 块到新的寄存器 tensor。",
+   "params": {
+    "atom": "buffer 拷贝 atom（32 位或 128 位）",
+    "tiles": "logical_divide 后的 scale buffer 视图",
+    "lay": "每块的布局（1 个或 4 个 f32）",
+    "tile_idx": "块序号（A 为行号，B 为 4 列组号）"
+   },
+   "ret": "寄存器 tensor（f32）",
+   "helper": true
+  },
+  "launch_gemm_a8w8.kernel_gemm_a8w8.epilogue_apply_ptpc_scale": {
+   "summary": "PTPC epilogue：每个累加器（行 lane16 的 8 个连续列）乘该行的 A scale 和这 8 列的 B scale。",
+   "params": {
+    "scale_regs": "issue_ptpc_scale_loads 返回的 (sa_r, sb_r)"
+   },
+   "ret": "list[Vector[8×f32]]：缩放后的累加值",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 33,
+   "needle": "_TDM_MAX_PAD_INTERVAL_BYTES = 1024",
+   "title": "填充间隔上限",
+   "body": "TDM 描述符用 3 位编码 log2(间隔/4)−1，1 字节元素的填充间隔最多 1024 B；更长的 A 行由 A_PAD_SPLIT 拆成几段，每段后各补 16 B。"
+  },
+  {
+   "line": 38,
+   "needle": "_NULL_SCALE_PTR = flyc.from_c_void_p(fx.Uint8, 0)",
+   "title": "AOT 占位指针",
+   "body": "None 不是 JitArgument，AOT 无法据此生成缓存签名；不融合量化时用这个空指针作默认值，kernel 实际收到 arg_c 且从不读它。"
+  },
+  {
+   "line": 158,
+   "needle": "sa_opsel = mx32 and not a_scale_preshuffled and wmma_m_rep % 2 == 0",
+   "title": "scale 半边复用",
+   "body": "mx32 行主序 A scale 时，一个 VGPR 的 32 个 lane 装 32 行的 scale 字：lane 0-15 给偶数 16 行块，16-31 给奇数块，WMMAScale 的 opsel 选半边，A scale 读取次数减半。"
+  },
+  {
+   "line": 282,
+   "needle": "wave = rocdl.readfirstlane(T.i32, tid // WAVE)",
+   "title": "wave 号标量化",
+   "body": "readfirstlane 让 wave 号成为 SGPR 中的统一值，后面 wave == w 的 TDM 发射判断都是标量分支。"
+  },
+  {
+   "line": 410,
+   "needle": "W_SA, W_SB = 2 % num_waves, 3 % num_waves",
+   "title": "TDM 发射分工",
+   "body": "A 由 wave 0、B 由 wave 1、两个 scale 由 wave 2/3 发出（wave 少于 4 个时取模复用）；每条 TDM 都是 num_warps=1 的单 wave 拷贝。"
+  },
+  {
+   "line": 589,
+   "needle": "STAGE_A + nbl * B_LDS_ROW + ks * 2048 + kgrp * 256 + lane16 * 16",
+   "title": "预洗牌 B 寻址",
+   "body": "B 以 16 行为一组、K 方向每 16 字节一块交错存放：lane16 选组内行，kgrp 选 16 字节半块，ks·2048 跳过 128 个 K，j·512 是下一个 32 K；每 lane 得到 64 个 fp8。"
+  },
+  {
+   "line": 598,
+   "needle": "return fx.Int32(rocdl.perm_b32(w, w, 0))",
+   "title": "字节广播",
+   "body": "v_perm_b32 选择子 0 把最低字节复制到四个字节：一个 1×128（或 128×128）的 e8m0 scale 同时填满 WMMAScale 的 4 个 K/32 槽。"
+  },
+  {
+   "line": 716,
+   "needle": "wn = (wmma_n_rep - 1 - wn_raw) if (wm % 2 == 1) else wn_raw",
+   "title": "蛇形遍历",
+   "body": "奇数行块反向遍历 N，行交界处相邻两条 WMMA 使用同一个 B 片段。"
+  },
+  {
+   "line": 981,
+   "needle": "flush_lds_store(fx.Int32(_bidx(base_ptr)) + fx.Int32(wave) * 4)",
+   "title": "TDM 前刷 LDS",
+   "body": "每个 wave 让 5 个 lane 以 256 B 步长各写一次私有 dword（同一 bank 冲突）再读一次并等 dscnt(0)，作为把 LDS 交给 TDM 存储前的修补（gemm_common 注明这是未确认的硬件假设）。"
+  },
+  {
+   "line": 1057,
+   "needle": "scale_f32 = (fx.Int32(e8)",
+   "title": "e8m0 转 f32",
+   "body": "e8m0 字节左移 23 位正好落在 f32 的指数域，得到 2^(e−127)，作为 v_cvt_scalef32_pk8 的 scale 参数。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    166,
+    213
+   ],
+   "title": "每个 stage 的 LDS 布局",
+   "html": "<p>一个 stage 依次放 <code>A</code>（<code>A_LDS_ROWS</code> 行，每行 <code>A_TDM_ROW</code> 字节，每 <code>A_PAD_INTERVAL</code> 字节后补 16 B）、预洗牌 <code>B</code>（<code>tile_n/16</code> 组 × <code>tile_k·16</code> 字节），再放 A/B 的 scale；stage 间距 <code>PITCH</code> 取整到 1 KiB。</p><p>mx128 的 B scale 每 128 列一行（<code>N_BLOCKS</code>；tile_n 与 128 不对齐时按最坏跨块数算）；预载模式把 scale 放在 stage 环之后的面板（<code>PANEL_OFF</code>）。</p>"
+  },
+  {
+   "lines": [
+    566,
+    595
+   ],
+   "title": "LDS → VGPR 片段",
+   "html": "<p>A 片段：lane 取第 <code>lane16</code> 行、K 字节 <code>kgrp·16 + 32j</code>（j=0..3），四次 <code>ds_load_b128</code> 拼成 16 个 i32（64 个 fp8），即 16×16×128 WMMA 的一个操作数。B 片段同样四次读，但地址按预洗牌组布局（相距 512 B）。</p><p><code>a_preshuffle</code> 时 A 为行对布局，<code>a_pair_base</code> 预先算好 lane 的行对与半块，K 步跨过填充间隔时额外加 16 B。</p>"
+  },
+  {
+   "lines": [
+    827,
+    870
+   ],
+   "title": "象限调度的一个 K tile",
+   "html": "<p>每个 K 步按 TL（上 A × 左 B）、BL、TR、BR 的顺序发 WMMA：TL 前读上半 A，TL 后读下半 A 与右半 B，BL 后读下一 K 步的左半 B 与 scale，每个象限计算时下一象限的数据正在路上。</p><p>MX 模式的 <code>s_wait_dscnt</code> 计数恰好留出后发的读；第 0 个 K 步把下一 tile 的 TDM 预取插在 TL 之后（PTPC 且 K_WS≥2）或 BL 之后，两侧用 <code>sched_barrier</code> 固定位置。</p>"
+  },
+  {
+   "lines": [
+    937,
+    966
+   ],
+   "title": "K 循环：序言、稳态、排空",
+   "html": "<p>序言：可选预载 scale 面板，cluster 模式先做一次 cluster barrier，再发前 <code>num_buffers−1</code> 个 tile。稳态：每个 tile 先 <code>pipeline_fence(num_buffers−2)</code>（s_wait_tensorcnt + barrier：本 slot 数据已到，上一轮读完的 slot 可以重填），计算中发出 <code>kt+num_buffers−1</code> 的预取；cluster 模式每 num_buffers 个 tile 再做一次 cluster barrier。</p><p>排空：剩余 tile 的 fence 允许数逐个递减，PTPC 在最后一个 tile 前发 f32 scale 的 buffer load；最后 <code>pipeline_fence(0, use_cluster)</code> 之后才复用 LDS 做 epilogue。</p>"
+  },
+  {
+   "lines": [
+    1037,
+    1078
+   ],
+   "title": "融合 MXFP8 量化",
+   "html": "<p>C tile 已以 bf16 存在 LDS。每个线程负责若干个 32 列组（<code>GPT</code> 轮）：读 32 个值求 amax（下限 1e-10），<code>emit_mx_e8m0_scale</code> 向上取整得到 e8m0，左移 23 位成 f32 scale，再四次 <code>v_cvt_scalef32_pk8</code> 把 8 个 f32 转成 8 个 e4m3 字节写到 arg_c，最后写一个 e8m0 字节到 scale 输出。</p><p>tile_n 是 32 的倍数，组不跨 tile，也就不需要跨 lane 归约。</p>"
+  }
+ ],
+ "vars": {
+  "tile_k": [
+   "Constexpr[int]",
+   "",
+   "一个 K tile 的长度（fp8 元素数 = 字节数），128 的倍数"
+  ],
+  "K_WS": [
+   "Constexpr[int]",
+   "",
+   "一个 K tile 内的 WMMA K 步数 tile_k/128"
+  ],
+  "warp_tile_m": [
+   "Constexpr[int]",
+   "",
+   "每个 wave 负责的行数 tile_m/m_warp"
+  ],
+  "wmma_m_rep": [
+   "Constexpr[int]",
+   "",
+   "wave 内 M 方向的 16 行块数"
+  ],
+  "wmma_n_rep": [
+   "Constexpr[int]",
+   "",
+   "wave 内 N 方向的 16 列块数"
+  ],
+  "n_acc": [
+   "Constexpr[int]",
+   "",
+   "每个 wave 的累加器个数 wmma_m_rep×wmma_n_rep"
+  ],
+  "A_PAIR": [
+   "Constexpr[int]",
+   "",
+   "A 预洗牌时为 2（两行交错成一个 LDS 行），否则 1"
+  ],
+  "A_PAD_SPLIT": [
+   "Constexpr[int]",
+   "",
+   "A 的 LDS 行分几段填充（每段 ≤1024 B 后补 16 B）"
+  ],
+  "A_LDS_ROW": [
+   "Constexpr[int]",
+   "",
+   "A 在 LDS 中一行的字节数（含填充）"
+  ],
+  "B_LDS_ROW": [
+   "Constexpr[int]",
+   "",
+   "预洗牌 B 一个 16 行组在 LDS 中的字节数 tile_k·16"
+  ],
+  "STAGE_A": [
+   "Constexpr[int]",
+   "",
+   "一个 stage 中 A 区的字节数（16 对齐）"
+  ],
+  "STAGE_B": [
+   "Constexpr[int]",
+   "",
+   "一个 stage 中 B 区的字节数"
+  ],
+  "SA_SHAPE": [
+   "tuple",
+   "",
+   "每个 stage A scale 的 TDM tile 形状（随 mx32 / mx128 / 预洗牌而变）"
+  ],
+  "SB_SHAPE": [
+   "tuple",
+   "",
+   "每个 stage B scale 的 TDM tile 形状"
+  ],
+  "N_BLOCKS": [
+   "Constexpr[int]",
+   "",
+   "mx128 时一个 N tile 覆盖的 128 列 scale 块数"
+  ],
+  "PITCH": [
+   "Constexpr[int]",
+   "",
+   "相邻 stage 的字节间距（1 KiB 对齐）"
+  ],
+  "ARENA_B": [
+   "Constexpr[int]",
+   "",
+   "动态 LDS 总字节数：stage 环（+面板）与 flush 区 + C 暂存两者取大"
+  ],
+  "C_OFF": [
+   "Constexpr[int]",
+   "",
+   "C 暂存在 arena 中的偏移（放在尾部）"
+  ],
+  "C_LDS_ROW": [
+   "Constexpr[int]",
+   "",
+   "C 暂存一行的元素数 tile_n+8（tile_n ≥ 128 时补 8）"
+  ],
+  "use_quadrant": [
+   "Constexpr[bool]",
+   "",
+   "M、N 块数都是偶数且累加器 ≥ 8 时用象限调度"
+  ],
+  "sa_opsel": [
+   "Constexpr[bool]",
+   "",
+   "mx32 行主序 A scale：一个 VGPR 的两半 lane 服务两个 16 行块"
+  ],
+  "mx32": [
+   "Constexpr[bool]",
+   "",
+   "MXFP8 1×32 e8m0 缩放"
+  ],
+  "mx128": [
+   "Constexpr[bool]",
+   "",
+   "MXFP8 1×128（A）/ 128×128（B）缩放"
+  ],
+  "K_TILES": [
+   "fx.Int32",
+   "",
+   "本 WG 要处理的 K tile 数（k_tail 时向上取整）"
+  ],
+  "kt_base": [
+   "fx.Int64",
+   "",
+   "split-K 切片的起始 K tile = bid_z·K_TILES"
+  ],
+  "wave": [
+   "fx.Int32（SGPR）",
+   "",
+   "wave 号 tid/32，经 readfirstlane 统一"
+  ],
+  "lane16": [
+   "fx.Int32",
+   "",
+   "lane % 16：片段中的行（A）或列（B），也是累加器的行"
+  ],
+  "kgrp": [
+   "fx.Int32",
+   "",
+   "lane // 16：选择 K 方向的 16 字节半块，也是累加器的 8 列半块"
+  ],
+  "wave_m": [
+   "fx.Int32",
+   "",
+   "wave 的 M 方向序号"
+  ],
+  "wave_n": [
+   "fx.Int32",
+   "",
+   "wave 的 N 方向序号"
+  ],
+  "a_mask": [
+   "fx.Int32",
+   "",
+   "A 及其 scale 的 TDM 多播掩码（同一 M 行的 cluster 成员）"
+  ],
+  "b_mask": [
+   "fx.Int32",
+   "",
+   "B 及其 scale 的多播掩码（同一 N 列的成员）"
+  ],
+  "mn_oob": [
+   "fx.Int32",
+   "",
+   "本 tile 的有效行数 M − blk_m，作 TDM 越界界限"
+  ],
+  "base_ptr": [
+   "LDS 指针",
+   "",
+   "动态 LDS arena 起点"
+  ],
+  "atomA": [
+   "TDM atom",
+   "",
+   "A 的 TDM 加载 atom（带 workgroup_mask）"
+  ],
+  "blkA": [
+   "坐标块",
+   "",
+   "A 按 K tile 划分的全局坐标"
+  ],
+  "c_frags": [
+   "list[寄存器 tensor]",
+   "[n_acc][8×f32]",
+   "WMMA 累加器",
+   "wmma_c_swap"
+  ],
+  "n_steady": [
+   "fx.Int32",
+   "",
+   "稳态循环次数 K_TILES − (num_buffers−1)"
+  ],
+  "_BS_DS": [
+   "Constexpr[int]",
+   "",
+   "读一个 K 步的 B 片段与 scale 所需的 DS 指令数（等待计数用）"
+  ],
+  "QUAD_PREFETCH_EARLY": [
+   "Constexpr[bool]",
+   "",
+   "PTPC 且 K_WS ≥ 2 时把预取 TDM 提前到 TL 象限之后"
+  ]
+ }
+}

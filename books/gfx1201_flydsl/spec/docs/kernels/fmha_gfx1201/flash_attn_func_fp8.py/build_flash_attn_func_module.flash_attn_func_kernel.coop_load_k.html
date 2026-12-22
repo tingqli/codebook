@@ -1,0 +1,1 @@
+<p>每线程一条 16 B 的 V# 读，以 4 个打包 dword 写进 LDS（行跨度 (D + 4) / 4 个 dword）；GEMM1 用一条 64 位 LDS 读取 2 个 dword 的 A 片段。</p>

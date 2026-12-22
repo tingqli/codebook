@@ -1,0 +1,3 @@
+<p>一个 stage 的 4 对 MFMA：每对 = 1 个 M slice × 2 个 N slice × 4 个 K step = 8 条 MFMA，写进 <code>partial</code> 的两个槽（相邻两对交替使用槽 0-1 / 2-3）。
+每条 MFMA 之后退休上一对 partial 的一个元素（8 条 MFMA 正好退休 8 个元素），<code>_sched_fence</code> 固定「MFMA → FMA」顺序，使 FMA 读的 partial 有两条 MFMA 的延迟掩护。
+每对的第一条 MFMA 时取这一 M slice 的 A scale 存进 <code>partial_scale</code>。</p>

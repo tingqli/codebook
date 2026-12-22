@@ -1,0 +1,266 @@
+{
+ "mod_doc": "DeepSeek V4.1 Engram 的几何：tokenizer 归一化压缩表，以及每层 24 个全局不重复素数子表的大小、偏移与乘子。",
+ "func_docs": {
+  "build_compressed_token_map": {
+   "summary": "为每个原始 token id 建压缩 id：解码成文本后依次做 NFKC、NFD、去重音、小写、空白折叠为一个空格、去首尾空白（纯空白 token 保留为一个空格），归一化结果相同的 token 共享一个压缩 id。解码含 U+FFFD（不完整 UTF-8 字节片）的 token 改用原始拼写，归一化后为空串时回退原文，免得它们挤到同一个 id。",
+   "params": {
+    "tokenizer": [
+     "transformers 分词器",
+     "需要 backend_tokenizer 与 len()"
+    ]
+   },
+   "ret": "tuple[list[int], int]：原始 id → 压缩 id 的列表，以及压缩词表大小",
+   "helper": true
+  },
+  "Geometry": {
+   "summary": "只在主机上的不可变哈希几何：每层 24 个素数（子表大小）、24 个累计偏移、4 个乘子、每层总行数，以及压缩词表大小。准备期把本层那一组拷成设备上的 int64 张量。",
+   "params": {
+    "layer_ids": [
+     "tuple[int, ...]",
+     "Engram 所在层号"
+    ],
+    "primes": [
+     "tuple[tuple[int, ...], ...]",
+     "每层 24 个子表大小"
+    ],
+    "offsets": [
+     "tuple[tuple[int, ...], ...]",
+     "每层 24 个子表起始行"
+    ],
+    "multipliers": [
+     "tuple[tuple[int, ...], ...]",
+     "每层 4 个奇数乘子"
+    ],
+    "num_embeddings": [
+     "tuple[int, ...]",
+     "每层总行数"
+    ],
+    "compressed_vocab_size": [
+     "int",
+     "压缩词表大小"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "build_geometry": {
+   "summary": "为每层生成 3 阶 × 8 头 = 24 张子表：每阶从 base_table_size 往上找素数并跳过全局已用过的，所以一层是 24 个连续素数，下一层接着往上；累计偏移把 24 张子表拼成本层一张大表；乘子由每层固定种子 PCG64(10007×层号) 生成奇数，上界保证压缩 id × 乘子不溢出 int64。默认参数下第 1 层为 16,000,057–16,000,463 共 384,006,168 行，第 14 层为 16,000,477–16,000,889 共 384,016,682 行，与配置的两张表一致。",
+   "params": {
+    "layer_ids": [
+     "Iterable[int]",
+     "Engram 层号，默认 (1, 14)"
+    ],
+    "base_table_size": [
+     "int",
+     "素数搜索起点，默认 16,000,000"
+    ],
+    "compressed_vocab_size": [
+     "int",
+     "压缩词表大小，默认 99,092"
+    ]
+   },
+   "ret": "Geometry"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 15,
+   "needle": "sentinel = ",
+   "title": "占位字符",
+   "body": "用私用区字符暂存纯空白 token 的单个空格，避免被 Strip 去掉。"
+  },
+  {
+   "line": 18,
+   "needle": "normalizers.Lowercase()",
+   "title": "小写+空白",
+   "body": "连续空白（空格、制表、回车、换行）折叠为一个空格。"
+  },
+  {
+   "line": 27,
+   "needle": "backend.id_to_token(token_id)",
+   "title": "坏 UTF-8",
+   "body": "解码出 U+FFFD 的字节片 token 用原始拼写做键，彼此不合并。"
+  },
+  {
+   "line": 28,
+   "needle": "normalizer.normalize_str(text) or text",
+   "title": "空串回退",
+   "body": "归一化后为空时用原文，不让这些 token 都挤进空串。"
+  },
+  {
+   "line": 57,
+   "needle": "bound = max(1,",
+   "title": "乘子上界",
+   "body": "(2^63-1)//压缩词表//2，奇数乘子 ×压缩 id 不溢出 int64。"
+  },
+  {
+   "line": 64,
+   "needle": "while current in seen or not is_prime_64(current)",
+   "title": "全局不复用",
+   "body": "已用素数跳过，第 14 层的 24 个素数接在第 1 层之后。"
+  },
+  {
+   "line": 72,
+   "needle": "if total * 256 > (1 << 63) - 1",
+   "title": "int64 字节偏移",
+   "body": "整层字节偏移必须能用有符号 int64 表示。"
+  },
+  {
+   "line": 74,
+   "needle": "np.random.PCG64(10007 * layer)",
+   "title": "固定种子",
+   "body": "乘子由层号决定，与 checkpoint 训练时一致才查得到正确行。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    16,
+    21
+   ],
+   "title": "归一化流水线",
+   "html": "<p>NFKC 兼容分解再组合，NFD 拆出重音并由 <code>StripAccents</code> 去掉，然后小写、空白折叠。纯空白 token 折叠后是单个空格：先换成 <code>sentinel</code>，<code>Strip</code> 之后再换回空格，因此它们统一映射到 \" \" 而不是空串。</p>"
+  },
+  {
+   "lines": [
+    25,
+    32
+   ],
+   "title": "建压缩表",
+   "html": "<p>按原始 id 顺序遍历，<code>keys</code> 记录每个归一化键第一次出现时分配的压缩 id，<code>lookup[i]</code> 是 id i 的压缩 id。压缩 id 是稠密的 0..len(keys)-1，vLLM 要求它等于配置里的压缩词表大小。</p>"
+  },
+  {
+   "lines": [
+    58,
+    67
+   ],
+   "title": "找 24 个素数",
+   "html": "<p>每层 3 阶，每阶都把游标重置到 <code>base_table_size-1</code>，然后找 8 个素数；<code>seen</code> 跨阶跨层记录已用素数，所以实际结果是从 16,000,000 往上的连续素数：第 1 层 16,000,057–16,000,463，第 14 层 16,000,477–16,000,889。</p>"
+  },
+  {
+   "lines": [
+    68,
+    79
+   ],
+   "title": "偏移与乘子",
+   "html": "<p>24 张子表首尾相接，<code>cumulative</code> 是各自起始行，<code>total</code> 是本层总行数（第 1 层 384,006,168，第 14 层 384,016,682；每行 264 B 时两层合计 188.83 GiB）。乘子由每层固定种子生成 4 个奇数，一个 lag 一个。</p>"
+  }
+ ],
+ "vars": {
+  "sentinel": [
+   "str",
+   "1 字符",
+   "私用区字符 U+E000，暂替纯空白 token 的单个空格"
+  ],
+  "normalizer": [
+   "tokenizers.normalizers.Sequence",
+   "—",
+   "NFKC→NFD→去重音→小写→空白折叠→strip"
+  ],
+  "backend": [
+   "tokenizers.Tokenizer",
+   "—",
+   "分词器的 Rust 后端，按原始字节解码"
+  ],
+  "text": [
+   "str",
+   "—",
+   "单个 token 解码出的文本"
+  ],
+  "key": [
+   "str",
+   "—",
+   "归一化键；坏 UTF-8 时为原始拼写"
+  ],
+  "keys": [
+   "dict[str, int]",
+   "—",
+   "归一化键 → 压缩 id（首见顺序）"
+  ],
+  "lookup": [
+   "list[int]",
+   "[len(tokenizer)]",
+   "原始 id → 压缩 id"
+  ],
+  "layer_ids": [
+   "tuple[int, ...]",
+   "层号",
+   "Engram 所在层，默认 (1, 14)"
+  ],
+  "base_table_size": [
+   "int",
+   "行",
+   "素数搜索起点 16,000,000"
+  ],
+  "compressed_vocab_size": [
+   "int",
+   "id",
+   "压缩词表大小，默认 99,092"
+  ],
+  "seen": [
+   "set[int]",
+   "—",
+   "已用素数，跨层全局不复用"
+  ],
+  "bound": [
+   "int",
+   "—",
+   "乘子随机上界，保证 id×乘子 < 2^63"
+  ],
+  "sizes": [
+   "list[int]",
+   "[24]",
+   "本层 24 个子表大小（素数）"
+  ],
+  "current": [
+   "int",
+   "—",
+   "素数搜索游标"
+  ],
+  "cumulative": [
+   "list[int]",
+   "[24]",
+   "各子表起始行"
+  ],
+  "total": [
+   "int",
+   "行",
+   "本层总行数"
+  ],
+  "rng": [
+   "np.random.Generator",
+   "—",
+   "PCG64(10007×层号) 固定种子"
+  ],
+  "values": [
+   "np.ndarray int64",
+   "[4]",
+   "本层 4 个奇数乘子"
+  ],
+  "primes": [
+   "tuple",
+   "[层][24]",
+   "各层子表大小"
+  ],
+  "offsets": [
+   "tuple",
+   "[层][24]",
+   "各层子表起始行"
+  ],
+  "multipliers": [
+   "tuple",
+   "[层][4]",
+   "各层乘子"
+  ],
+  "num_embeddings": [
+   "tuple[int, ...]",
+   "行",
+   "各层总行数"
+  ],
+  "totals": [
+   "list[int]",
+   "行",
+   "各层总行数（构造中）"
+  ]
+ }
+}

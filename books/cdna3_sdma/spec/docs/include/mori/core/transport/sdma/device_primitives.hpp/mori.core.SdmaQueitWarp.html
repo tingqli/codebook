@@ -1,0 +1,1 @@
+<p>等一个对端的全部队列完成：lane ℓ（或单线程版里循环的第 ℓ 次）调用 <a class="line-jump" data-jump="include/mori/core/transport/sdma/anvil_device.hpp::anvil::waitForSignal">waitForSignal</a>，自旋到 Σ[ℓ] = Ē[ℓ]。因为每条队列的 ATOMIC 都排在它的 COPY 之后，计数到达期望值就说明这条队列上此前发出的拷贝全部完成。函数名沿用源码的拼写（Queit）。</p>

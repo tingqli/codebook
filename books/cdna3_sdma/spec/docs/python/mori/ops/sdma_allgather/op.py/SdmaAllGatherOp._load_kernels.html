@@ -1,0 +1,1 @@
+<p>build_kernels 按 (rank, world, queue, block) 生成两个 kernel，名字里带上这些值——FlyDSL 的磁盘缓存不哈希 kernel 体，烘进去的常数必须体现在名字里。<code>flyc.compile</code> 直接得到特化后的可调用对象，省掉每次 @jit 分派（约 18 µs 主机时间）。</p><p>最后各用 live = 0 空跑一次：不碰任何对端、不推进 epoch，只让加载错误在构造时暴露。</p>

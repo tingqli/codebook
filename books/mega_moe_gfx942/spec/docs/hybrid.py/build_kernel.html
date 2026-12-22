@@ -1,0 +1,7 @@
+<p>hybrid 大核：每个 expert 满 256 行的部分（以及超过 <code>tail_min</code> 的尾块）作为 <b>large_M 任务</b>（两个 128 行 block 一个任务），其余作为 <b>main 任务</b>
+（最多 128 行，每 16 行一个变体），在 main 的 128 行 block 上同一个持久核里运行。prep 与 plan 写任务表（<a class="line-jump" data-jump="comm.py::hybrid_split">hybrid_split</a>），
+<code>mega_kernel(tasks=True)</code> 执行它。</p>
+<p>能混跑的关键：两类任务的 GEMM1 tile 数（I/128）和 GEMM2 tile 数（H/256）相同，所以在队列里配对与滞后的方式完全一样；两类任务共用 main 的 64 KiB LDS 结构。
+任务表项 <code>(e &lt;&lt; 20) | (首 block·2 + is_large)</code>，最低位分派：</p>
+<ul><li><code>gate / down</code>：<code>task &amp; 1</code> → large_M 的 GateUp / Down，否则 main 的 gemm1 / gemm2，<code>task &gt;&gt; 1</code> 是首 block。</li></ul>
+<p>large_M 任务的 A scale 要按 block 转置（<code>pRecvScaleT</code>），a2 scale 也另存一份 <code>[I/128, rows]</code>（<code>pA2ScaleT</code>）。</p>

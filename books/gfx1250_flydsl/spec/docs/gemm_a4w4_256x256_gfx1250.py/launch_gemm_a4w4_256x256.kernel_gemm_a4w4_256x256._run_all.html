@@ -1,0 +1,1 @@
+<p>运行时循环：每轮 4 个 stage（4 级环转一圈），每 8 轮一次 cluster 屏障；tail_mode 2 多两个补发 stage，最后 4 个 stage 排空。未调度的顺序版：每组 4 个 tile 全发出 → pipeline_fence(0) → 算 4 个 tile → cluster 屏障。</p>

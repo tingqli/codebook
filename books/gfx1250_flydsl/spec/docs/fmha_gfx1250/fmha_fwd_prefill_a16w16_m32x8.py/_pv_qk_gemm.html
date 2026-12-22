@@ -1,0 +1,1 @@
+<p>PV(u−1) 与 QK(u) 在一个函数里连着发：PV 共 d_tiles × (n_block / 32) 个片段，QK 共 (n_block / 16) × (qk 维 / 32) 个片段，每个片段对每个 q tile 发一条 16×16×32 WMMA。片段从 LDS 读进一个 24 项的 VGPR 环、最多 20 条在途，每个片段只等自己那条 <code>s_wait_dscnt</code>；V 的前 20 条读（环头）在上一拍就发了。整段 WMMA 在 s_setprio(2) 下发射。</p>

@@ -1,0 +1,1 @@
+<p>COUNT：keep 的 lane 对 LDS 计数 s_n[dest_pe] 原子加 1。RESERVE：tid 小于 npes 的线程各对一个 peer 的 off_tok_off 做一次系统域原子加，拿到这个 WG 在该 peer 上的连续槽段起点；同时把数目加进本地 dest_pe_ctr，留给最后的信号。远端原子从每个路由一次降到每 (WG, peer) 一次。</p>

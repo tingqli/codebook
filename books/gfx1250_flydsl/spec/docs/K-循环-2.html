@@ -1,0 +1,1 @@
+<p>流水版：序言把 nb 个槽都发满 → pipeline_fence(nb−1) → 读第 0 个 bank；稳态每个 tile 算完补发 kt + nb；最后 nb 个 tile 排空。非流水版（plain_tile）只提前 nb−1 个 tile。所有 owner wave 保持同样多的在途请求，K 很短时也一样，计数才对得上。</p>

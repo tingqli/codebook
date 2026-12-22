@@ -1,0 +1,18 @@
+<pre class="algo" title="small_M 内核主流程（每个 WG）">\State \Call{Reload}{}；$\v{sm.Lpeer}[r] \gets$ rank $r$ 的堆基址 \Comment{GEMM2 回传要用}
+\State \Call{ProduceIf}{} \Comment{前 $\v{sm.P}$ 个 WG 量化、发送本卡 token}
+\State \Call{WaitFlags}{$\v{sm.done}$, $\v{sm.ep} \cdot 64$}；\Call{Plan}{} \Comment{所有 rank 的 token 都已到；得出 m-tile 表}
+\State $\v{sm.u1}, \v{sm.u2} \gets \v{sm.tiles} \v{sm.NG},\ \v{sm.tiles} \v{sm.ND}$；$q \gets 0$ \Comment{8 个切片均分两类单元}
+\While{$q &lt; 8$} \Comment{先做本 XCD 的切片 $\v{sm.home}$，再去别的}
+\State $\v{sm.c} \gets (\v{sm.home} + q) \bmod 8$
+\State $\v{sm.b1} \gets \lfloor \v{sm.c}\,\v{sm.u1} / 8 \rfloor$，$\v{sm.n1} \gets \lfloor (\v{sm.c}+1)\v{sm.u1}/8 \rfloor - \v{sm.b1}$，$\v{sm.b2} \gets \lfloor \v{sm.c}\,\v{sm.u2}/8 \rfloor$
+\State $\v{sm.n} \gets \v{sm.n1} + \lfloor (\v{sm.c}+1)\v{sm.u2}/8 \rfloor - \v{sm.b2}$ \Comment{GEMM1 单元在前、GEMM2 在后}
+\State $\v{sm.i} \gets \mathrm{atomicAdd}(\v{sm.head}_{\v{sm.c}}, 1)$ 若 $q = 0 \vee \v{sm.head}_{\v{sm.c}} &lt; \v{sm.n}$，否则 $\v{sm.n}$ \Comment{别人的切片先普通 load 探测：原子慢}
+\If{$\v{sm.i} &lt; \v{sm.n}$}
+\State \Call{RunUnit}{$\v{sm.i}, \v{sm.n1}, \v{sm.b1}, \v{sm.b2}$}；barrier \Comment{GEMM2 单元等 $\v{sm.tile}$ 到 $\v{sm.NG}$}
+\Else
+\State $q \gets q + 1$
+\EndIf
+\EndWhile
+\State wait vmcnt $= 0$；barrier \Comment{本 WG 的回传都已发出}
+\State \Call{Finish}{}；\Call{Combine}{}</pre>
+<p>GEMM2 单元要等同一 m-tile 的 <code>NG</code> 个 GEMM1 单元（<code>SC_TILE[tile]</code>）；因为每个切片先发 GEMM1 再发 GEMM2，且整卡常驻，这个等待一定能满足。</p>

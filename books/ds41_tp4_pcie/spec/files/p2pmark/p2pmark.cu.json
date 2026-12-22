@@ -1,0 +1,716 @@
+{
+ "mod_doc": "p2pmark：GPU P2P 基准。带宽（拷贝引擎写的五种形状与两个分数）、远端读延迟、vLLM 式自定义 one-shot 对 NCCL、TP prefill 模拟，以及被动链路监视入口。",
+ "func_docs": {
+  "pcie_ar::Signal": {
+   "summary": "每张 GPU 一份的信号区（cudaMalloc 在本卡显存）。self_counter[36][8] 是本端各 CTA、各对端的 epoch 计数器，只在本卡读写；peer_counter[2][36][512] 存对端写进来的标志，按 epoch 奇偶 × CTA × 16 个槽排布，槽间隔 32 个 u32（128 B），用到前 ngpus 个。生命周期为整个测试，每次 bench_custom_ar 前清零。",
+   "ret": "—",
+   "helper": true
+  },
+  "pcie_ar::__align__": {
+   "summary": "16 B 对齐的结构 RankData（扫描器把 __align__ 认成了函数名）：8 个只读指针，指向各 rank 的输入缓冲，对端的经 P2P 映射可直接访问。主机填好后拷进每张卡的显存，内核开头整体读进寄存器。",
+   "ret": "—",
+   "helper": true
+  },
+  "pcie_ar::__align__#2": {
+   "summary": "16 B 对齐的结构 RankSignals：8 个 Signal 指针，下标为 rank；按值作为内核参数传入，屏障线程 j 用它找到对端 j 的信号区。",
+   "ret": "—",
+   "helper": true
+  },
+  "pcie_ar::__align__#3": {
+   "summary": "定长向量模板 array_t（参数 T、sz），按 alignof(T)×sz 对齐，使一个 16 B 的包能用一条向量访存指令读写（T 为 half 时 8 个元素）。",
+   "params": {
+    "T": [
+     "typename",
+     "元素类型"
+    ],
+    "sz": [
+     "int",
+     "元素个数"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "pcie_ar::packed_t": {
+   "summary": "为元素类型 T 给出两种包：P 是 16 B 的 T 向量（访存单位），A 是元素个数相同的 float 向量（累加用）。",
+   "params": {
+    "T": [
+     "typename",
+     "元素类型（half / nv_bfloat16 / float）"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "pcie_ar::upcast_s": {
+   "summary": "单个 half 转 float，归约前升精度用。",
+   "ret": "float",
+   "helper": true
+  },
+  "pcie_ar::downcast_s": {
+   "summary": "downcast_s 对 half 的特化：float 转回 half（__float2half），归约结果写回前使用。",
+   "params": {
+    "val": "累加结果"
+   },
+   "ret": "half",
+   "helper": true
+  },
+  "pcie_ar::assign_add": {
+   "summary": "half 原地相加（__hadd）。本文件的归约在 float 中累加，用不到这个重载。",
+   "ret": "half&：a 的引用",
+   "helper": true
+  },
+  "pcie_ar::assign_add#2": {
+   "summary": "float 原地相加；packed_reduce 的逐元素累加最终落在这里。",
+   "ret": "float&：a 的引用",
+   "helper": true
+  },
+  "pcie_ar::upcast_s#2": {
+   "summary": "单个 bf16 转 float，仅在 SM80 及以上（或主机编译）定义。p2pmark 只实例化 half，bf16 路径在本文件中未被使用。",
+   "ret": "float",
+   "helper": true
+  },
+  "pcie_ar::downcast_s#2": {
+   "summary": "downcast_s 对 nv_bfloat16 的特化：float 转回 bf16。",
+   "params": {
+    "val": "累加结果"
+   },
+   "ret": "nv_bfloat16",
+   "helper": true
+  },
+  "pcie_ar::assign_add#3": {
+   "summary": "bf16 原地相加（__hadd 的 bf16 重载）。",
+   "ret": "nv_bfloat16&：a 的引用",
+   "helper": true
+  },
+  "pcie_ar::packed_assign_add": {
+   "summary": "逐元素调用 assign_add，把包 b 加到包 a 上。",
+   "ret": "a 的引用（同类型的包）",
+   "helper": true
+  },
+  "pcie_ar::upcast": {
+   "summary": "把一个 N 元素包整体升成 float 数组；T 已是 float 时原样返回。",
+   "params": {
+    "val": "输入包"
+   },
+   "ret": "N 个元素的 float 包（array_t，元素类型 float）",
+   "helper": true
+  },
+  "pcie_ar::downcast": {
+   "summary": "把 float 数组逐元素降回包类型 O；O 的元素是 float 时原样返回。",
+   "params": {
+    "val": "float 累加结果"
+   },
+   "ret": "O：目标包类型",
+   "helper": true
+  },
+  "pcie_ar::st_flag_relaxed": {
+   "summary": "用 st.relaxed.sys.global.u32 写一个 32 位标志。地址在对端信号区（对端 BAR1 窗口内）时，这次存储就是穿过交换机的一个 posted 写（MWr），发出即走不等回复；系统作用域（.sys）使其他 GPU 能观察到。",
+   "params": {
+    "flag_addr": "标志地址，屏障中是对端显存",
+    "flag": "要写的 epoch"
+   },
+   "ret": "void",
+   "helper": true
+  },
+  "pcie_ar::ld_flag_relaxed": {
+   "summary": "用 ld.relaxed.sys.global.u32 读一个 32 位标志；屏障里读的是本卡显存中被对端写入的那一格，每次都真正读内存，看得到其他 GPU 的写。",
+   "params": {
+    "flag_addr": "标志地址（本卡信号区）"
+   },
+   "ret": "FlagType：读到的值",
+   "helper": true
+  },
+  "pcie_ar::multi_gpu_barrier": {
+   "summary": "跨 GPU 屏障（模板参数 ngpus、is_start）：每个 CTA 的前 ngpus 个线程各管一个对端，先做系统作用域栅栏，再把本端计数器 +1 得到 epoch，用 posted 写放进对端信号区里属于本 rank 的格子，然后在本卡上自旋等对端写来同一 epoch，最后 __syncthreads。标志只走写方向，没有超时；本文件只用 is_start=true。",
+   "params": {
+    "rank": "本 rank"
+   },
+   "ret": "void"
+  },
+  "pcie_ar::packed_reduce": {
+   "summary": "从 ngpus 个指针的同一下标各取一个 16 B 包，升到 float 累加后降回包类型；对端指针上的读就是跨 PCIe 的 non-posted 读。",
+   "params": {
+    "ptrs": "各 rank 输入（已按 rank 轮转）",
+    "idx": "包下标"
+   },
+   "ret": "P：求和后的 16 B 包",
+   "helper": true
+  },
+  "pcie_ar::pcie_allreduce_kernel": {
+   "summary": "vLLM 经典 custom all-reduce 一次性（one-shot）内核的改写版，拉取式：起始屏障确认所有 rank 都已到达，然后每个线程在网格跨步循环里从所有 rank 的输入（对端的经 P2P 直接读）取同一位置的 16 B，float 累加后写本卡 result。相对原版：标志 128 B 间隔、屏障前加系统作用域栅栏、读取次序按 rank 轮转、没有结束屏障。B12X 的 TP4 一次性 all-reduce 默认也是这一协议：posted .sys 标志屏障 + 远端读取每个对端的暂存。",
+   "params": {
+    "_dp": "本卡显存里的 RankData",
+    "result": "本卡输出缓冲",
+    "rank": "本 rank",
+    "size": "以 16 B 包计的元素数"
+   },
+   "ret": "void"
+  },
+  "pcie_ar::launch_kernel": {
+   "summary": "按 GPU 数（2–8）选择模板实例，在给定流上启动对应 GPU 数实例化的 pcie_allreduce_kernel；其他 GPU 数什么也不启动。",
+   "params": {
+    "ngpus": "参与的 GPU 数",
+    "blocks": "CTA 数（≤ 36）",
+    "threads": "每 CTA 线程数（512）",
+    "stream": "本卡流",
+    "rd": "本卡显存里的 RankData",
+    "output": "本卡输出",
+    "rank": "本 rank",
+    "packed_size": "16 B 包数"
+   },
+   "ret": "void",
+   "helper": true
+  },
+  "delay_kernel": {
+   "summary": "沿用 NVIDIA 示例的延时内核：单线程自旋读主机锁页内存里的标志，直到主机置 1 或超过 timeout_clocks 个周期。放在流最前面，主机先把所有拷贝排进流再放行，计时就不含 CPU 下发 API 的空隙。",
+   "params": {
+    "flag": "主机锁页内存中的放行标志",
+    "timeout_clocks": "超时周期数，默认 2 亿"
+   },
+   "ret": "void"
+  },
+  "load_cv": {
+   "summary": "ld.global.cv.s32：按“缓存行视为过期”的语义读 4 字节，不复用缓存副本，因此读对端地址时每次都穿过 PCIe。",
+   "params": {
+    "addr": "要读的地址（通常在对端显存）"
+   },
+   "ret": "int：读到的值",
+   "helper": true
+  },
+  "latency_read_kernel": {
+   "summary": "单线程延迟探针：先不计时地读一遍对端缓冲，再用 clock64 计时 iters 轮、每轮依次读 words 个 int，全部是 .cv 读，每次都是一次 non-posted 往返（MRd 出去、CplD 回来）。总周期写进 out_cycles，累加和写进 local 以防读被优化掉。",
+   "params": {
+    "remote": "对端 GPU 上的 128 B 缓冲",
+    "local": "本卡上的一个 int",
+    "words": "每轮读的 int 个数（32）",
+    "iters": "计时轮数（10000）",
+    "out_cycles": "本卡上存放总周期数"
+   },
+   "ret": "void"
+  },
+  "measure_bw": {
+   "summary": "测 src→dst 单向写带宽的独立函数：分配两端缓冲，在 src 流上预热 5 次、计时 20 次 cudaMemcpyPeerAsync，用事件计时后释放。文件中没有任何调用者，是遗留代码。",
+   "params": {
+    "src": "源 GPU",
+    "dst": "目的 GPU",
+    "bytes": "每次拷贝字节数",
+    "stream": "源 GPU 上的流"
+   },
+   "ret": "double：GB/s",
+   "helper": true
+  },
+  "enable_all_peer_access": {
+   "summary": "对所有有序 GPU 对 (i, j) 查询能否 P2P，能则在 i 上开启对 j 的访问；之后 i 的内核和复制引擎可直接按地址访问 j 的显存（经 j 的 BAR1 窗口）。已开启的错误被忽略。",
+   "ret": "void"
+  },
+  "print_help": {
+   "summary": "打印用法：默认带宽矩阵，以及 --latency、--allreduce、--tp-sim、--monitor、--all。",
+   "params": {
+    "prog": "程序名 argv[0]"
+   },
+   "ret": "void",
+   "helper": true
+  },
+  "main": {
+   "summary": "解析模式开关：--monitor 直接进入 monitor.h 的被动 PCIe 监视器；GPU 多于 8 张时截到 8（RankData 等只有 8 个槽）。--all 依次跑带宽、延迟、all-reduce、TP 模拟（带宽测试内部先分配再开 P2P）；单项模式先开 P2P 再跑；无参数只跑带宽测试。",
+   "params": {
+    "argc": "参数个数",
+    "argv": "参数"
+   },
+   "ret": "int：0，或 run_monitor 的返回值"
+  },
+  "run_bandwidth_tests": {
+   "summary": "全部是复制引擎的写带宽：cudaMemcpyPeerAsync 排在源 GPU 的流上，PCIe 上是 posted 写，每次 160 MB，拷贝先排在延时内核后面再统一放行。依次测 ① 顺序 N×N 单对 ② 按对端距离错开的 N−1 轮 ③ 单卡同时写所有对端 ④ 环 ⑤ 全互写 N×(N−1) 条流，最后给出 PCIe LINK SCORE（③平均 ÷ 63 GB/s）和 DENSE INTERCONNECT SCORE（⑤总和 ÷ ③之和）。",
+   "params": {
+    "ngpu": "GPU 数（≤ 8）"
+   },
+   "ret": "void"
+  },
+  "get_clock_rate_khz": {
+   "summary": "读设备属性 cudaDevAttrClockRate（kHz），用来把 clock64 周期换成时间。这是名义时钟，实际 SM 频率不同时换算会偏。",
+   "params": {
+    "dev": "GPU 编号"
+   },
+   "ret": "double：kHz",
+   "helper": true
+  },
+  "cycles_to_us": {
+   "summary": "把周期数换成微秒：cycles ÷ (kHz×1000) 得秒，再 ×1e6。",
+   "params": {
+    "cycles": "clock64 周期差",
+    "clock_khz": "SM 时钟 kHz"
+   },
+   "ret": "double：微秒",
+   "helper": true
+  },
+  "measure_latency": {
+   "summary": "在读者 GPU 的流上启动单线程延迟内核读另一张卡上的 128 B 缓冲，同步后取回周期数，换成微秒并除以 10000×32，得到每次 4 字节远端读的平均往返时间。",
+   "params": {
+    "reader": "读者 GPU（函数体未使用，调用前已 cudaSetDevice）",
+    "src_buf": "对端 GPU 上的缓冲",
+    "local_buf": "本卡上的一个 int",
+    "cycles_buf": "本卡上存周期数的 long long",
+    "clock_khz": "读者 SM 时钟",
+    "stream": "读者 GPU 的流"
+   },
+   "ret": "double：每次远端读的微秒数",
+   "helper": true
+  },
+  "run_latency_tests": {
+   "summary": "远端读延迟的四个测试，都用单线程 .cv 读对端 128 B 缓冲：① 顺序 N×N，每次一对，按读者 clock64 计 ② 按对端距离错开的 N−1 轮，所有 GPU 同时各读一个对端 ③ 单个读者同时读所有对端（N−1 个流，墙钟事件计）④ 所有 GPU 同时读所有对端。汇总孤立最佳对的最小延迟、满载平均和 EFFECTIVE LATENCY（④里最慢的 GPU）。",
+   "ret": "void"
+  },
+  "bench_custom_ar": {
+   "summary": "测一次 pcie_ar all-reduce 的耗时（half，512 线程，CTA 数 = min(36, 包数/512)）：先把所有信号区清零，各卡线程同时热身 20 次，再把一次内核调用捕获成每卡一个 CUDA graph，多线程同时重放 2000 次（≤ 1 MB）或 200 次。返回各卡平均每次耗时的最大值。",
+   "params": {
+    "sz": "all-reduce 字节数",
+    "input": "各卡输入缓冲",
+    "output": "各卡输出缓冲",
+    "sigs": "各卡信号区",
+    "rd_dev": "各卡显存里的 RankData 副本",
+    "iters_override": "非 0 时覆盖重放次数"
+   },
+   "ret": "double：微秒（各卡最大值）"
+  },
+  "bench_nccl_ar": {
+   "summary": "对照组 ncclAllReduce（fp16 求和）：单线程用 ncclGroupStart/End 为所有卡一起下发，不用 CUDA graph（注释称单进程多流捕获不支持）；热身 20 次后计 iters 次，返回各卡平均耗时的最大值。小尺寸时计时可能包含主机下发间隙。",
+   "params": {
+    "sz": "字节数",
+    "input": "各卡输入",
+    "output": "各卡输出",
+    "comms": "各卡 NCCL 通信器",
+    "iters_override": "非 0 时覆盖次数"
+   },
+   "ret": "double：微秒（各卡最大值）"
+  },
+  "run_allreduce_tests": {
+   "summary": "all-reduce 尺寸扫描（fp16）：256 B 到 64 MB 每次翻倍，另在 32 KB 后插入 40/48/56 KB 三点。每卡分配输入、输出、信号区，组好 RankData 与 RankSignals，ncclCommInitAll 建通信器；每个尺寸先测自定义内核再测 NCCL，打印耗时与胜者倍数。需要 2–8 张卡。",
+   "ret": "void"
+  },
+  "TPModelConfig": {
+   "summary": "TP 预填充模拟用的模型描述：名称、hidden 维度、层数。",
+   "ret": "—",
+   "helper": true
+  },
+  "run_tp_sim": {
+   "summary": "预填充 TP 通信开销估算：Llama 8B/70B/405B（hidden 4096/8192/16384，32/80/126 层）× 序列长 128/512/2048/4096，每层 2 次 all-reduce，每次 seq×hidden×2 B（fp16），超过 64 MB 跳过。每个尺寸测 NCCL，≤ 8 MB 时再测自定义内核取较快者，打印单次、每层、整次前向的通信时间和按环算的总线带宽。",
+   "params": {
+    "ngpu": "GPU 数（2–8）"
+   },
+   "ret": "void"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 35,
+   "needle": "160,000,000 bytes",
+   "title": "单次 160 MB",
+   "body": "沿用 NVIDIA p2pBandwidthLatencyTest 的 4000 万个 int；拷贝足够大，链路处于稳态。"
+  },
+  {
+   "line": 40,
+   "needle": "LATENCY_SIZE = 128",
+   "title": "128 B 缓冲",
+   "body": "一个缓存行，也正好是 Switchtec 下游端口的 MaxReadReq 上限；延迟测试在其中 32 个 int 上依次读。"
+  },
+  {
+   "line": 48,
+   "needle": "kMaxBlocks = 36",
+   "title": "最多 36 个 CTA",
+   "body": "信号区按 CTA 分槽；bench_custom_ar 的 grid 也以 36 封顶。"
+  },
+  {
+   "line": 50,
+   "needle": "kFlagStride = 32",
+   "title": "标志 128 B 一格",
+   "body": "对端标志间隔 32 个 u32 = 128 B，每个 rank 写来的标志独占一行；vLLM 原版是紧挨着的。"
+  },
+  {
+   "line": 54,
+   "needle": "peer_counter[2][kMaxBlocks]",
+   "title": "奇偶双组",
+   "body": "第一维按 epoch 奇偶选择：对端最多领先一次屏障，两组就不会覆盖本端还在等的格子。"
+  },
+  {
+   "line": 124,
+   "needle": "st.relaxed.sys.global.u32",
+   "title": "posted 写标志",
+   "body": "地址在对端信号区（对端 BAR1 窗口内），这次存储就是一个 MWr：发出即走，不等回复。"
+  },
+  {
+   "line": 129,
+   "needle": "ld.relaxed.sys.global.u32",
+   "title": "本地自旋",
+   "body": "读的是本卡显存里被对端写入的标志，自旋不跨 PCIe；.sys 保证看得到其他 GPU 的写。"
+  },
+  {
+   "line": 137,
+   "needle": "__threadfence_system();",
+   "title": "先系统栅栏",
+   "body": "发标志前让本卡之前的写对系统可见；vLLM 原版的起始屏障不加栅栏。"
+  },
+  {
+   "line": 138,
+   "needle": "auto val = self_sg->self_counter",
+   "title": "epoch 自增",
+   "body": "每个 CTA、每个对端一个本地计数器，每进一次屏障 +1，即本轮 epoch（代号）。"
+  },
+  {
+   "line": 142,
+   "needle": "while (ld_flag_relaxed(self_counter_ptr) != val);",
+   "title": "等对端到达",
+   "body": "在本卡显存上自旋，直到对端写来同一 epoch；没有超时，任何 rank 缺席都会挂住。"
+  },
+  {
+   "line": 164,
+   "needle": "dp.ptrs[(rank + i) % ngpus]",
+   "title": "轮转读取次序",
+   "body": "各 rank 先读的对端不同以分散压力；但累加顺序随 rank 变，各 rank 的结果不保证逐位相同。"
+  },
+  {
+   "line": 168,
+   "needle": "((P*)result)[idx] = packed_reduce",
+   "title": "拉取并求和",
+   "body": "每线程每轮从每个 rank 读 16 B：本地一次、对端 ngpus−1 次 non-posted 读；结果只写本卡。"
+  },
+  {
+   "line": 196,
+   "needle": "timeout_clocks = 200000000",
+   "title": "超时 2 亿周期",
+   "body": "主机迟迟不放行时内核自行结束，防止卡死；那样计时就会混入下发空隙。"
+  },
+  {
+   "line": 206,
+   "needle": "ld.global.cv.s32",
+   "title": "不用缓存副本",
+   "body": ".cv 把缓存行视为过期、每次重新取（注释说绕过二级缓存），读对端时每次都真正穿过 PCIe。"
+  },
+  {
+   "line": 235,
+   "needle": "double measure_bw(",
+   "title": "未被调用",
+   "body": "文件中没有调用者；带宽测试全部内联在 run_bandwidth_tests 里。"
+  },
+  {
+   "line": 285,
+   "needle": "cudaDeviceEnablePeerAccess(j, 0);",
+   "title": "开启 P2P",
+   "body": "对端显存映射进本卡地址空间，内核的普通指针访问和复制引擎都能直接访问对端 BAR1；重复开启的错误被忽略。"
+  },
+  {
+   "line": 413,
+   "needle": "delay_kernel<<<1, 1, 0, seq_streams[s]>>>",
+   "title": "先挡住流",
+   "body": "流上先放一个等主机标志的内核，后面的拷贝全部排好后再放行。"
+  },
+  {
+   "line": 416,
+   "needle": "cudaMemcpyPeerAsync(seq_bufs[d], d, seq_bufs[s], s,",
+   "title": "源端发起即写",
+   "body": "拷贝排在源 GPU 的流上，源端复制引擎把数据推到对端：PCIe 上是 posted 写。本文件的带宽测试都是写方向。"
+  },
+  {
+   "line": 831,
+   "needle": "PCIE_X16_THEORETICAL = 63.0",
+   "title": "63 GB/s 基准",
+   "body": "Gen5 ×16 单向理论值；手册里单对实测 56.3 GB/s。"
+  },
+  {
+   "line": 868,
+   "needle": "cudaDevAttrClockRate",
+   "title": "名义时钟",
+   "body": "clock64 计的是实际周期，这里用名义 SM 时钟换算，频率不同时微秒数会偏。"
+  },
+  {
+   "line": 890,
+   "needle": "return cycles_to_us(cycles, clock_khz) / LATENCY_ITERS / LATENCY_WORDS;",
+   "title": "每次读的时间",
+   "body": "总周期 ÷ 10000 轮 ÷ 32 次：结果是每次 4 字节远端读的平均往返，不是读完 128 B 的时间。"
+  },
+  {
+   "line": 1166,
+   "needle": "std::min(36, (packed_size",
+   "title": "grid 上限",
+   "body": "每线程一个 16 B 包、每 CTA 512 线程，CTA 数不超过信号区的 36 个槽，至少 1。"
+  },
+  {
+   "line": 1256,
+   "needle": "ncclAllReduce(input[i], output[i], count",
+   "title": "NCCL 不用图",
+   "body": "单线程 group 下发、不捕获 CUDA graph；而自定义内核是图重放，小尺寸比较对 NCCL 略不利。"
+  },
+  {
+   "line": 1307,
+   "needle": "s >= 32 * 1024 && s < 64 * 1024",
+   "title": "加密 32–64 KB",
+   "body": "在 32 KB 后加测 40/48/56 KB，细看自定义内核与 NCCL 的交叉点。"
+  },
+  {
+   "line": 1485,
+   "needle": "sz <= 8 * 1024 * 1024 && num_elements % d == 0",
+   "title": "≤ 8 MB 才参赛",
+   "body": "自定义内核只在 8 MB 以内且整除 16 B 时测；更大的直接用 NCCL。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    134,
+    145
+   ],
+   "title": "起始屏障：每个对端一个线程",
+   "html": "<p>每个 CTA 的线程 j（j &lt; ngpus）负责对端 j：<code>__threadfence_system</code> 让本卡之前的写对系统可见；本端计数器 +1 得到 epoch <code>val</code>；把 <code>val</code> posted 写进对端 j 信号区的 [val%2][本 CTA][本 rank] 格；然后在本卡的 [val%2][本 CTA][j] 格上自旋，直到对端 j 写来同一个值。全部通过后 <code>__syncthreads</code>，整个 CTA 才继续。</p><p>标志只走写方向（posted 写 + 本地自旋）；数据本身随后靠拉取。</p>"
+  },
+  {
+   "lines": [
+    156,
+    170
+   ],
+   "title": "一次性拉取式 all-reduce",
+   "html": "<p>先把 RankData 读进寄存器并按 rank 轮转，再过起始屏障。之后网格跨步循环：每个线程每次处理一个 16 B 包（8 个 half），从 ngpus 个输入各读一次，对端的那 ngpus−1 次是跨交换机的 non-posted 读，在 float 里累加后写本卡 <code>result</code>。</p><p>每卡要拉 (ngpus−1)×size 字节，写只在本地。没有结束屏障：若下次调用前有人改写输入，对端可能还在读；基准里输入从不改变，所以无害。B12X 的 TP4 一次性 all-reduce 默认走同一协议。</p>"
+  },
+  {
+   "lines": [
+    410,
+    420
+   ],
+   "title": "延时内核后再计时",
+   "html": "<p>先同步、标志清零，在 s 的流上放 <code>delay_kernel</code>，记开始事件，排 20 次 160 MB 的 <code>cudaMemcpyPeerAsync</code> 和结束事件，最后主机写 1 放行。开始事件在延时内核之后才执行，所以计时区间里只有背靠背的 DMA。</p>"
+  },
+  {
+   "lines": [
+    487,
+    500
+   ],
+   "title": "错开距离，同时放行",
+   "html": "<p>第 r 轮每卡 i 写 (i+r+1)%N：每卡恰好一个出口流、一个入口流，是一个置换。所有卡的拷贝排在同一个主机标志后面，置位后同时开始；每卡用自己的事件计时，求和为本轮总带宽。不同距离的轮次揭示哪些对端隔着交换机。</p>"
+  },
+  {
+   "lines": [
+    822,
+    843
+   ],
+   "title": "两个分数",
+   "html": "<p><code>ideal_total</code> 是各卡单独同时写所有对端时的出口带宽之和，<code>total_fc</code> 是所有卡同时全互写（N×(N−1) 条流）时的总和。LINK SCORE = 单卡平均 ÷ 63 GB/s，看每张卡的链路是否跑满；DENSE INTERCONNECT SCORE = <code>total_fc</code> ÷ <code>ideal_total</code>，看交换机在全互写下能否仍给每张卡同样的出口带宽。</p>"
+  },
+  {
+   "lines": [
+    1194,
+    1225
+   ],
+   "title": "图捕获与并发重放",
+   "html": "<p>每卡把一次 <code>launch_kernel</code> 捕获成 CUDA graph（线程局部捕获模式），再由每卡一个主机线程在 <code>std::barrier</code> 后同时重放 <code>iters</code> 次，用流上的事件求平均每次耗时。图重放去掉了逐次启动的主机开销，测到的是 GPU 上屏障 + 拉取 + 归约的时间。</p>"
+  },
+  {
+   "lines": [
+    1468,
+    1497
+   ],
+   "title": "每层两次 all-reduce",
+   "html": "<p>all-reduce 大小 = seq×hidden×2 B，超过 64 MB 跳过；先测 NCCL，≤ 8 MB 时再测自定义内核取较快者。每层 2 次（注意力后、MLP 后），乘层数得一次前向的纯通信时间；总线带宽按环算法 2(N−1)/N×size÷时间。表中最小的一项（Llama-8B、128 token）已是 1 MB，而 DS4.1 解码 8 行只有 80 KiB。</p>"
+  }
+ ],
+ "vars": {
+  "NVIDIA_NUM_ELEMS": [
+   "int",
+   "个 int",
+   "沿用 NVIDIA 示例的 4000 万个 int"
+  ],
+  "TRANSFER_SIZE": [
+   "size_t",
+   "B",
+   "带宽测试每次拷贝 160,000,000 B"
+  ],
+  "WARMUP": [
+   "int",
+   "次",
+   "带宽测试预热拷贝次数 5"
+  ],
+  "ITERS": [
+   "int",
+   "次",
+   "顺序 / 错开 / 单卡全写测试的计时拷贝次数 20"
+  ],
+  "LATENCY_SIZE": [
+   "size_t",
+   "B",
+   "延迟测试读的对端缓冲 128 B"
+  ],
+  "LATENCY_WORDS": [
+   "int",
+   "个 int",
+   "每轮读 32 个 4 字节字"
+  ],
+  "LATENCY_ITERS": [
+   "int",
+   "轮",
+   "延迟内核计时 10000 轮"
+  ],
+  "kMaxBlocks": [
+   "int",
+   "CTA",
+   "信号区按 CTA 分槽的上限 36"
+  ],
+  "FlagType": [
+   "uint32_t",
+   "—",
+   "屏障标志 / epoch 的类型"
+  ],
+  "kFlagStride": [
+   "int",
+   "u32",
+   "对端标志间隔 32 个 u32 = 128 B"
+  ],
+  "self_counter": [
+   "FlagType[36][8]",
+   "[CTA][对端]",
+   "本端 epoch 计数器，只在本卡读写"
+  ],
+  "peer_counter": [
+   "FlagType[2][36][512]",
+   "[奇偶][CTA][rank×32]",
+   "对端写入的标志，本端在此自旋"
+  ],
+  "ptrs": [
+   "const void*[8]",
+   "[rank]",
+   "各 rank 输入缓冲指针（RankData）"
+  ],
+  "signals": [
+   "Signal*[8]",
+   "[rank]",
+   "各 rank 信号区指针（RankSignals）"
+  ],
+  "rotated": [
+   "const P*[ngpus]",
+   "[ngpus]",
+   "从本 rank 开始轮转的输入指针表"
+  ],
+  "peer_counter_ptr": [
+   "FlagType*",
+   "对端显存",
+   "本线程要 posted 写的对端标志格"
+  ],
+  "self_counter_ptr": [
+   "FlagType*",
+   "本卡显存",
+   "本线程自旋等待的标志格"
+  ],
+  "delay_flag": [
+   "volatile int*",
+   "主机锁页内存",
+   "顺序带宽测试的放行标志"
+  ],
+  "seq_bw": [
+   "vector<vector<double>>",
+   "[src][dst] GB/s",
+   "顺序 N×N 写带宽矩阵"
+  ],
+  "sw_bw": [
+   "vector<double>",
+   "[GPU] GB/s",
+   "单卡同时写所有对端的出口带宽，作理想值"
+  ],
+  "ring_bw": [
+   "vector<double>",
+   "[GPU] GB/s",
+   "环测试中各卡写下一卡的带宽"
+  ],
+  "RING_ITERS": [
+   "int",
+   "次",
+   "环测试每卡计时拷贝 100 次"
+  ],
+  "fc_bw": [
+   "vector<double>",
+   "[GPU] GB/s",
+   "全互写中各卡的出口带宽"
+  ],
+  "FC_ITERS": [
+   "int",
+   "次",
+   "全互写每条流 100 次"
+  ],
+  "total_fc": [
+   "double",
+   "GB/s",
+   "全互写总带宽"
+  ],
+  "ideal_total": [
+   "double",
+   "GB/s",
+   "各卡单独全写带宽之和"
+  ],
+  "avg_per_gpu": [
+   "double",
+   "GB/s",
+   "单卡全写平均值，LINK SCORE 的分子"
+  ],
+  "PCIE_X16_THEORETICAL": [
+   "double",
+   "GB/s",
+   "Gen5 ×16 单向理论 63 GB/s"
+  ],
+  "seq_lat": [
+   "vector<vector<double>>",
+   "[reader][src] µs",
+   "顺序延迟矩阵"
+  ],
+  "ac_lat": [
+   "vector<double>",
+   "[GPU] µs",
+   "全互读时各卡读完所有对端的每次读时间"
+  ],
+  "ac_max": [
+   "double",
+   "µs",
+   "EFFECTIVE LATENCY，最慢 GPU"
+  ],
+  "clock_khz": [
+   "double / vector<double>",
+   "kHz",
+   "SM 名义时钟，用于周期换算"
+  ],
+  "packed_size": [
+   "int",
+   "16 B 包",
+   "all-reduce 元素数按 16 B 包计"
+  ],
+  "sigs": [
+   "vector<pcie_ar::Signal*>",
+   "[GPU]",
+   "各卡信号区"
+  ],
+  "rd_dev": [
+   "vector<void*>",
+   "[GPU]",
+   "各卡显存里的 RankData 副本"
+  ],
+  "sizes": [
+   "vector<size_t>",
+   "B",
+   "all-reduce 扫描尺寸表"
+  ],
+  "MAX_AR_SZ": [
+   "size_t",
+   "B",
+   "TP 模拟单次 all-reduce 上限 64 MiB"
+  ],
+  "bus_bw": [
+   "double",
+   "GB/s",
+   "按环 2(N−1)/N×size÷时间 算的总线带宽"
+  ],
+  "models": [
+   "TPModelConfig[3]",
+   "—",
+   "Llama 8B/70B/405B 配置"
+  ],
+  "seqlens": [
+   "int[4]",
+   "token",
+   "序列长 128/512/2048/4096"
+  ]
+ }
+}

@@ -1,0 +1,273 @@
+{
+ "title": "RDNA4（gfx1201）FlyDSL 算子精读：flash attention 与 FP8 量化",
+ "hero_badge": "ROCm · aiter · FlyDSL · RDNA4（gfx1201）",
+ "hero_desc": "aiter 里为 RDNA4（Radeon RX 9070 XT / Radeon AI PRO R9700）写的 FlyDSL kernel：BF16 / F16 与 FP8 的 flash attention 前向，以及 per-tensor FP8 量化（可选 Hadamard 旋转）。先讲 RDNA4 上反复用到的写法——wave32 的 WMMA 16×16×16、换位相乘、xor-16 行归约、64 KiB 的 LDS 预算、经 VGPR 的协作加载、RDNA 的 V#、V 预取、FP8 打包——再沿每个算子的主流程读代码。8 个文件（4,549 行，aiter c58c3a2dc）全部内嵌。",
+ "chapters": [
+  {
+   "title": "技巧：公共件与 RDNA 分支",
+   "files": [
+    "kernels/fmha_gfx1201/flash_attn_func_common.py",
+    "kernels/buffer_ops.py",
+    "kernels/kernels_common.py"
+   ]
+  },
+  {
+   "title": "flash attention：BF16 / F16",
+   "files": [
+    "kernels/fmha_gfx1201/flash_attn_func.py"
+   ]
+  },
+  {
+   "title": "flash attention：FP8",
+   "files": [
+    "kernels/fmha_gfx1201/flash_attn_func_fp8.py"
+   ]
+  },
+  {
+   "title": "主机入口",
+   "files": [
+    "fmha_kernels.py"
+   ]
+  },
+  {
+   "title": "FP8 量化",
+   "files": [
+    "kernels/fp8_quant_gfx1201.py",
+    "fp8_quant.py"
+   ]
+  }
+ ],
+ "roadmap": [
+  {
+   "at": "kernels/fmha_gfx1201/flash_attn_func.py",
+   "id": "gfx1201-FlyDSL-算子",
+   "name": "gfx1201 FlyDSL 算子",
+   "title": "RDNA4 上的 flash attention 与 FP8 量化",
+   "children": [
+    {
+     "id": "公共技巧",
+     "name": "公共技巧",
+     "title": "RDNA4 上反复用到的写法",
+     "children": [
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func.py::build_flash_attn_func_module.flash_attn_func_kernel.wmma_acc",
+       "title": "wave32 的 WMMA 16×16×16"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func.py::471",
+       "id": "Sᵀ-=-K·Qᵀ",
+       "name": "Sᵀ = K·Qᵀ",
+       "title": "换位相乘，P 直接当 B"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func.py::build_flash_attn_func_module.flash_attn_func_kernel.reduction_peer",
+       "title": "xor-16 行归约"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func.py::get_flash_attn_lds_bytes",
+       "title": "64 KiB 的 LDS 预算"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func_common.py::kv_load_schedule",
+       "title": "协作加载"
+      },
+      {
+       "at": "kernels/buffer_ops.py::_get_buffer_flags",
+       "title": "RDNA 的 V# 与越界读零"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func.py::434",
+       "id": "PREFETCH_V_ACROSS_ITERS",
+       "name": "PREFETCH_V_ACROSS_ITERS",
+       "title": "V 预取与 LDS 读流水"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func_common.py::mask_scores",
+       "title": "exp2 域 softmax 与按需 mask"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func_fp8.py::_pack_probabilities_fp8",
+       "title": "OCP FP8"
+      },
+      {
+       "at": "kernels/fp8_quant_gfx1201.py::_build_kernel.kernel",
+       "name": "一个 wave32 处理一行"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func.py::build_flash_attn_func_module.launch_flash_attn_func",
+       "title": "编译属性与 LLVM 选项"
+      }
+     ]
+    },
+    {
+     "at": "kernels/fmha_gfx1201/flash_attn_func.py::build_flash_attn_func_module",
+     "title": "BF16 / F16 flash attention",
+     "children": [
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func.py::build_flash_attn_func_module.flash_attn_func_kernel",
+       "title": "拆 block_idx 与 LDS"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func.py::405",
+       "id": "q_b_packs",
+       "name": "q_b_packs",
+       "title": "Q 片段常驻寄存器"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func.py::build_flash_attn_func_module.flash_attn_func_kernel.coop_load_k",
+       "title": "K 进 LDS"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func.py::472",
+       "id": "GEMM1",
+       "name": "GEMM1",
+       "title": "Sᵀ = K·Qᵀ"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func.py::498",
+       "id": "mask-与在线-softmax",
+       "name": "mask 与在线 softmax"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func.py::build_flash_attn_func_module.flash_attn_func_kernel.coop_load_v_global",
+       "title": "V 预取与写入"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func.py::build_flash_attn_func_module.flash_attn_func_kernel.bf16_trunc_pack_v8",
+       "title": "P 截断打包"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func.py::build_flash_attn_func_module.flash_attn_func_kernel._load_v_rowmajor",
+       "title": "GEMM2 与读时转置"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func.py::648",
+       "id": "尾声",
+       "name": "尾声",
+       "title": "1/l 与 16 B 写出"
+      }
+     ]
+    },
+    {
+     "at": "kernels/fmha_gfx1201/flash_attn_func_fp8.py::build_flash_attn_func_module",
+     "title": "FP8 flash attention",
+     "children": [
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func_fp8.py::build_flash_attn_func_module.flash_attn_func_kernel",
+       "title": "尺度与 Q 片段"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func_fp8.py::build_flash_attn_func_module.flash_attn_func_kernel.coop_load_k",
+       "title": "K 以打包 dword 进 LDS"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func_fp8.py::609",
+       "id": "GEMM1-2",
+       "name": "GEMM1",
+       "title": "FP8 WMMA"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func_fp8.py::_update_online_softmax",
+       "title": "P·2⁸ 与量化后的行和"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func_fp8.py::build_flash_attn_func_module.flash_attn_func_kernel._store_v_transposed_fp8",
+       "title": "V 写时转置"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func_fp8.py::682",
+       "id": "GEMM2",
+       "name": "GEMM2",
+       "title": "一次 64 位读的 Vᵀ 片段"
+      },
+      {
+       "at": "kernels/fmha_gfx1201/flash_attn_func_fp8.py::732",
+       "id": "尾声-2",
+       "name": "尾声",
+       "title": "× v_scale / l"
+      }
+     ]
+    },
+    {
+     "at": "fmha_kernels.py::flydsl_flash_attn_func",
+     "title": "主机入口",
+     "children": [
+      {
+       "at": "fmha_kernels.py::_pick_gfx1201_tiles",
+       "title": "按形状选 tile"
+      },
+      {
+       "at": "fmha_kernels.py::415",
+       "id": "LDS-超限时退-BLOCK_N",
+       "name": "LDS 超限时退 BLOCK_N"
+      },
+      {
+       "at": "fmha_kernels.py::432",
+       "id": "补齐与-tail-mask",
+       "name": "补齐与 tail mask"
+      },
+      {
+       "at": "fmha_kernels.py::_validate_gfx1201_launch_limits",
+       "title": "Int32 与 V# 上限"
+      },
+      {
+       "at": "fmha_kernels.py::_get_kernel",
+       "title": "按配置缓存 kernel"
+      }
+     ]
+    },
+    {
+     "at": "fp8_quant.py::flydsl_fp8_quant",
+     "title": "FP8 量化（可选 Hadamard 旋转）",
+     "children": [
+      {
+       "at": "kernels/fp8_quant_gfx1201.py::flydsl_fp8_pertensor_quant",
+       "title": "两遍量化"
+      },
+      {
+       "at": "kernels/fp8_quant_gfx1201.py::_build_kernel",
+       "title": "一遍 kernel 的构建"
+      },
+      {
+       "at": "kernels/fp8_quant_gfx1201.py::132",
+       "id": "寄存器里的-FWHT",
+       "name": "寄存器里的 FWHT"
+      },
+      {
+       "at": "kernels/fp8_quant_gfx1201.py::157",
+       "id": "第一遍",
+       "name": "第一遍",
+       "title": "每行一个 amax"
+      },
+      {
+       "at": "kernels/fp8_quant_gfx1201.py::172",
+       "id": "第二遍",
+       "name": "第二遍",
+       "title": "缩放、夹紧、打包"
+      },
+      {
+       "at": "kernels/fp8_quant_gfx1201.py::flydsl_fp8_qkv_d64_quant",
+       "title": "D64 三 wave 融合"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "layout_files": "*",
+ "layout_rules": {
+  "lane": [
+   "lane16",
+   "klane",
+   "lane_i32"
+  ],
+  "uniform_names": [
+   "wave_id",
+   "wave"
+  ],
+  "cross": [
+   "reduction_peer",
+   "_wave32_peer"
+  ]
+ }
+}

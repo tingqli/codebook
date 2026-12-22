@@ -1,0 +1,8 @@
+<ul>
+<li><code>tmax</code> 向上取到 64 行（SMALL_KEY 的 BM）的倍数：每个 expert 的固定槽是整数个 m-tile；</li>
+<li>对称堆 <code>sym</code>：按 <a class="line-jump" data-jump="protocol.py::small_sym_layout">small_sym_layout</a> 一次分配（集体），随后 <a class="line-jump" data-jump="host.py::barrier_all">barrier_all</a> 再建 peer 表 <code>stab</code>；</li>
+<li>本地 <code>ctl</code>（i32，每计数器一条 64 B 行）：<code>[SC_EPOCH]</code> 已完成调用数、combine 计数（<code>SC_TOP</code> + 8 组 <code>SC_SUB</code>）、8 个单元切片计数 <code>SC_HEAD</code>、每个 m-tile 的 GEMM1 完成数 <code>SC_TILE</code>；</li>
+<li><code>a2 / a2s</code>（GEMM1 输出与 scale）按 BM=16/32/64 中最大的需要分配，几种内核变体共用；</li>
+<li>内核：MI300X 用 <a class="line-jump" data-jump="small_m.py::658">SMALL_KEY</a>（BM 64, ARB 256, PF 2, 每 CU 1 WG）；MI308X（一个 CU 要流的 W 字节约是 MI300X 的 4 倍）用 <code>SMALL_KEY_CU80</code>
+（BM 32, ARB 128, PF 1, 每 CU 2 WG），≤ 64 行时用 BM 16 的 tiny 变体。变体共享缓冲与 grid，所以各 rank 可以选不同的变体。</li>
+</ul>

@@ -1,0 +1,1 @@
+<p>token 的划分必须与 FINALIZE 相同：每个 wave 只读回自己写的 tok_map，中间只有一个 WG 屏障。每个 token：读 tok_map，ballot 出存活路由；一次 TDM load 把整行搬进本 wave 的 tile，tdm_wait(0)；对每个存活路由（ctpop / cttz 遍历，readlane 取槽）一次 TDM store 写到 lsa_ptr(dest_pe, off_out_tok) + dest_tok·nbytes。tile 是本 wave 私有的，这一段不需要屏障。</p>

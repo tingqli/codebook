@@ -1,0 +1,240 @@
+{
+ "var_meta": {},
+ "params": {
+  "softmax_scale": "QK 缩放，默认 1/√D",
+  "head_dim": "head 维度 D",
+  "causal": "是否因果 mask",
+  "out": "调用者提供的输出张量",
+  "q_descale": "Q 的 FP8 反量化尺度（1 元素 f32 设备张量）",
+  "k_descale": "K 的 FP8 反量化尺度",
+  "v_descale": "V 的 FP8 反量化尺度",
+  "q": "查询张量",
+  "k": "键张量",
+  "v": "值张量",
+  "Q": "Q 张量（BSHD；BF16 版按原 rank 传入，FP8 版拍平成一维）",
+  "K": "K 张量（同 Q 的布局，序列长 seq_len_kv）",
+  "V": "V 张量（同 K）",
+  "O": "输出张量（同 Q 的形状）",
+  "seq_len": "补齐到 BLOCK_M 倍数后的 Q 序列长度",
+  "seq_len_kv_real": "KV 的真实长度（mask 与循环上界用）",
+  "seq_len_kv": "补齐后的 KV 序列长度（只在 cross attention 时用于寻址）",
+  "block_n": "KV tile 行数",
+  "dropout_p": "dropout 概率（FlyDSL 路径只接受 0）",
+  "window_size": "滑动窗口 (left, right)，−1 表示不限",
+  "alibi_slopes": "ALiBi 斜率（不支持时返回 None）",
+  "return_attn_probs": "是否返回注意力概率（不支持）",
+  "token_idx": "序列内的 token 号",
+  "col": "head 维内的列（元素）",
+  "bias": "注意力偏置（不支持时返回 None）",
+  "sink": "每个 head 的 sink logit",
+  "block_table": "分页 KV 的块表（不支持时返回 None）",
+  "max_seqlen_q": "最长的 Q 长度",
+  "max_seqlen_k": "最长的 K 长度",
+  "return_lse": "是否同时返回 log-sum-exp",
+  "deterministic": "是否要求结果逐位可复现",
+  "batch_size": "batch 数 B",
+  "stream": "发射所用的流",
+  "mode": "'amax' 或 'scale'",
+  "memref": "目标张量",
+  "offset": "元素偏移",
+  "syncscope": "同步作用域",
+  "waves_per_eu": "kernel 的占用率提示",
+  "daz": "是否打开 denormal 清零",
+  "lds_row": "tile 内的 KV 行",
+  "M": "行数",
+  "lhs": "张量",
+  "rhs": "张量",
+  "device_index": "设备号（缓存键的一部分）",
+  "num_heads": "head 数 H",
+  "block_m": "Q tile 行数",
+  "tail_mask": "非 causal 且 KV 长度不整除 BLOCK_N 时需要尾部 mask",
+  "cross_attn": "Q 与 KV 长度不同",
+  "cu_seqlens_q": "各请求 Q token 的前缀和 [B+1]（varlen THD）",
+  "kv_indptr": "各请求页数的前缀和（按页计，不是 token）",
+  "kv_page_indices": "页号表",
+  "kv_last_page_lens": "每个请求最后一页的填充长度",
+  "logits_soft_cap": "tanh 软上限",
+  "seqlen_k": "每个请求的 K 长度",
+  "memref_val": "memref",
+  "max_size": "是否用最大记录数",
+  "rsrc": "V#",
+  "cache_modifier": "缓存策略位",
+  "dtype_str": "BF16/F16 版：输入与输出类型 'bf16' / 'f16'；FP8 版：输出类型（主机侧固定 'bf16'）",
+  "sm_scale": "softmax 缩放，默认 1/√D",
+  "flat_work_group_size": "WG 线程数，默认 = 16 行一个 wave 时的 wave 数 × 32",
+  "unsafe_fp_math": "编译提示 unsafe_fp_math",
+  "fast_fp_math": "编译提示 fast_fp_math",
+  "a": "第一个值",
+  "b": "第二个值",
+  "c_v8": "累加器：8 个 f32",
+  "base_idx": "起始元素下标",
+  "value": "f32 值",
+  "tile_start": "KV tile 的首行",
+  "args": "透传给启动器的位置参数",
+  "kwargs": "可含 stream",
+  "num_s_accs": "累加器个数",
+  "q_scale_ptr": "Q 的 per-tensor 反量化尺度：1 元素 f32 设备张量",
+  "k_scale_ptr": "K 的 per-tensor 尺度（同上）",
+  "v_scale_ptr": "V 的 per-tensor 尺度（同上）",
+  "rotate": "是否旋转"
+ },
+ "symbols": {
+  "f.q": {
+   "tex": "\\hat Q",
+   "space": "vgpr",
+   "desc": "本 wave 16 行 Q 的 B 片段：D/16 个，lane%16 = Q 行，lane/16 选 K 维的前后 8 个；整个循环常驻",
+   "type": "D/16 × 8×bf16",
+   "code": "q_b_packs"
+  },
+  "f.K": {
+   "tex": "K",
+   "space": "lds",
+   "desc": "当前 KV tile 的 K：BLOCK_N 行 × D，行跨度 D + 4",
+   "type": "bf16",
+   "code": "k_base"
+  },
+  "f.V": {
+   "tex": "V",
+   "space": "lds",
+   "desc": "当前 KV tile 的 V：行优先，行跨度 D + 4",
+   "type": "bf16",
+   "code": "v_base"
+  },
+  "f.vr": {
+   "tex": "\\tilde V",
+   "space": "vgpr",
+   "desc": "预取在寄存器里的 V tile（每线程 NUM_V_VECS 个 8 元素向量）",
+   "type": "8×bf16",
+   "code": "_v_vecs_tile"
+  },
+  "f.s": {
+   "tex": "S^\\top",
+   "space": "vgpr",
+   "desc": "分数：BLOCK_N/16 个 16×16 f32 累加器（lane%16 = Q 行，每个 8 个 KV 位置）",
+   "type": "8×f32",
+   "code": "s_accs"
+  },
+  "f.p": {
+   "tex": "P^\\top",
+   "space": "vgpr",
+   "desc": "概率，截断成 bf16 后就是 GEMM2 的 B 片段",
+   "type": "8×bf16",
+   "code": "p_packs_all"
+  },
+  "f.m": {
+   "tex": "m",
+   "space": "vgpr",
+   "desc": "每个 Q 行的运行最大值（原始分数）",
+   "type": "f32",
+   "code": "m_running"
+  },
+  "f.l": {
+   "tex": "l",
+   "space": "vgpr",
+   "desc": "每个 Q 行的运行分母",
+   "type": "f32",
+   "code": "l_running"
+  },
+  "f.o": {
+   "tex": "O^\\top",
+   "space": "vgpr",
+   "desc": "输出：D/16 个 16×16 f32 累加器（lane%16 = Q 行，每个 8 个连续 d）",
+   "type": "8×f32",
+   "code": "o_accs"
+  },
+  "f.c": {
+   "tex": "c",
+   "space": "const",
+   "desc": "softmax_scale · log2 e",
+   "type": "f32",
+   "code": "c_sm_scale_log2e"
+  },
+  "f.mn": {
+   "tex": "m'",
+   "space": "vgpr",
+   "desc": "本拍之后的行最大值",
+   "type": "f32",
+   "code": "m_new_raw"
+  },
+  "f.pf": {
+   "tex": "p",
+   "space": "vgpr",
+   "desc": "本拍的概率（f32），布局同 Sᵀ",
+   "type": "f32",
+   "code": "p_vals"
+  },
+  "f.corr": {
+   "tex": "\\alpha",
+   "space": "vgpr",
+   "desc": "旧累加值的校正因子 exp2((m − m')·c)",
+   "type": "f32",
+   "code": "corr"
+  },
+  "CoopLoadK": {
+   "desc": "全 WG 把 K tile 读进寄存器再写进 LDS",
+   "at": "kernels/fmha_gfx1201/flash_attn_func.py::build_flash_attn_func_module.flash_attn_func_kernel.coop_load_k"
+  },
+  "LoadV": {
+   "desc": "全 WG 发出 V tile 的全局读，结果留在寄存器",
+   "at": "kernels/fmha_gfx1201/flash_attn_func.py::build_flash_attn_func_module.flash_attn_func_kernel.coop_load_v_global"
+  },
+  "StoreV": {
+   "desc": "把寄存器里的 V 写进 LDS",
+   "at": "kernels/fmha_gfx1201/flash_attn_func.py::build_flash_attn_func_module.flash_attn_func_kernel.coop_store_v_lds"
+  },
+  "MaskScores": {
+   "desc": "越界或因果之外的分数置 −∞",
+   "at": "kernels/fmha_gfx1201/flash_attn_func_common.py::mask_scores"
+  },
+  "FmhaBf16": {
+   "tex": "",
+   "space": "proc",
+   "desc": "BF16 kernel 的 KV 循环",
+   "code": "flash_attn_func_kernel",
+   "at": "kernels/fmha_gfx1201/flash_attn_func.py::446"
+  },
+  "q.x": {
+   "tex": "x",
+   "space": "vgpr",
+   "desc": "本 lane 的 VEC = D/32 个元素（f32），FWHT 在它上面原地进行",
+   "type": "VEC×f32",
+   "code": "xf"
+  },
+  "Fwht": {
+   "tex": "",
+   "space": "proc",
+   "desc": "寄存器里的 Fast Walsh-Hadamard 变换",
+   "code": "kernel（rotate 分支）",
+   "at": "kernels/fp8_quant_gfx1201.py::132"
+  }
+ },
+ "tv_layouts": {
+  "rdna4_a": {
+   "title": "RDNA4 WMMA 的 A 片段（行 M × 列 K）：lane%16 = 行，lane/16 选 K 的前后 8 个",
+   "cute": "((16,2),8):((1,128),16)",
+   "tile": [
+    16,
+    16
+   ],
+   "warp_size": 32
+  },
+  "rdna4_b": {
+   "title": "RDNA4 WMMA 的 B 片段（行 K × 列 N）：lane%16 = 列，lane/16 选 K 的前后 8 个",
+   "cute": "((16,2),8):((16,8),1)",
+   "tile": [
+    16,
+    16
+   ],
+   "warp_size": 32
+  },
+  "rdna4_d": {
+   "title": "RDNA4 WMMA 的累加器（行 M × 列 N）：lane%16 = 列，lane/16 选行的前后 8 个——与 B 同布局",
+   "cute": "((16,2),8):((16,8),1)",
+   "tile": [
+    16,
+    16
+   ],
+   "warp_size": 32
+  }
+ }
+}

@@ -1,0 +1,1 @@
+<p>MegaMoE 的 stage-2：输出乘路由权重后不写本地，用 TDM gather-store 每 wave 每次 8 行直接写进 combine 缓冲（<a class="line-jump" data-jump="mega_moe_gfx1250/tdm_gather_shim.py::make_tensor_gather_descriptor">gather 描述符</a>）。基址是 lsa_ptr(0) + 偏移，行号 pe·K + slot（K = 相邻 rank 的 lsa_ptr 间距 / 槽步长），无效行用越界索引 K·world 让硬件丢弃。线格式可以是 bf16，也可以在尾声量化成 MXFP8 / MXFP4（pk8 + E8M0 行）。行映射和路由权重在主循环之前就预读，延迟被主循环盖住。</p>

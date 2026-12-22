@@ -1,0 +1,706 @@
+{
+ "mod_doc": "one-shot 的准备期：把一次调用钉死成查询，编译它可能用到的全部 launcher 变体并热身，运行期只剩转调通道的 _run_prepared_*。",
+ "func_docs": {
+  "_dtype_name": {
+   "summary": "把 float16 / bfloat16 / float32 映射成字符串名。这个名字写进 PcieQuery 的 call 和 setup，是内核编译键的一部分，运行时也用它比对输入元数据。其它 dtype 直接抛 KeyError（pcie_oneshot 里的同名函数抛 TypeError）。",
+   "params": {
+    "dtype": "输入张量的元素类型"
+   },
+   "ret": "str：\"float16\"、\"bfloat16\" 或 \"float32\"",
+   "helper": true
+  },
+  "_input_from_call": {
+   "summary": "从调用参数映射里取出键 inp，要求它是真实的 torch.Tensor，否则抛 TypeError。只有 query_from_runtime 用它，那条路径从活的输入张量推出计划。",
+   "params": {
+    "call": "调用参数，必须含键 inp"
+   },
+   "ret": "torch.Tensor：本次 all-reduce 的输入",
+   "helper": true
+  },
+  "_state": {
+   "summary": "取运行时背后的 native 状态：runtime._ext 是纯 Python 的 _CuTeOneshotBackend，runtime._ptr 是它的整数句柄。返回的 _CuTeOneshotState 里有信号表地址、eager 指针表、双缓冲槽相位和已装入的 graph 发射计划。传入的对象不是 oneshot 运行时（AttributeError / KeyError）时改抛 TypeError；句柄已关闭时 backend 抛的 RuntimeError 原样透出。",
+   "params": {
+    "runtime": [
+     "PCIeOneshotAllReduce 或池中的通道",
+     "已经建好 IPC 缓冲的 oneshot 运行时"
+    ]
+   },
+   "ret": "_CuTeOneshotState：该运行时的 native 状态",
+   "helper": true
+  },
+  "_InvocationTensor": {
+   "summary": "只含元数据的张量替身：冻结 dataclass，提供 backend 计算发射配置时读的 shape、dtype、stride()、device、ndim、numel()、element_size()。有了它，vLLM 在权重阶段只凭声明的形状就能复用 _plain_graph_plan / _fused_launch_config 推出发射几何，不需要真实输入缓冲。",
+   "params": {
+    "shape": [
+     "tuple[int, ...]",
+     "声明的形状"
+    ],
+    "dtype": [
+     "torch.dtype",
+     "元素类型"
+    ],
+    "_stride": [
+     "tuple[int, ...]",
+     "各维步长（元素）"
+    ],
+    "device": [
+     "torch.device",
+     "运行时所在 GPU"
+    ],
+    "alignment": [
+     "int",
+     "输入对齐（字节，默认 16）；之后没有代码读取"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "_InvocationTensor.ndim": {
+   "summary": "返回维数 len(shape)，模拟 torch.Tensor.ndim 属性。",
+   "ret": "int：维数",
+   "helper": true
+  },
+  "_InvocationTensor.numel": {
+   "summary": "返回 shape 各维之积（空 shape 为 1），即元素总数；乘以 element_size() 就是这次 all-reduce 的字节数。",
+   "ret": "int：元素数",
+   "helper": true
+  },
+  "_InvocationTensor.element_size": {
+   "summary": "返回 dtype.itemsize，即每个元素的字节数，用来换算 16 字节 pack 里的元素数。",
+   "ret": "int：每元素字节数",
+   "helper": true
+  },
+  "_InvocationTensor.stride": {
+   "summary": "返回构造时给的步长元组（以元素计），模拟 torch.Tensor.stride()；运行期 _check_input 用真实输入的步长与它逐项比对。",
+   "ret": "tuple[int, ...]：各维步长",
+   "helper": true
+  },
+  "_contiguous_strides": {
+   "summary": "按行主序（最后一维步长为 1）算出连续张量的步长，单位是元素；声明里没给 strides 时用它。例如形状 (8, 5120) 得 (5120, 1)。",
+   "ret": "tuple[int, ...]：各维步长（元素）",
+   "helper": true
+  },
+  "_owned_resident_layout": {
+   "summary": "统计运行时本端真正拥有的常驻显存：rank_data 指针表张量的字节数；每个本端导出的 IPC slab 的大小（信号区 meta_size 对齐到 256 B，加两份 eager 暂存槽，每份是 eager_buffer_bytes 乘分片数再对齐）；以及 slab 个数。只数 _owned_buffers 里本端导出的分配，映射进来的对端地址不算；没有 eager 缓冲时 slab 记 0。",
+   "params": {
+    "runtime": [
+     "PCIeOneshotAllReduce 或池中的通道",
+     "oneshot 运行时"
+    ],
+    "native": [
+     "_CuTeOneshotState",
+     "_state(runtime) 的结果"
+    ]
+   },
+   "ret": "tuple[int, int, int]：(rank_data 字节数, 每个 slab 字节数, 本端 slab 个数)",
+   "helper": true
+  },
+  "_plain_launcher_metadata": {
+   "summary": "为 plain all-reduce 一次算出两套发射参数：graph 通道的（_plain_graph_plan，graph_channel=True）和 eager 的（_plain_launch_config，graph_channel=False），连同 size_packs、stage_input、设备号、远端 push 区大小打包成 PcieQuery.call。分两套是因为 TP2 peer-push 只在 graph 通道启用；TP4 两套都是 pull，几何相同。",
+   "params": {
+    "backend": [
+     "_CuTeOneshotBackend",
+     "runtime._ext"
+    ],
+    "native": [
+     "_CuTeOneshotState",
+     "运行时 native 状态"
+    ],
+    "inp": [
+     "torch.Tensor 或 _InvocationTensor",
+     "真实输入或只含元数据的替身"
+    ]
+   },
+   "ret": "dict：dtype、transport / threads / blocks（graph）、eager_transport / eager_threads / eager_blocks、size_packs、stage_input、device_index、remote_push_region_packs",
+   "helper": true
+  },
+  "query_from_metadata": {
+   "summary": "只凭声明的形状、步长和 dtype 构造 PcieQuery，不需要真实输入张量；vLLM 在权重阶段为每个要走 oneshot 的调用点声明一次。它检查 surface、dtype 和字节数（不超过 runtime.max_size 且是 16 的倍数），按运行时有无 eager 暂存缓冲决定要编译的槽变体，把发射几何放进 call，把形状、步长、常驻显存布局和 registered 标志放进 setup。",
+   "params": {
+    "surface": "调用入口名，属于 plain 或 fused 两组之一",
+    "shape": "输入形状",
+    "dtype": "输入元素类型",
+    "strides": "输入步长；None 表示行主序连续",
+    "alignment": "输入对齐字节数，只存进 _InvocationTensor"
+   },
+   "ret": "PcieQuery：surface、world_size、rank、topology=\"pcie_ipc\"、call（发射参数）、setup（输入契约与资源）"
+  },
+  "query_from_runtime": {
+   "summary": "与 query_from_metadata 推出同样的 PcieQuery，但从调用映射里的真实输入张量出发：先核对设备一致，再用 runtime.should_allreduce 做完整的功能检查（运行时未关闭、dtype、不超过 max_size、16 字节整数倍、弱连续）。0 维输入的 rows 记 1。",
+   "params": {
+    "surface": [
+     "str",
+     "调用入口名"
+    ],
+    "call": [
+     "Mapping[str, object]",
+     "调用参数，含真实输入 inp"
+    ]
+   },
+   "ret": "PcieQuery：与 query_from_metadata 相同结构",
+   "helper": true
+  },
+  "compile_oneshot_surface": {
+   "summary": "准备期的编译入口：从编码后的查询重建 PcieQuery，在目标 GPU 上为 setup.variants 里每个 (device_slot_selection, slot_bias) 取得一个 CuTe 启动器。plain 用 get_oneshot_launcher（graph 变体用 graph 的 transport / threads，eager 变体用 eager 的），fused 用 get_fused_oneshot_launcher。结果由 program_cache 缓存，CUDA graph 捕获时不再发生任何编译。",
+   "params": {
+    "query_payload": [
+     "映射（TUNING.encode_query 的结果）",
+     "可序列化的查询编码"
+    ],
+    "ordinal": [
+     "int",
+     "目标 CUDA 设备序号"
+    ]
+   },
+   "ret": "dict[tuple[bool, int], 启动器]：槽变体到启动器的映射"
+  },
+  "_OneshotExecutionState": {
+   "summary": "准备好的执行状态：持有 PcieQuery、所属运行时、只读的启动器表（槽变体到启动器），以及直接 registered 模式下绑定的输入张量。由 plan 的 materialize 创建，生命期跟随准备好的计划；run_plain / run_fused 只做元数据检查，然后转给运行时的 _run_prepared_plain / _run_prepared_fused，不编译、不分配。",
+   "params": {
+    "query": [
+     "PcieQuery",
+     "声明的调用"
+    ],
+    "runtime": [
+     "PCIeOneshotAllReduce 或池中的通道",
+     "计划所属的运行时"
+    ],
+    "launchers": [
+     "Mapping[tuple[bool, int], object]",
+     "槽变体到已加载启动器"
+    ],
+    "_bound_input": [
+     "torch.Tensor | None",
+     "绑定的输入，默认 None"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "_OneshotExecutionState.__post_init__": {
+   "summary": "构造时核对 setup.variants 列出的每个槽变体都有启动器，缺了就抛 RuntimeError。缺编译的问题因此在准备期暴露，而不是等到 graph 捕获、或某次 replay 换到另一个槽相位时才暴露。",
+   "ret": "None",
+   "helper": true
+  },
+  "_OneshotExecutionState.require_runtime": {
+   "summary": "确认传入的运行时就是计划绑定的那个对象，且 rank、world_size 与查询一致，否则抛 ValueError。IPC 指针表和信号区都属于具体的运行时，换一个运行时这些地址就不成立。",
+   "params": {
+    "runtime": [
+     "PCIeOneshotAllReduce 或池中的通道",
+     "调用方持有的运行时"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_OneshotExecutionState._check_input": {
+   "summary": "把输入的 shape、stride、dtype 名和设备号与 setup 逐项比较，不一致抛 ValueError。size_packs、blocks、rows 等发射参数都按这份契约算出，形状一变就会读写越界。数据指针不在这里比对。",
+   "params": {
+    "inp": [
+     "torch.Tensor",
+     "本次调用的输入"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_OneshotExecutionState.bind_input": {
+   "summary": "准备期把真实输入绑定到计划：先核对元数据，再调用运行时的 _prepare_prepared_surface——它在 CUDA graph 捕获期间直接报错，检查直接模式的输入指针已注册，并为 plain surface 把 graph 发射计划写进 native 状态。只有直接 registered 模式保留该张量（生产者的指针就是契约）；eager 暂存模式每次把输入拷进固定的 IPC 槽，不保留预热用的临时张量。",
+   "params": {
+    "inp": "准备期使用的输入缓冲"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_OneshotExecutionState._require_bound_input": {
+   "summary": "每次运行前的检查：元数据必须与计划一致；eager 暂存模式不需要绑定；直接 registered 模式如果准备期没有绑定输入就抛 RuntimeError。",
+   "params": {
+    "inp": [
+     "torch.Tensor",
+     "本次调用的输入"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_OneshotExecutionState.run_plain": {
+   "summary": "执行一次准备好的 plain all-reduce：检查输入后调用运行时的 _run_prepared_plain。后者按当前的 (device_slot_selection, slot_bias) 从启动器表取预编译的变体，选指针表，用 query.call 里的 size_packs 和 blocks（graph）或 eager_blocks 发射。整条路径不编译，所以可以在 CUDA graph 捕获中调用。",
+   "params": {
+    "inp": [
+     "torch.Tensor",
+     "本 rank 的输入"
+    ],
+    "out": [
+     "torch.Tensor",
+     "all-reduce 结果，形状同 inp"
+    ]
+   },
+   "ret": "None（结果写入 out）",
+   "helper": true
+  },
+  "_OneshotExecutionState.run_fused": {
+   "summary": "执行一次准备好的 all-reduce + 残差加 + RMSNorm：检查输入后调用 _run_prepared_fused，用 query.call 的 hidden_packs、rows、ctas_per_row、blocks 发射预编译的 fused 变体。residual_out 得到 all-reduce 结果加 residual，out 得到它乘 weight 的 RMSNorm。",
+   "params": {
+    "inp": [
+     "torch.Tensor",
+     "本 rank 的部分和"
+    ],
+    "residual": [
+     "torch.Tensor",
+     "残差输入"
+    ],
+    "weight": [
+     "torch.Tensor",
+     "RMSNorm 权重"
+    ],
+    "out": [
+     "torch.Tensor",
+     "归一化输出"
+    ],
+    "residual_out": [
+     "torch.Tensor",
+     "新残差输出"
+    ],
+    "epsilon": [
+     "float",
+     "RMSNorm 的 epsilon"
+    ]
+   },
+   "ret": "None（结果写入 out 和 residual_out）",
+   "helper": true
+  },
+  "_prepare_plain_call": {
+   "summary": "准备期把调用方持有的 plain all-reduce 变成 PreparedCall：先 bind_input（核对契约、装入 graph 计划），再返回运行闭包 state.run_plain(inp, out)，output 为 out。produce / reset / restore / owners 原样转交：vLLM 用 produce 往输入填全 1 供预热运行，用 reset / restore 在直接模式下先快照、后还原借用的生产者缓冲，owners 保存快照张量。",
+   "params": {
+    "state": "materialize 得到的执行状态",
+    "inp": "输入缓冲（graph 中固定使用的地址）",
+    "out": "输出缓冲"
+   },
+   "ret": "PreparedCall：run 闭包与 output=out",
+   "helper": true
+  },
+  "_prepare_fused_call": {
+   "summary": "fused 版本的 PreparedCall 构造：先 bind_input，再返回调用 state.run_fused 的闭包，output 为 (out, residual_out)；残差、权重、epsilon 都在准备期固定下来，graph 捕获时用的就是这些缓冲。",
+   "params": {
+    "state": "materialize 得到的执行状态",
+    "inp": "输入缓冲",
+    "residual": "残差缓冲",
+    "residual_out": "新残差输出（vLLM 传入与 residual 同一块）"
+   },
+   "ret": "PreparedCall：run 闭包与 output=(out, residual_out)",
+   "helper": true
+  },
+  "plan": {
+   "summary": "把一个 PcieQuery 声明成 Plan：校验查询类型与 surface，要求已存在的运行时，拒绝额外的 invocation（语义全在查询里），然后登记三件事：按名字引用 compile_oneshot_surface 的编译任务、运行时的常驻显存需求、materialize 回调。plan 本身不编译、不分配、不发射；编译在准备期统一完成，CUDA graph 捕获因此永远不是第一次编译或加载内核的调用。",
+   "params": {
+    "query": "query_from_metadata / query_from_runtime 的结果",
+    "runtime": [
+     "PCIeOneshotAllReduce 或池中的通道",
+     "已建立 IPC 缓冲的运行时"
+    ],
+    "invocation": [
+     "FrozenMapping",
+     "必须为空"
+    ],
+    "override": "交给 Plan 的配置覆盖；不影响启动器"
+   },
+   "ret": "Plan：带编译任务、显存需求和 materialize 回调"
+  },
+  "plan.materialize": {
+   "summary": "准备框架物化计划时调用：编译或从缓存取回该查询的全部槽变体启动器（load_programs 加载进本进程），包成只读映射交给 _OneshotExecutionState，后者立刻核对变体是否齐全。",
+   "params": {
+    "selection": [
+     "PcieConfig",
+     "框架选定的配置，未使用"
+    ],
+    "device": [
+     "准备框架的设备描述",
+     "目标设备，取其 ordinal"
+    ]
+   },
+   "ret": "_OneshotExecutionState：准备好的执行状态",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 27,
+   "needle": "_PLAIN_SURFACES = frozenset",
+   "title": "两类入口",
+   "body": "单机运行时和通道池各有一个 plain 入口和一个 fused（残差加 + RMSNorm）入口；查询、编译、运行都按这两组分派。"
+  },
+  {
+   "line": 49,
+   "needle": "runtime._ext._state(runtime._ptr)",
+   "title": "native 状态",
+   "body": "_ext 是纯 Python 的 _CuTeOneshotBackend，_ptr 只是它的整数句柄；状态里有信号表、eager 指针表和双缓冲槽相位。"
+  },
+  {
+   "line": 104,
+   "needle": "runtime._ext.meta_size()",
+   "title": "信号区大小",
+   "body": "meta_size 返回 _SIGNAL_BYTES = 150,528 B（标志、屏障、graph epoch），对齐到 256 B 后放在 slab 开头。"
+  },
+  {
+   "line": 106,
+   "needle": "slab_nbytes = signal_nbytes + 2 * eager_nbytes",
+   "title": "双缓冲",
+   "body": "每个 slab 含两份 eager 暂存槽：相邻两次调用写不同的槽，对端还在读上一次的数据时不会被覆盖。"
+  },
+  {
+   "line": 113,
+   "needle": "graph_channel=False",
+   "title": "eager 配置",
+   "body": "同一输入再按非 graph 通道算一遍；TP2 peer-push 只在 graph 通道启用，所以 eager 与 graph 可能走不同 transport。"
+  },
+  {
+   "line": 140,
+   "needle": "> runtime.max_size",
+   "title": "容量检查",
+   "body": "字节数不得超过运行时建立时的 max_size，且必须是 16 的倍数：内核以 16 字节 pack 为单位搬运。"
+  },
+  {
+   "line": 146,
+   "needle": "stage_input = native.eager_tables is not None",
+   "title": "暂存模式",
+   "body": "有 eager 指针表就是暂存模式：内核先把输入拷进本端 IPC 槽，再让对端读；否则内核直接读生产者已注册的输入缓冲。"
+  },
+  {
+   "line": 147,
+   "needle": "variants = ((False, 0), (True, 0), (True, 1))",
+   "title": "三个槽变体",
+   "body": "(False, 0) 由 host 选槽；(True, 0) 与 (True, 1) 由设备读 epoch 选槽，偏置是编译期常量，到第一次捕获才知道用哪个，所以两个都编译。"
+  },
+  {
+   "line": 160,
+   "needle": "if rows > 36:",
+   "title": "行数上限",
+   "body": "36 即 pcie_oneshot 的 _MAX_BLOCKS：每行至少一个 CTA，整个 grid 不超过 36 个 CTA。"
+  },
+  {
+   "line": 162,
+   "needle": "min_ctas = (hidden_packs + threads * 3 - 1)",
+   "title": "寄存器容量",
+   "body": "每线程寄存器最多存 3 个 pack（_REG_PACKS），一行至少要这么多 CTA 才能整行留在寄存器里归一化。"
+  },
+  {
+   "line": 164,
+   "needle": "ctas = override if override > 0",
+   "title": "每行 CTA 数",
+   "body": "默认至少凑够 3 个 CTA（行少时每行多分），环境变量可强制；下一行再夹到 36 // rows。"
+  },
+  {
+   "line": 195,
+   "needle": "topology=\"pcie_ipc\"",
+   "title": "call 与 setup",
+   "body": "call 决定编译哪个内核和 grid 大小，setup 是运行时必须一致的输入契约与资源；都冻结成 FrozenMapping，查询可哈希、可去重。"
+  },
+  {
+   "line": 208,
+   "needle": "runtime.should_allreduce(inp)",
+   "title": "功能检查",
+   "body": "包括运行时未关闭、dtype、不超过 max_size、16 字节整数倍和弱连续（裸指针遍历恰好覆盖每个元素一次）。"
+  },
+  {
+   "line": 270,
+   "needle": "@program_cache(scope=\"preparation\")",
+   "title": "编译缓存",
+   "body": "按编码后的查询和设备序号缓存结果；编译任务先跑过时，materialize 的调用直接命中。"
+  },
+  {
+   "line": 288,
+   "needle": "call[\"transport\"] if variant[0]",
+   "title": "按变体取参数",
+   "body": "graph 变体用 graph 计划的 transport / threads，eager 变体用 eager 的；TP4 默认两者都是 pull、256 线程。"
+  },
+  {
+   "line": 338,
+   "needle": "self.runtime._prepare_prepared_surface(self.query, inp)",
+   "title": "装入 graph 计划",
+   "body": "在捕获中调用会报错；它把 plain 的 _PlainGraphLaunchPlan 写进 plain_graph_plans，运行期只查不建。"
+  },
+  {
+   "line": 343,
+   "needle": "self._bound_input = inp if",
+   "title": "保留谁",
+   "body": "只有直接 registered 模式保留输入：内核读的正是这块生产者缓冲的地址。"
+  },
+  {
+   "line": 355,
+   "needle": "self.runtime._run_prepared_plain(",
+   "title": "转给运行时",
+   "body": "运行时按 (device_slot_selection, slot_bias) 取预编译变体、选指针表并发射；没有编译，可在 CUDA graph 捕获中调用。"
+  },
+  {
+   "line": 371,
+   "needle": "run=lambda: state.run_plain(inp, out)",
+   "title": "固定缓冲",
+   "body": "闭包捕获准备期的 inp 和 out：graph 捕获和 replay 用的就是这两块缓冲的地址。"
+  },
+  {
+   "line": 400,
+   "needle": "if invocation:",
+   "title": "语义在查询里",
+   "body": "oneshot 不接受额外的 invocation 参数，形状、几何、变体都必须已写进 PcieQuery。"
+  },
+  {
+   "line": 404,
+   "needle": "load_programs(compile_oneshot_surface(",
+   "title": "物化",
+   "body": "取回（必要时编译）全部槽变体并加载进本进程，再包成只读映射。"
+  },
+  {
+   "line": 411,
+   "needle": "resident = rank_data_nbytes + slab_nbytes * owned_slab_count",
+   "title": "常驻显存",
+   "body": "声明的是运行时已经分配好的显存：指针表加每个本端 slab，不含映射进来的对端缓冲。"
+  },
+  {
+   "line": 417,
+   "needle": "\"b12x.comm.pcie._oneshot_preparation:compile_oneshot_surface\"",
+   "title": "按名字编译",
+   "body": "编译任务只带函数路径和可序列化的查询，准备框架可以统一调度编译。"
+  },
+  {
+   "line": 423,
+   "needle": "(\"pcie-oneshot-runtime\", id(runtime))",
+   "title": "按运行时计",
+   "body": "键里是运行时对象的 id：同一运行时上的多个计划声明的是同一份常驻显存。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    88,
+    107
+   ],
+   "title": "常驻显存：slab 布局",
+   "html": "<p>一个本端 IPC slab = 信号区（<code>meta_size</code> = 150,528 B，本身已是 256 的倍数）+ <b>两份</b> eager 暂存槽（双缓冲，每份 <code>eager_bytes</code> × <code>shards</code> 后对齐到 256 B）。TP4 默认 pull 的分片数是 1；打开 push 或 TP4 fused remote push 时每个源 rank 占一片。</p><p>slab 个数取 <code>_owned_buffers</code>：只数本端 <code>cudaMalloc</code> 并导出的分配，对端映射进来的地址不占本端显存。</p>"
+  },
+  {
+   "lines": [
+    131,
+    147
+   ],
+   "title": "只凭元数据的检查",
+   "html": "<p>先按声明构造 <code>_InvocationTensor</code>（未给步长时按行主序连续），再查三件事：surface 属于两组之一；dtype 是 FP16 / BF16 / FP32；字节数不超过 <code>max_size</code> 且是 16 的倍数。这里不查弱连续，<code>query_from_runtime</code> 会查。</p><p>有 eager 暂存缓冲时要编译 3 个槽变体：<code>(False, 0)</code> 是 host 选槽的 eager 内核，<code>(True, 0)</code> / <code>(True, 1)</code> 是设备端选槽、epoch 偏置不同的 graph 内核；直接 registered 模式只有 eager 一个。</p>"
+  },
+  {
+   "lines": [
+    152,
+    173
+   ],
+   "title": "fused 发射几何",
+   "html": "<p>一行 hidden 切成 16 字节 pack。每线程寄存器最多放 3 个 pack，于是一行至少要 <code>min_ctas</code> = ⌈hidden_packs ÷ (threads × 3)⌉ 个 CTA；默认取 max(1, 3 // rows, min_ctas)，再夹到 36 // rows 以内，使 rows × ctas ≤ 36。</p><p>DS4.1 hidden 5120 的 BF16 行是 640 个 pack，threads 默认 256：1 行时每行 3 个 CTA，共 3 个；8 行（解码 1 + 7 个草稿 token）时每行 1 个 CTA，共 8 个，每行由单个 CTA 归一化。</p>"
+  },
+  {
+   "lines": [
+    177,
+    192
+   ],
+   "title": "setup：输入契约与资源",
+   "html": "<p><code>call</code> 放发射参数（编译哪个内核、grid 多大），<code>setup</code> 放运行时必须保持一致的东西：shape / stride / dtype / 设备号（<code>_check_input</code> 每次比对）、rank_data 与 slab 的常驻字节、eager 槽大小与分片数、<code>registered</code> 标志和 <code>variants</code>。两者都冻结成 <code>FrozenMapping</code>，<code>PcieQuery</code> 因而可哈希，vLLM 用它为相同的调用点复用同一个计划。</p>"
+  },
+  {
+   "lines": [
+    279,
+    303
+   ],
+   "title": "一个查询，编译全部槽变体",
+   "html": "<p>在目标 GPU 上逐个变体取启动器。plain：<code>variant[0]</code> 为真（graph 通道）时用 graph 计划的 transport / threads，否则用 eager 的，TP2 peer-push 只出现在 graph 变体里；fused 的三个变体共用同一 mode 和 threads，只差槽选择。<code>slot_bias</code> 是编译期常量，偏置 0 和 1 各是一个内核。</p><p><code>get_oneshot_launcher</code> 自带进程内缓存；内核解析被冻结之后再遇到没编译过的键会直接报错，而不是在捕获中编译。</p>"
+  },
+  {
+   "lines": [
+    336,
+    343
+   ],
+   "title": "绑定输入",
+   "html": "<p>绑定只发生在准备期：<code>_prepare_prepared_surface</code> 在当前流正被捕获时报错，检查直接模式的输入指针已在运行时注册，并为 plain surface 把 <code>_PlainGraphLaunchPlan</code> 写进 <code>plain_graph_plans</code>，运行期的 <code>_run_prepared_plain</code> 只查不建。</p><p>eager 暂存模式下内核每次把输入拷进固定的 IPC 槽，预热用的临时张量不必保留；直接模式下内核从生产者的缓冲读，地址就是契约，所以要保留。</p>"
+  },
+  {
+   "lines": [
+    403,
+    426
+   ],
+   "title": "Plan：编译、显存、物化",
+   "html": "<p><code>plan</code> 不编译也不分配，只登记三件事：<code>_compile_jobs</code> 以“模块:函数”名字引用 <code>compile_oneshot_surface</code>，准备框架在任何捕获之前统一编译；<code>_memory_requirements</code> 声明运行时已经常驻的显存，键里有 <code>id(runtime)</code>；<code>materialize</code> 取回编译结果（<code>load_programs</code>）并包成 <code>_OneshotExecutionState</code>。</p><p><code>selection</code> 和 <code>override</code> 都不影响启动器：oneshot 的几何完全由查询决定。</p>"
+  }
+ ],
+ "vars": {
+  "_PLAIN_SURFACES": [
+   "frozenset[str]",
+   "2 项",
+   "plain all-reduce 的两个 surface：OneshotAllReduce 与 OneshotAllReducePool 的 all_reduce"
+  ],
+  "_FUSED_SURFACES": [
+   "frozenset[str]",
+   "2 项",
+   "all-reduce + 残差加 + RMSNorm 的两个 surface"
+  ],
+  "IPC_SLAB_ALIGNMENT": [
+   "int",
+   "B",
+   "IPC slab 内各区的对齐粒度，pcie_oneshot 定义为 256"
+  ],
+  "TUNING": [
+   "调优契约对象",
+   "—",
+   "Plan 的 contract，也是 PcieQuery 的编码器（encode_query）"
+  ],
+  "native": [
+   "_CuTeOneshotState",
+   "—",
+   "运行时 native 状态：信号表、eager 指针表、槽相位、graph 计划"
+  ],
+  "backend": [
+   "_CuTeOneshotBackend",
+   "—",
+   "runtime._ext，提供发射配置的计算函数"
+  ],
+  "tensor": [
+   "_InvocationTensor",
+   "—",
+   "按声明构造的元数据替身"
+  ],
+  "stage_input": [
+   "bool",
+   "—",
+   "运行时配置了 eager 暂存缓冲：输入先拷进本端 IPC 槽再供对端读"
+  ],
+  "variants": [
+   "tuple[tuple[bool, int], ...]",
+   "1 或 3 项",
+   "要编译的 (device_slot_selection, slot_bias) 槽变体"
+  ],
+  "launcher": [
+   "dict",
+   "—",
+   "发射参数，成为 PcieQuery.call"
+  ],
+  "registered": [
+   "bool",
+   "—",
+   "直接模式：内核直接读生产者已注册的输入缓冲"
+  ],
+  "setup": [
+   "dict",
+   "—",
+   "输入契约与常驻资源，成为 PcieQuery.setup"
+  ],
+  "graph": [
+   "_PlainGraphLaunchPlan",
+   "—",
+   "graph 通道的 plain 发射契约"
+  ],
+  "eager_transport": [
+   "str",
+   "—",
+   "eager 调用的传输方式；TP4 为 pull"
+  ],
+  "eager_threads": [
+   "int",
+   "线程/CTA",
+   "eager 调用每个 CTA 的线程数"
+  ],
+  "eager_blocks": [
+   "int",
+   "CTA",
+   "eager 调用的 grid 大小"
+  ],
+  "pack_elems": [
+   "int",
+   "元素",
+   "一个 16 字节 pack 里的元素数，BF16 为 8"
+  ],
+  "hidden_packs": [
+   "int",
+   "pack（16 B）",
+   "一行 hidden 的 pack 数；hidden 5120 的 BF16 行为 640"
+  ],
+  "rows": [
+   "int",
+   "行",
+   "numel 除以最后一维，即 token 行数；fused 最多 36"
+  ],
+  "min_ctas": [
+   "int",
+   "CTA/行",
+   "每线程寄存器最多放 3 个 pack 时一行至少要的 CTA 数"
+  ],
+  "override": [
+   "int",
+   "CTA/行",
+   "环境变量 B12X_PCIE_FUSED_CTAS_PER_ROW，大于 0 时强制每行 CTA 数"
+  ],
+  "ctas": [
+   "int",
+   "CTA/行",
+   "每行分给几个 CTA，写入 ctas_per_row"
+  ],
+  "rank_data_nbytes": [
+   "int",
+   "B",
+   "rank_data 指针表张量的字节数"
+  ],
+  "slab_nbytes": [
+   "int",
+   "B",
+   "一个本端 IPC slab：信号区加两份 eager 槽"
+  ],
+  "owned_slab_count": [
+   "int",
+   "个",
+   "本端导出的 IPC slab 个数，即 len(_owned_buffers)"
+  ],
+  "signal_nbytes": [
+   "int",
+   "B",
+   "信号区（标志、屏障、graph epoch）大小，meta_size 对齐到 256"
+  ],
+  "eager_bytes": [
+   "int | None",
+   "B",
+   "每份 eager 暂存槽的有效容量"
+  ],
+  "shards": [
+   "int",
+   "个",
+   "每份 eager 槽的分片数；TP4 默认 pull 为 1"
+  ],
+  "eager_nbytes": [
+   "int",
+   "B",
+   "一份 eager 暂存槽：eager_bytes 乘分片数，对齐到 256"
+  ],
+  "resident": [
+   "int",
+   "B",
+   "运行时常驻显存总量，声明给准备框架做显存预算"
+  ],
+  "query_payload": [
+   "映射",
+   "—",
+   "TUNING.encode_query(query) 的可序列化编码"
+  ],
+  "ordinal": [
+   "int",
+   "—",
+   "目标 CUDA 设备序号"
+  ],
+  "launchers": [
+   "Mapping[tuple[bool, int], 启动器]",
+   "1 或 3 项",
+   "槽变体到已编译加载的启动器（只读）"
+  ],
+  "_bound_input": [
+   "torch.Tensor | None",
+   "—",
+   "直接 registered 模式绑定的生产者输入；eager 模式为 None"
+  ],
+  "selection": [
+   "PcieConfig",
+   "—",
+   "准备框架选定的配置；materialize 不使用"
+  ]
+ }
+}

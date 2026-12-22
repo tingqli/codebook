@@ -1,0 +1,2 @@
+<p>wave 号 <code>w</code> → (token <code>w / (H/512)</code>, 列块 <code>w % (H/512)</code>)；lane 读 16 B = 8 个 bf16，先把 out 的同位置写 0，再 <code>_quant_fp8(vals, 16)</code>
+（16 lane = 128 列一组归约 amax），lane 写 8 个 FP8（2 个 i32），每组 lane 0 写 scale。</p>

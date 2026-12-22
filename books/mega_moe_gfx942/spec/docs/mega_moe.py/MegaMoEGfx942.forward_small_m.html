@@ -1,0 +1,2 @@
+<p>MegaMoEV2 的小输入入口。<code>max_tokens</code> 是所有 rank 中最多的行数（各卡相同），不能小于本卡行数、不能超过 small_M 容量；MI308X 上 ≤ 64 行时还会选
+BM=16 的 tiny 变体。它的内核在对端上自旋，<b>整个 grid 必须同时驻留</b>：调用期间别的 stream 不能占 CU，也不能在 CU mask 下运行。</p>

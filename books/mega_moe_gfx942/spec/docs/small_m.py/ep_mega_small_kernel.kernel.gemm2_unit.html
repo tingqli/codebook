@@ -1,0 +1,2 @@
+<p>单元 = (m-tile, 256 列输出块)。在等待 GEMM1 之前先发出 epilogue 要用的路由权重 <code>rw</code> 与回传要用的源 id <code>rid</code> 的读取（<a class="line-jump" data-jump="small_m.py::ep_mega_small_kernel.kernel.gemm2_unit.route_loads">route_loads</a>），
+然后 wave 0 自旋到 <code>SC_TILE[tile] ≥ NG</code>（agent scope），算 <a class="line-jump" data-jump="tasks.py::gemm2_task">gemm2_task</a>，最后 <a class="line-jump" data-jump="small_m.py::ep_mega_small_kernel.kernel.gemm2_unit.scatter">scatter</a> 把 bf16 结果写回源卡。</p>

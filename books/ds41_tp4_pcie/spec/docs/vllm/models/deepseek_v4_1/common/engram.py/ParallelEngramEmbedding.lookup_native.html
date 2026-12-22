@@ -1,0 +1,10 @@
+<p><a class="line-jump" data-jump="vllm/models/deepseek_v4_1/common/engram.py::ParallelEngramEmbedding.lookup_native"><code>lookup_native</code></a> 把行号拷进自己的 <code>hashes</code> 缓冲、绑定 plan，调 b12x 的 <a class="line-jump" data-jump="b12x/sequence/engram/_impl.py::run_lookup"><code>run_lookup</code></a> → 自定义算子 <a class="line-jump" data-jump="b12x/sequence/engram/_kernels.py::lookup_op"><code>lookup_op</code></a> → Triton kernel <a class="line-jump" data-jump="b12x/sequence/engram/_kernels.py::_lookup"><code>_lookup</code></a>。网格 (token, 24)，每个程序用 256 宽的向量读一行：</p><pre class="algo" title="\Call{Lookup}{}：行号 → BF16（RAM 模式下每次读都过 PCIe）">\ForPar{程序 $(t, h)$；向量 $j = 0..255$}
+\State $r \gets \v{eg.H}[t, h]$
+\If{$\v{eg.lo} \le r &lt; \v{eg.hi}$} \Comment{只读本卡那一片；约 6 个头落在这里}
+\State $q_j \gets \v{eg.W}[r - \v{eg.lo}, j]$ \Comment{一行 256 B：non-posted 读}
+\State $e_j \gets \v{eg.Sc}[r - \v{eg.lo}, \lfloor j/32 \rfloor]$ \Comment{8 B 标度：再一次读}
+\State $\v{eg.Y}[t, 256h + j] \gets \mathrm{bf16}(q_j \cdot 2^{e_j - 127})$
+\Else
+\State $\v{eg.Y}[t, 256h + j] \gets 0$ \Comment{别的卡负责这一行}
+\EndIf
+\EndFor</pre><p>E8M0 字节 e 表示 \(2^{e-127}\)（0 表示 \(2^{-127}\) 而不是 0，255 是 NaN）。输出写在 <code>staged_rows[t, 256h:256h+256]</code>。在 RAM 模式下 <code>W</code>、<code>σ</code> 是主机内存的设备别名：一个程序的 256 B 是一次连续的 PCIe 读请求流，标度又是一次 8 B 的读。</p>

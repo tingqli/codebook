@@ -1,0 +1,2 @@
+<p>main 路径的大核：<a class="line-jump" data-jump="main.py::tasks">tasks</a>(split=True) 提供 128 行 block 的 GEMM1 / GEMM2 任务，交给 <a class="line-jump" data-jump="mega.py::mega_kernel">mega_kernel</a>，打开 <code>prefetch</code> 与 <code>small_chunks</code>，
+并用 <a class="line-jump" data-jump="hw.py::34">NO_PACKED_FP32</a> 关掉 packed FP32（gfx94x 的 <code>v_pk_*_f32</code> 不能与 MFMA 共发射，main 因此慢 4–6%）。<code>split</code>：ratio 表的 load 全部放在 store 之前（实测快 0.2–1.5%）。</p>

@@ -1,0 +1,9 @@
+<pre class="algo" title="\Call{KStep}{}：一个 k128，屏障与 TDM 发射夹在 WMMA 之间">\Input{当前槽 $\v{moe.c}$；屏障前 $\v{moe.p}$ 条、屏障内 $\v{moe.f}$ 条 WMMA}
+\State \Call{MmaRange}{$0, \v{moe.p}$} \Comment{先发一部分，不依赖屏障}
+\If{本步要回收一个 LDS 级} \code{s_wait_dscnt(0)} \Comment{旧级上的 DS 读先收尾}
+\State \code{tensor_wait}($n$)；\code{s_barrier_signal(-1)} \Comment{本级的 TDM 已落地}
+\State \Call{MmaRange}{$\v{moe.p}, \v{moe.p} + \v{moe.f}$} \Comment{屏障内的 WMMA 盖住等待}
+\State \code{s_barrier_wait(-1)} \Comment{所有 wave 都已读完被回收的级}
+\State \Call{MoeIssue}{} \Comment{TDM 写进刚回收的级}
+\State $\v{moe.n} \gets$ \Call{LoadSlot}{} \Comment{下一个 k128 的片段}
+\State \Call{MmaRange}{$\v{moe.p} + \v{moe.f}, \v{moe.na}$} \Comment{其余 WMMA，可选先 \code{s_setprio(1)}}</pre><p>两个寄存器槽交替：当前槽在算，下一个 k128 的片段读进另一个槽。carry 时 tile 的最后一个 k128 读的是下一个 tile 的第一个 k128。p、f 来自调度超参；emit_hints 再用 sched_mfma / sched_dsrd / sched_vmem 把 DS 读和 TDM 均匀插进 WMMA 流。</p>

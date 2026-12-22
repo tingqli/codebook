@@ -1,0 +1,75 @@
+{
+ "mod_doc": "两个 attention kernel 共用的三个函数：协作加载的几何、Sᵀ 累加器拍平、因果与尾部 mask。",
+ "func_docs": {
+  "kv_load_schedule": {
+   "summary": "协作加载的几何：一行 D 个元素由 D / VEC 个线程读；BLOCK_N 行共 BLOCK_N × D / VEC 个向量，按 WG 线程数分批；最后一批不满时需要越界保护。",
+   "params": {
+    "block_size": "WG 线程数",
+    "vec_width": "每线程一次读的元素数"
+   },
+   "ret": "(每行线程数, 批数, 是否需要保护)"
+  },
+  "flatten_scores": {
+   "summary": "把 Sᵀ 累加器拍平成列表：第 acc 个累加器的第 row 个元素排在 acc × 8 + row；它对应的 KV 位置是 acc × 16 + klane × 8 + row。",
+   "params": {
+    "s_accs": "Sᵀ 累加器列表"
+   },
+   "ret": "list[f32]：本 lane 的 NUM_S_ACCS × 8 个分数",
+   "helper": true
+  },
+  "mask_scores": {
+   "summary": "按因果（KV 列 > Q 行）或真实长度（KV 列 ≥ seq_len_real）把分数置为 −inf；本 lane 第 (acc, row) 个分数的 KV 列 = kv_block_start + acc × 16 + row + klane × 8。",
+   "params": {
+    "scores": "拍平后的分数",
+    "kv_block_start": "KV tile 首行",
+    "klane": "lane // 16",
+    "q_row_i32": "本 lane 的 Q 行",
+    "seq_len_real": "KV 真实长度",
+    "c_neg_inf": "常量 −inf",
+    "causal": "True：因果 mask；False：尾部长度 mask"
+   },
+   "ret": "list[f32]：mask 后的分数"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 14,
+   "needle": "num_batches = (total_chunks + block_size - 1) // block_size",
+   "title": "分批",
+   "body": "BLOCK_N × D / VEC 个向量按 WG 线程数分批，向上取整。"
+  },
+  {
+   "line": 49,
+   "needle": "col_i32 > q_row_i32 if const_expr(causal) else col_i32 >= seq_len_real",
+   "title": "两种 mask",
+   "body": "因果：KV 列在 Q 行之后；尾部：KV 列不小于真实长度。"
+  }
+ ],
+ "vars": {
+  "threads_per_row": [
+   "int",
+   "D / VEC",
+   "一行由几个线程读。"
+  ],
+  "num_batches": [
+   "int",
+   "",
+   "按 WG 线程数分成的批数。"
+  ],
+  "needs_guard": [
+   "bool",
+   "",
+   "最后一批是否不满。"
+  ],
+  "klane_off_i32": [
+   "Int32",
+   "0 / 8",
+   "klane × 8：本 lane 在 16 个 KV 位置里的起点。"
+  ],
+  "col_i32": [
+   "Int32",
+   "",
+   "这个分数对应的 KV 列号。"
+  ]
+ }
+}

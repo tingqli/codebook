@@ -1,0 +1,4 @@
+<p>LDS bf16 tile <code>[R, 256]</code> → 源卡 out。每趟 <code>RPS = 16</code> 行：线程 <code>tx</code> 负责行 <code>tx/32</code> 的第 <code>(tx%32)·2</code> 列起的一对 bf16；从 <code>down_ids</code> 解出
+源 rank 与 token，从 out 的 peer 表取 64 位行地址。每行 4 个 BF16x2 原子（每个间隔 64 列，128 B）。</p>
+<p>scope 用 <b>agent</b> 而不是 system：out 在 MORI 堆里映射为 uncached，原子总是在拥有它的 GPU 的显存上执行；finish 的标志在本核结束后才发，已能保证顺序。
+system scope 会让 LLVM 把 packed BF16 加展开成 cmpswap 循环（96 个原子 → 116 个 cmpswap + 等待，指令 +8%）。</p>

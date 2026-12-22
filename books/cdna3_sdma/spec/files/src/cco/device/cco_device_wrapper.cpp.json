@@ -1,0 +1,355 @@
+{
+ "mod_doc": "extern \"C\" 设备包装，编译成 libmori_cco_device.bc 链接进 DSL kernel：模板轴单态化成符号，其余轴进 flags 并在内联后折叠。SDMA 部分是一串宏生成的符号与三个 flags 分派函数；GDA 部分折叠。",
+ "func_docs": {
+  "AsDevComm": {
+   "summary": "uint64 句柄 → const ccoDevComm*。",
+   "ret": "const ccoDevComm*",
+   "helper": true
+  },
+  "AsWindow": {
+   "summary": "uint64 句柄 → ccoWindow_t。",
+   "ret": "ccoWindow_t",
+   "helper": true
+  },
+  "AsSig": {
+   "summary": "int 槽号转成 ccoGdaSignal_t。",
+   "ret": "ccoGdaSignal_t",
+   "helper": true
+  },
+  "AsCounter": {
+   "summary": "int 槽号转成 ccoGdaCounter_t。",
+   "ret": "ccoGdaCounter_t",
+   "helper": true
+  },
+  "WithGda": {
+   "summary": "按链接时常量 __mori_cco_gda_provider（MLX5 / BNXT / PSD）构造对应网卡的 ccoGda<P, M> 句柄并调用 fn(gda)；未知提供方则 trap。",
+   "params": {
+    "dc": "ccoDevComm 设备指针（uint64 句柄）",
+    "ctx": "GDA 上下文号",
+    "fn": "回调：WithGda 传入对应网卡的 ccoGda 句柄，GdaWithTeam 传入 team 常量（integral_constant）"
+   },
+   "helper": true
+  },
+  "cco_lsa_ptr": {
+   "summary": "对端那份窗口的地址：winBase + peer·(stride4G << 32) + offset（每次读窗口描述符）。",
+   "ret": "uint64_t",
+   "helper": true
+  },
+  "cco_local_ptr": {
+   "summary": "本 rank 那份窗口的地址（ccoGetLocalPtr）。",
+   "ret": "uint64_t",
+   "helper": true
+  },
+  "AsWindowGlobal": {
+   "summary": "uint64 句柄 → address_space(1) 的窗口指针，读字段时发 global_load。",
+   "ret": "ccoWindowGlobalPtr",
+   "helper": true
+  },
+  "cco_lsa_win_base": {
+   "summary": "窗口在平坦 VA 里的基址 winBase。",
+   "ret": "uint64_t",
+   "helper": true
+  },
+  "cco_lsa_stride": {
+   "summary": "rank 之间的字节跨度（stride4G << 32）。",
+   "ret": "uint64_t",
+   "helper": true
+  },
+  "cco_system_fence": {
+   "summary": "系统范围 fence（__threadfence_system）；leaderOnly 非 0 时只有线程 0 执行；它不是屏障，调用方须先同步参与线程。",
+   "params": {
+    "leaderOnly": "非 0 时只由线程 0 执行 fence"
+   },
+   "ret": "int：恒为 0",
+   "helper": true
+  },
+  "cco_sdma_quiet_queue": {
+   "summary": "cco_sdma_quiet_queue：drain 一条 (peer, qid) 队列。",
+   "params": {
+    "qid": "队列号"
+   },
+   "ret": "int：0",
+   "helper": true
+  },
+  "SdmaWithFlags": {
+   "summary": "把运行期 flags 翻译成模板实参：local → remote → optFlags → threadMode 逐层分派，未知位与非线程级的 SAME_QUEUE 都 trap。"
+  },
+  "cco_sdma_wait_signal": {
+   "summary": "cco_sdma_wait_signal：轮询自己的信号槽 (src, qid) 到 expected。",
+   "params": {
+    "src": "发送方的 LSA 号",
+    "qid": "队列号"
+   },
+   "ret": "int：0",
+   "helper": true
+  },
+  "cco_sdma_put_ptr_rsig__thread": {
+   "summary": "旧接口：线程级 putPtr，只带远端信号（与 cco_sdma_put_ptr__thread 加 REMOTE_SIGNAL 是同一个实例）。",
+   "params": {
+    "n": "字节数",
+    "qid": "队列号"
+   },
+   "ret": "int：0",
+   "helper": true
+  },
+  "cco_sdma_signal_slot": {
+   "summary": "自己的信号槽 (src, qid) 的地址；越界为 0。",
+   "params": {
+    "src": "发送方的 LSA 号",
+    "qid": "队列号"
+   },
+   "ret": "uint64_t",
+   "helper": true
+  },
+  "SdmaWaitWithFlags": {
+   "summary": "等待类包装的 flags 分派：只认 Aggregate，其余位 trap。",
+   "helper": true
+  },
+  "SdmaBroadcastWithFlags": {
+   "summary": "广播与等待 + put 的 flags 分派：local、remote 与 Aggregate，其余位 trap。",
+   "helper": true
+  },
+  "cco_sdma_post_wait_mem_put_ptr__thread": {
+   "summary": "cco_sdma_post_wait_mem_put_ptr__thread：检查 cmp，按 flags 选实例调 postWaitMemPutPtr。",
+   "params": {
+    "qid": "队列号",
+    "win": "标志所在窗口",
+    "off": "标志在窗口内的偏移",
+    "value": "比较值（低 32 位）",
+    "cmp": "比较方式 ccoSdmaCmp",
+    "mask": "掩码（低 32 位）",
+    "n": "字节数"
+   },
+   "ret": "int：0",
+   "helper": true
+  },
+  "cco_devcomm_rank": {
+   "summary": "DevComm 的 rank 字段。",
+   "ret": "int",
+   "helper": true
+  },
+  "cco_devcomm_world_size": {
+   "summary": "DevComm 的 worldSize 字段。",
+   "ret": "int",
+   "helper": true
+  },
+  "cco_devcomm_lsa_rank": {
+   "summary": "DevComm 的 lsaRank 字段。",
+   "ret": "int",
+   "helper": true
+  },
+  "cco_devcomm_lsa_size": {
+   "summary": "DevComm 的 lsaSize 字段。",
+   "ret": "int",
+   "helper": true
+  },
+  "GdaWithTeam": {
+   "summary": "按 flags 第 8 位选 CCO_TEAM_GDA 或 CCO_TEAM_WORLD，以 integral_constant 调用 fn；出现其他位则 trap。",
+   "params": {
+    "flags": "GdaFlags 标志字：第 8 位选 GDA team，第 12 到 15 位为 put_value 字节数",
+    "fn": "回调：WithGda 传入对应网卡的 ccoGda 句柄，GdaWithTeam 传入 team 常量（integral_constant）"
+   },
+   "helper": true
+  },
+  "GdaValueBytes": {
+   "summary": "从 flags 第 12 到 15 位取 put_value 的字节数，0 表示 8。",
+   "params": {
+    "flags": "GdaFlags 标志字：第 8 位选 GDA team，第 12 到 15 位为 put_value 字节数"
+   },
+   "ret": "size_t：字节数",
+   "helper": true
+  },
+  "PackRequest": {
+   "summary": "把 flushAsync 请求压成一个 uint64：qpIdx 在高 32 位，postIdx 在低 32 位。",
+   "params": {
+    "req": "flushAsync 请求（qpIdx 与 postIdx）"
+   },
+   "ret": "uint64_t：打包后的请求",
+   "helper": true
+  },
+  "UnpackRequest": {
+   "summary": "PackRequest 的逆操作：从 uint64 拆出 qpIdx 与 postIdx。",
+   "params": {
+    "packed": "打包后的请求（高 32 位 qpIdx，低 32 位 postIdx）"
+   },
+   "ret": "ccoGdaRequest_t",
+   "helper": true
+  },
+  "cco_gda_read_signal": {
+   "summary": "读本地信号槽 sigId 的值（gda.readSignal，按 bits 位宽）。",
+   "params": {
+    "dc": "ccoDevComm 设备指针（uint64 句柄）",
+    "ctx": "GDA 上下文号",
+    "bits": "读取的位宽"
+   },
+   "ret": "uint64_t：信号值",
+   "helper": true
+  },
+  "cco_gda_reset_signal": {
+   "summary": "复位本地信号槽 sigId（gda.resetSignal）。",
+   "params": {
+    "dc": "ccoDevComm 设备指针（uint64 句柄）",
+    "ctx": "GDA 上下文号"
+   },
+   "ret": "int：恒为 0",
+   "helper": true
+  },
+  "cco_gda_read_counter": {
+   "summary": "读本地计数器 cid 的值（gda.readCounter，按 bits 位宽）。",
+   "params": {
+    "dc": "ccoDevComm 设备指针（uint64 句柄）",
+    "ctx": "GDA 上下文号",
+    "bits": "读取的位宽"
+   },
+   "ret": "uint64_t：计数值",
+   "helper": true
+  },
+  "cco_gda_reset_counter": {
+   "summary": "复位本地计数器 cid（gda.resetCounter）。",
+   "params": {
+    "dc": "ccoDevComm 设备指针（uint64 句柄）",
+    "ctx": "GDA 上下文号"
+   },
+   "ret": "int：恒为 0",
+   "helper": true
+  },
+  "cco_gda_rank": {
+   "summary": "以上下文 0 构造 ccoGda，返回本 rank 在 GDA team 中的序号。",
+   "params": {
+    "dc": "ccoDevComm 设备指针（uint64 句柄）"
+   },
+   "ret": "int：GDA team 内序号",
+   "helper": true
+  },
+  "cco_gda_n_ranks": {
+   "summary": "以上下文 0 构造 ccoGda，返回 GDA team 的大小。",
+   "params": {
+    "dc": "ccoDevComm 设备指针（uint64 句柄）"
+   },
+   "ret": "int：GDA team 大小",
+   "helper": true
+  },
+  "cco_gda_world_peer": {
+   "summary": "按 flags 所选 team 把 peer 换算成世界 rank（gda.resolveWorldPeer）。",
+   "params": {
+    "dc": "ccoDevComm 设备指针（uint64 句柄）",
+    "peer": "对端号（按 flags 所选 team 编号）",
+    "flags": "GdaFlags 标志字：第 8 位选 GDA team，第 12 到 15 位为 put_value 字节数"
+   },
+   "ret": "int：世界 rank",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 82,
+   "needle": "using Sdma = ccoSdma;",
+   "title": "只在 BUILD_CCO_SDMA 时",
+   "body": "bitcode 总是带着 SDMA 包装；主机库关掉 SDMA 时 DevComm 报告 0 条队列。"
+  },
+  {
+   "line": 122,
+   "needle": "#define CCO_DEV extern",
+   "title": "always_inline",
+   "body": "包装内联进调用它的 kernel：常数 flags 在这里折成一个模板实例，是“没有运行期分派”的前提。"
+  },
+  {
+   "line": 331,
+   "needle": "if (flags & ~kSdmaFlagAll) __builtin_trap();",
+   "title": "未知位",
+   "body": "Python 侧拼不出这种值；手写 flags 的调用方在这里出错。"
+  },
+  {
+   "line": 337,
+   "needle": "__builtin_trap();  // SAME_QUEUE needs thread scope",
+   "title": "非法组合",
+   "body": "SameQueue 配 warp / block：模板层面也有 static_assert，这里在运行期分派时先挡住。"
+  },
+  {
+   "line": 404,
+   "needle": "if (flags & (ccoSdmaOptFlagsSignalPerCopy | kSdmaFlagSameQueue)) __builtin_trap();",
+   "title": "2D 不支持的位",
+   "body": "2D 的信号总在组尾，也没有 SameQueue 路径。"
+  },
+  {
+   "line": 505,
+   "needle": "if (static_cast<uint32_t>(cmp) > static_cast<uint32_t>(ccoSdmaCmpGt)) __builtin_trap();",
+   "title": "cmp 越界",
+   "body": "POLL_REGMEM 的 func 只有 0–6。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    26,
+    64
+   ],
+   "title": "包装层的设计",
+   "html": "<p>FlyDSL 的 FFI 只认标量，所以：设备对象以 uint64 句柄过界；模板轴要么单态化成独立符号（名字带 tag），要么放进 flags 字，由包装在设备上分派。每个包装都 always_inline，链接后内联进调用它的 kernel，常数 flags 折成一个实例。网卡相关的常量留到 kernel 链接时才定，所以一个架构一份 bitcode 就够——SDMA 与 LSA 包装根本不读它们。</p>"
+  },
+  {
+   "lines": [
+    207,
+    243
+   ],
+   "title": "窗口版 put / get：一个宏 12 个符号",
+   "html": "<p>CCO_DEF_SDMA_XFER(OP, TAG, COOP, SIG) 生成 <code>cco_sdma_&lt;OP&gt;__&lt;TAG&gt;</code>：SIG 是 localSignal，remoteSignal 固定为 false，flags 只看 Aggregate。_ns 后缀就是 SIG = false。这些符号保持原来的 C ABI；FlyDSL 走的是下面的 _ptr 版。</p>"
+  },
+  {
+   "lines": [
+    245,
+    279
+   ],
+   "title": "窗口版 2D：同样 12 个",
+   "html": "<p>pitch、宽、高以 int32 过界再转成 uint32。和窗口版 put 一样，远端信号固定关；要远端信号用 2d_ptr 版。</p>"
+  },
+  {
+   "lines": [
+    281,
+    310
+   ],
+   "title": "quiet / quiet_queue / commit",
+   "html": "<p>quiet 与 commit 各按 coop 生成三个符号；quiet_queue 只有一个（ccoSdma::quietQueue 的线程级实例）。包装都返回 0：Triton 的 extern_elementwise 需要一个返回类型。</p>"
+  },
+  {
+   "lines": [
+    312,
+    326
+   ],
+   "title": "flags 的位",
+   "html": "<p>位 0–1 就是 ccoSdmaOptFlags（Aggregate、SignalPerCopy），位 2 本地信号，位 3 远端信号，位 4 SameQueue。与 ops.py 的 SdmaFlags 一一对应，任何别的位都 trap。</p>"
+  },
+  {
+   "lines": [
+    374,
+    392
+   ],
+   "title": "_ptr 版：一个宏 6 个符号",
+   "html": "<p>CCO_DEF_SDMA_PTR 生成 <code>cco_sdma_{put,get}_ptr__{coop}</code>：把 uint64 地址转回指针，交给 SdmaWithFlags，lambda 里用 decltype 取出四个模板实参调用 putPtr / getPtr。</p>"
+  },
+  {
+   "lines": [
+    394,
+    423
+   ],
+   "title": "2D 指针版",
+   "html": "<p>先拒绝 SIGNAL_PER_COPY 与 SAME_QUEUE（trap），再复用 SdmaWithFlags；lambda 里用 if constexpr 排除带 SignalPerCopy 的实例，免得实例化不支持的模板。</p>"
+  },
+  {
+   "lines": [
+    425,
+    451
+   ],
+   "title": "wait_signal、旧的 rsig、signal_slot",
+   "html": "<p>三个没有模板轴的包装。signal_slot 返回 0 表示越界；put_ptr_rsig__thread 留给老调用者，与 cco_sdma_put_ptr__thread 加 REMOTE_SIGNAL 是同一个实例。</p>"
+  },
+  {
+   "lines": [
+    497,
+    551
+   ],
+   "title": "引擎侧等待与广播：九个符号",
+   "html": "<p>post_wait_mem 先检查 cmp ≤ Gt（否则 trap），value、mask 截成 32 位；post_wait_signal 的 expected 原样传下去，由 ccoSdma 截成 32 位；广播由 SdmaBroadcastWithFlags 选 local、remote、Aggregate 的实例。</p>"
+  }
+ ]
+}

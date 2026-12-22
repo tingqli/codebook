@@ -1,0 +1,398 @@
+{
+ "mod_doc": "MegaMoE 的节点内 EP dispatch：一 lane 一路由、每 (WG, peer) 一次远端原子，TDM 把元数据与 token 行直接写进对端的对称缓冲。",
+ "func_docs": {
+  "_align": {
+   "summary": "把 v 向上取整到 a 的整数倍，用于 LDS 区段和 TDM 行的 128 B 对齐。",
+   "params": {
+    "v": "待对齐的值",
+    "a": "对齐粒度"
+   },
+   "ret": "int：对齐后的值",
+   "helper": true
+  },
+  "tdm_tokens_per_wave": {
+   "summary": "一个 wave 每轮覆盖的 token 数：topk 能整除 32 时为 32 / topk（每个 lane 一个路由，整 wave 全忙），否则为 1（尾部 lane 空闲）。",
+   "params": {
+    "experts_per_token": "每 token 的路由数 topk"
+   },
+   "ret": "int：每 wave 每轮的 token 数 tpi",
+   "helper": true
+  },
+  "tdm_stage_capacity": {
+   "summary": "staging 区的容量：按 peer * cap + destTokId 编址，每个 peer 的容量就是 max_recv；一个 block 预留的 destTokId 区段在 staging 里天然连续，META 阶段可直接 TDM 整段搬运。",
+   "params": {
+    "npes": "EP 中的 rank 数",
+    "max_recv": "每个 rank 可接收的 token 上限（destTokId 上界）"
+   },
+   "ret": "tuple：(每 peer 的 destTokId 容量, staging 总槽数 npes*max_recv)",
+   "helper": true
+  },
+  "tdm_lds_bytes": {
+   "summary": "主机侧估算内核需要的 LDS：每个 warp 一块按 128 B 对齐的 payload tile，再加 3*npes 个 i32 计数器。",
+   "ret": "int：LDS 字节数",
+   "helper": true
+  },
+  "_tile_bytes": {
+   "summary": "一个 warp 的 LDS tile 大小：payload 行与元数据批次（slab_bytes）取大者再按 128 B 对齐；两者共用同一块 tile，所以按字节而非元素计。",
+   "params": {
+    "payload_bytes": "一行 payload 字节数",
+    "slab_bytes": "元数据批次所需字节（tile 下限）"
+   },
+   "ret": "int：tile 字节数",
+   "helper": true
+  },
+  "tdm_max_warps": {
+   "summary": "在 320 KiB LDS 预算内求能放下的最大 2 的幂 warp 数；一个 tile 都放不下时报错。调用方据此只收缩 warp 宽度而保留调好的 block 数。",
+   "params": {
+    "slab_bytes": "tile 字节下限，默认 0"
+   },
+   "ret": "int：每 block 最多 warp 数",
+   "helper": true
+  },
+  "_make_dispatch_tdm": {
+   "summary": "构建 TDM 驱动的节点内 EP dispatch 内核：校验参数（wave32、128 B 对齐行、LDS 预算等），算出 tpi、tile、元数据批量等编译期常量，定义内核与 @flyc.jit 启动器。",
+   "params": {
+    "rank": "本 rank 编号（编译期常量）",
+    "npes": "EP rank 数",
+    "experts_per_rank": "每 rank 的专家数，dest_pe = expert // experts_per_rank",
+    "experts_per_token": "topk，每 token 的路由数，不超过 32",
+    "max_tok_per_rank": "每 rank token 上限，源编码与 row_gather 槽位的步长",
+    "max_recv": "每 rank 可接收 token 上限；destTokId 达到它即丢弃",
+    "block_num": "网格 block 数",
+    "warp_num_per_block": "每 block 的 warp（wave32）数",
+    "off_tok_off": "arena 中接收槽计数器的偏移，RESERVE 对它做远端原子加",
+    "off_recv_num": "arena 中 recv_num 信箱数组 [npes] 的偏移",
+    "off_tis": "arena 中接收侧源 token 映射（srcmap）的偏移",
+    "off_out_idx": "arena 中接收侧专家编号 [max_recv, topk] 的偏移",
+    "off_out_wts": "arena 中接收侧路由权重的偏移",
+    "off_out_tok": "arena 中接收侧 payload 行的偏移",
+    "off_out_scales": "arena 中接收侧 scale 行的偏移；有 scale 时必须非零",
+    "scale_bytes": "调用方紧凑 e8m0 行字节数，0 表示 bf16 线、编译掉 scale 路径",
+    "scale_stride": "线上 scale 行步长，128 B 对齐且不小于 scale_bytes",
+    "hidden_elem_size": "payload 每元素字节数（bf16 为 2）",
+    "slab_bytes": "LDS tile 字节下限，防止 fp4 payload 让 tile 变小",
+    "enable_signal": "是否在尾部做网格屏障与 recv_num 信号",
+    "meta_tdm": "元数据是否走 TDM 批量写；否则逐 lane 存储",
+    "clear_route_counter": "尾部是否清零 addr_route_counter",
+    "compact_plan": "compact 路径：tok_map 由前序内核填好，跳过 COUNT 到 META，发送 payload+scale 的紧凑行",
+    "compact_row_stride": "compact 行字节步长，128 B 对齐，容纳 payload 与 scale",
+    "off_ep_rowmap": "arena 中接收侧行映射 (packed_meta, wt_bits) 的偏移",
+    "max_tok_slot_stride": "packed_meta 中每 rank 的步长：rank*stride + tok*topk + k",
+    "route_parallel": "按路由而非按 token 分配给 warp，需 compact_plan",
+    "row_gather": "每个目的 rank 只发一行 payload 到槽 rank*max_tok_per_rank+tok，需 compact_plan"
+   },
+   "ret": "flyc.jit 函数 run：以 (block_num,1,1) 网格启动 ep_dispatch_tdm"
+  },
+  "_make_dispatch_tdm.ep_dispatch_tdm": {
+   "summary": "dispatch 内核本体。每个 WG 有 warp_num_per_block 个 wave，每个 lane 负责一个 token 的一个路由；非 compact 路径依次做 COUNT（LDS 直方图）、RESERVE（每个 (block, peer) 一次远端原子）、FINALIZE（发放 destTokId、写 tok_map 与 SoA staging）、META（TDM 批量写元数据到 peer），然后 PAYLOAD（每 token 一次 TDM load、每个存活路由一次 TDM store 到 peer），最后用 ticket 网格屏障给各 peer 发 recv_num 信号。",
+   "params": {
+    "arena": "cco 对称内存 arena 句柄（i64），构造 cco.Window 以取 peer 地址",
+    "my_lsa_rank": "本 rank 在 LSA 窗口中的编号，用于取本地对称地址"
+   }
+  },
+  "_make_dispatch_tdm.ep_dispatch_tdm.s_n": {
+   "summary": "LDS 计数器 s_n[p] 的地址：本 block 发往 peer p 的路由数（COUNT 的直方图）。",
+   "ret": "Int64：LDS 地址",
+   "helper": true
+  },
+  "_make_dispatch_tdm.ep_dispatch_tdm.s_base": {
+   "summary": "LDS 计数器 s_base[p] 的地址：RESERVE 从 peer p 远端原子拿到的起始 destTokId。",
+   "ret": "Int64：LDS 地址",
+   "helper": true
+  },
+  "_make_dispatch_tdm.ep_dispatch_tdm.s_run": {
+   "summary": "LDS 计数器 s_run[p] 的地址：FINALIZE 在 block 内发放槽位用的游标。",
+   "ret": "Int64：LDS 地址",
+   "helper": true
+  },
+  "_make_dispatch_tdm.ep_dispatch_tdm.resolve": {
+   "summary": "路由解析（COUNT 与 FINALIZE 共用）：每个 lane 读自己路由的 expert，算 dest_pe 与有效性，再对每个 (token 槽, peer) 做一次 ballot + mbcnt_lo 的 match-any，只保留组内最低 lane，使同一 token 发往同一 peer 的多个路由只发一次。全程用 select 不用分支，非活动 lane 也保持地址在界内。",
+   "params": {
+    "tok_base": "本 wave 本轮第一个 token 的编号"
+   },
+   "ret": "tuple：(tok, act, expert, slot_off, dest_pe, keep)"
+  },
+  "_make_dispatch_tdm.ep_dispatch_tdm._copy_edge": {
+   "summary": "把一段 dword 序列中 TDM 主体没覆盖的头部 [0, head) 和尾部 [head+body, total) 用逐 lane 的 buffer load/store 从 global 直接拷到 global（可以是 peer 地址）。",
+   "params": {
+    "src_rsrc": "源 buffer 资源描述符",
+    "dst_rsrc": "目的 buffer 资源描述符（可为 peer）",
+    "src_off": "源起始 dword 下标",
+    "dst_off": "目的起始 dword 下标",
+    "head": "头部标量 dword 数",
+    "body": "TDM 主体覆盖的 dword 数",
+    "total": "整段 dword 数"
+   },
+   "helper": true
+  },
+  "_make_dispatch_tdm.ep_dispatch_tdm._ship_meta": {
+   "summary": "把一批 n_tok 个 token 的 staging 元数据（idx、weights、srcmap，量化线还有 scale 行）发往一个 peer：每个字段按自己的源 / 目的地址各自规划 head / TDM 主体 / tail，主体先 TDM load 进本 warp 的 tile，边角并行地标量拷贝，等待后再 TDM store 到 peer 的对称缓冲区。",
+   "params": {
+    "peer_id": "目的 peer",
+    "n_tok": "本批 token 数（不超过 meta_cap）",
+    "src_tok": "staging 中的起始槽（peer*stg_cap + destTokId）",
+    "dst_tok": "peer 端起始 destTokId",
+    "p_idx": "peer 的 out_idx buffer 资源",
+    "p_wts": "peer 的 out_wts buffer 资源",
+    "p_tis": "peer 的 srcmap buffer 资源",
+    "p_scales": "peer 的 scale buffer 资源，无 scale 时为 None"
+   }
+  },
+  "_make_dispatch_tdm.ep_dispatch_tdm.ship_payload": {
+   "summary": "row_gather 路径的发送：把本 warp tile 中的 compact 行用一次 TDM store 写到 dest_pe 的 out_tok 缓冲区第 slot 行。",
+   "params": {
+    "dest_pe": "目的 peer",
+    "slot": "peer 端行号 rank*max_tok_per_rank+tok"
+   },
+   "helper": true
+  },
+  "_make_dispatch_tdm.run": {
+   "summary": "@flyc.jit 启动器：把 16 个参数原样传给 ep_dispatch_tdm，以 grid=(block_num,1,1)、block=warp_num_per_block*32 线程在给定 stream 上启动。",
+   "params": {
+    "arena": "cco 对称内存 arena 句柄（i64），构造 cco.Window 以取 peer 地址",
+    "my_lsa_rank": "本 rank 在 LSA 窗口中的编号，用于取本地对称地址",
+    "stream": "启动所用的 HIP stream"
+   },
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 228,
+   "needle": "sentinel_val = npes * max_recv",
+   "title": "丢弃哨兵",
+   "body": "被丢弃或重复的路由在 tok_map 中写成 npes*max_recv，解码出的 dest_pe 等于 npes，payload 阶段的 flat 小于 sentinel 检查把它排除。"
+  },
+  {
+   "line": 256,
+   "needle": "meta_cap = (tile_bytes - meta_fields * 128) // meta_per_tok",
+   "title": "元数据批量",
+   "body": "元数据批复用 warp 的 payload tile，每个字段预留 128 B 余量以便主体向上取整到整行；再受 TDM 维度上限 0xFFFF 约束。"
+  },
+  {
+   "line": 353,
+   "needle": "q_tok = (inp_cur_tok + (warps_total - 1)) // warps_total",
+   "title": "铺满网格",
+   "body": "token 少时把每 wave 的 token 配额降到 ceil(n / warps_total)，让更多 warp 参与；夹到至少 1，否则步长为 0 的循环会挂死。"
+  },
+  {
+   "line": 401,
+   "needle": "m = ballot(T.i32, pred)",
+   "title": "match-any",
+   "body": "对每个 peer 做一次 wave32 ballot，mbcnt_lo 数出本 lane 之前同组的 lane 数，为 0 的就是组内最低 lane，只有它保留。"
+  },
+  {
+   "line": 430,
+   "needle": "base = comm_ops.atomic_add_system(",
+   "title": "远端预留",
+   "body": "每个 (block, peer) 只做一次系统级远端原子加，从 peer 的接收计数器一次拿到 n 个连续 destTokId 的起点。"
+  },
+  {
+   "line": 464,
+   "needle": "pub_e = ds_bpermute(T.i32, probe, pub_i)",
+   "title": "广播槽位",
+   "body": "从本 token 第 e 个路由 lane 取回其 pub 与 slot，于是 token 的所有路由 lane 都把自己的 idx / 权重写进该 (token, peer) 的 staging 行。"
+  },
+  {
+   "line": 779,
+   "needle": "live = (lane < topk) & (flat >= 0)",
+   "title": "存活判定",
+   "body": "flat 非负同时排除主机的 -1 填充与（配合 sentinel 检查）丢弃项，未发布的槽永远不会触发越界的 fabric 写。"
+  },
+  {
+   "line": 1053,
+   "needle": "holds_highest = (warp == 0) & (",
+   "title": "最高票",
+   "body": "block_num+1 张票的取值为 0..block_num，抽到 block_num 的 block 同时满足所有 block 已到达与 peer 信箱已空两个前提，由它发出信号。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    382,
+    413
+   ],
+   "title": "路由解析与去重",
+   "html": "<p>每个 lane 解析一个路由：读 expert、算 <code>dest_pe</code>，越界 token 用 select 夹到最后一个 token 而不是分支。</p><p>去重是一次 match-any：对每个 (token 槽, peer) 组合做 <code>ballot</code>，再用 <code>mbcnt_lo</code> 找组内最低 lane，只有它的 <code>keep</code> 为真，代价比 topk×2 次 <code>ds_bpermute</code> 探测小。</p>"
+  },
+  {
+   "lines": [
+    415,
+    435
+   ],
+   "title": "COUNT 与 RESERVE",
+   "html": "<p>COUNT：被保留的路由在 LDS 直方图 <code>s_n[dest_pe]</code> 上做 LDS 原子加。</p><p>RESERVE：前 npes 个线程各负责一个 peer，若计数非零就对 peer 的 <code>off_tok_off</code> 计数器做一次系统级原子加拿到起始 destTokId，同时累加本地 <code>dest_pe_ctr</code>，结果存入 <code>s_base</code>。<b>每个 (block, peer) 只有一次远端原子</b>。</p>"
+  },
+  {
+   "lines": [
+    440,
+    497
+   ],
+   "title": "FINALIZE：发放槽位并写 SoA",
+   "html": "<p>保留的路由从 <code>s_run[dest_pe]</code> 游标拿 block 内序号 j，destTokId = <code>s_base</code> + j；超过容量的不发布，tok_map 写编码或哨兵。</p><p>随后对 e = 0..topk-1 用 <code>ds_bpermute</code> 广播第 e 个路由的 pub 与 slot，token 的全部路由 lane 把 idx、权重写进该槽的 staging 行，e_lane 为 0 的 lane 写源编码；量化线还由路由 lane 分摊拷贝 scale 行并把填充部分清零。</p>"
+  },
+  {
+   "lines": [
+    764,
+    802
+   ],
+   "title": "PAYLOAD 的 token 循环与存活掩码",
+   "html": "<p>非 compact 路径必须沿用 FINALIZE 的 token 划分：两阶段间只有 workgroup 屏障，warp 只能读回自己写的 tok_map 项。route_parallel 时循环变量是路由号，block 维为次序，使一个 token 的路由落在不同 CU。</p><p>前 topk 个 lane 读 tok_map，<code>ballot</code> 得到存活位图；compact 路径同时备好 <code>packed_meta</code> 与权重位。</p>"
+  },
+  {
+   "lines": [
+    1025,
+    1060
+   ],
+   "title": "ticket 网格屏障",
+   "html": "<p>每个 block 的 tid 0 在 <code>disp_bar</code> 上抽一张到达票；票号 0 的首个到达者自旋确认每个 peer 的 <code>recv_num[rank]</code> 已清零后再抽第二张票。</p><p>抽到最高票 block_num 的 block 才负责重置屏障、可选清零 route counter，并给每个 peer 写 <code>dest_pe_ctr+1</code> 信号；把信箱排空放在首个完成的 block 上，可与其他 block 的剩余工作重叠。</p>"
+  }
+ ],
+ "vars": {
+  "_LDS_BUDGET": [
+   "int",
+   "",
+   "gfx1250 每 WG 的 LDS 预算 327680 字节（320 KiB），payload tile 用满它"
+  ],
+  "tpi": [
+   "int",
+   "",
+   "编译期每 wave 每轮最多 token 数，32 / topk 或 1"
+  ],
+  "etpi": [
+   "Int32",
+   "",
+   "运行时每 wave 每轮 token 数，夹在 1 与 tpi 之间以便小批量也铺满网格"
+  ],
+  "warps_total": [
+   "int",
+   "",
+   "全网格 warp 数 block_num * warp_num_per_block"
+  ],
+  "block_threads": [
+   "int",
+   "",
+   "每 block 线程数 warp_num_per_block * 32"
+  ],
+  "stg_cap": [
+   "int",
+   "",
+   "staging 中每个 peer 的 destTokId 容量，等于 max_recv"
+  ],
+  "sentinel_val": [
+   "int",
+   "",
+   "tok_map 中丢弃路由的标记 npes*max_recv，其 dest_pe 解码为 npes"
+  ],
+  "compact_peer_bits": [
+   "int",
+   "",
+   "compact 编码中 dest_pe 占的低位数"
+  ],
+  "tile_bytes": [
+   "int",
+   "",
+   "每 warp 的 LDS tile 字节数，payload 行与元数据批次共用"
+  ],
+  "ctl_bytes": [
+   "int",
+   "",
+   "三组每 peer 计数器 s_n / s_base / s_run 的 LDS 字节数"
+  ],
+  "meta_per_tok": [
+   "int",
+   "",
+   "每 token 元数据字节：topk*4*2 + 4 + scale_stride"
+  ],
+  "meta_cap": [
+   "int",
+   "",
+   "一批 TDM 元数据可容纳的 token 数，受 tile 与 TDM 维度上限约束"
+  ],
+  "peer_split": [
+   "int",
+   "",
+   "每个 peer 的元数据运行被拆给几个 warp"
+  ],
+  "meta_runs": [
+   "int",
+   "",
+   "元数据子运行总数 npes * peer_split"
+  ],
+  "global_warp_id": [
+   "Int32",
+   "",
+   "全网格 warp 编号 bid * warp_num_per_block + warp"
+  ],
+  "my_tile": [
+   "i32",
+   "",
+   "本 warp 的 LDS tile 字节地址（经 readfirstlane 保持 wave 一致）"
+  ],
+  "ctl": [
+   "Int64",
+   "",
+   "LDS 计数器区基址"
+  ],
+  "s_lane": [
+   "Int32",
+   "",
+   "lane 对应本 wave 第几个 token"
+  ],
+  "e_lane": [
+   "Int32",
+   "",
+   "lane 对应该 token 的第几个路由"
+  ],
+  "lane_act": [
+   "i1",
+   "",
+   "lane 是否落在有效的 (token 槽, 路由) 上"
+  ],
+  "keep": [
+   "i1",
+   "",
+   "去重后此路由是否代表 (token, peer) 实际发送"
+  ],
+  "dest_tok": [
+   "Int32",
+   "",
+   "peer 端 destTokId = s_base + block 内游标 j"
+  ],
+  "pub": [
+   "i1",
+   "",
+   "路由被保留且 destTokId 小于容量，才发布"
+  ],
+  "src_encoded": [
+   "Int32",
+   "",
+   "源 token 编码 rank * max_tok_per_rank + tok"
+  ],
+  "flat": [
+   "Int32",
+   "",
+   "lane k 读到的 tok_map 项：普通路径 dest_pe*max_recv+dest_tok，compact 为 dest_tok 左移后或 dest_pe"
+  ],
+  "live_mask": [
+   "i32",
+   "",
+   "ballot 得到的本 token 存活路由位图"
+  ],
+  "row_stride": [
+   "int",
+   "",
+   "peer 端 payload 行步长：compact_row_stride 或 nbytes"
+  ],
+  "arrive_ticket": [
+   "Int32",
+   "",
+   "block 到达网格屏障时从 disp_bar 抽到的票号"
+  ],
+  "drain_ticket": [
+   "Int32",
+   "",
+   "首个到达者确认各 peer 信箱为空后抽的第二张票"
+  ]
+ }
+}

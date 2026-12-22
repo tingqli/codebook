@@ -1,0 +1,1 @@
+<p>work_info_set 每行 8 个 i32：batch、partial_qo_loc（≥ 0 时写 split 输出）、[qo_start, qo_end)、[kv_start, kv_end)、kv_offset。一个 work item = 一个请求的 1–4 个查询行 × 它的 KV 的一段。causal 时可见长度按查询位置截短；CP round-robin 时算本 rank 可见的 token 数。</p><p>item 之间也流水：两个相邻 item 都至少 3 个 tile 时，本 item 最后 3 次 producer gather 直接取下一个 item 的前 3 个 tile；下一个 item 的 Q 在本 item 最后的 PV 之前就读进来。</p>

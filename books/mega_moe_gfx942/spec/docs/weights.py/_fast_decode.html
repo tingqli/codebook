@@ -1,0 +1,2 @@
+<p>preshuffle 字节 → fd2 nibble 顺序：每 4 字节（8 个 nibble k0..k7，低 nibble 在前）重排成 <code>[k4|k0] [k5|k1] [k6|k2] [k7|k3]</code>。这样运行时
+<code>raw &amp; 0x07070707</code> 与 <code>(raw &gt;&gt; 4) &amp; 0x07070707</code> 直接就是两组 4 个 3 bit 量级索引，而 k4..k7 的符号位已在 bit 7。-0（0x8）改成 +0：FNUZ 没有 -0（0x80 是 NaN）。</p>

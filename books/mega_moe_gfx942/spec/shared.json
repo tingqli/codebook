@@ -1,0 +1,3342 @@
+{
+ "var_meta": {
+  "H": [
+   "int (constexpr)",
+   "4096 | 5120",
+   "模型隐藏层维度 model_dim（GEMM1 的 K，GEMM2 的 N）。"
+  ],
+  "I": [
+   "int (constexpr)",
+   "2048 | 2304",
+   "MoE 中间层维度 inter_dim（GEMM1 单分支 N，GEMM2 的 K）。"
+  ],
+  "model_dim": [
+   "int",
+   "4096 | 5120",
+   "模型隐藏层维度 H。"
+  ],
+  "inter_dim": [
+   "int",
+   "2048 | 2304",
+   "MoE 中间层维度 I。"
+  ],
+  "experts": [
+   "int",
+   "256..384 (+50%)",
+   "全局路由 expert 总数 E_GLOBAL（允许含冗余 expert）。"
+  ],
+  "topk": [
+   "int",
+   "6 | 8",
+   "每个 token 路由激活的 expert 数。"
+  ],
+  "TOPK": [
+   "int (constexpr)",
+   "6 | 8",
+   "每个 token 路由激活的 expert 数（编译期常量）。"
+  ],
+  "E_LOCAL": [
+   "int (constexpr)",
+   "experts // NPES",
+   "单张 GPU 本地持有的 expert 数量。"
+  ],
+  "e_local": [
+   "int (constexpr)",
+   "experts // npes",
+   "单张 GPU 本地持有的 expert 数量。"
+  ],
+  "E_GLOBAL": [
+   "int (constexpr)",
+   "NPES * E_LOCAL",
+   "全集群全局 expert 总数。"
+  ],
+  "NPES": [
+   "int (constexpr)",
+   "4 | 8",
+   "EP 并行卡数 world_size。"
+  ],
+  "npes": [
+   "int (constexpr)",
+   "4 | 8",
+   "EP 并行卡数 world_size。"
+  ],
+  "world_size": [
+   "int",
+   "4 | 8",
+   "EP 并行卡数。"
+  ],
+  "rank": [
+   "int",
+   "0..world_size-1",
+   "当前 GPU 在 EP 组内的 rank 编号。"
+  ],
+  "me": [
+   "fx.Int32",
+   "scalar",
+   "当前 GPU 的 rank 编号（内核标量参数）。"
+  ],
+  "xcds": [
+   "int (constexpr)",
+   "8 (MI300X) | 4 (MI308X)",
+   "单卡 XCD (Accelerator Complex Die) 数量，每 XCD 有独立 L2。"
+  ],
+  "XCDS": [
+   "int (constexpr)",
+   "8 | 4",
+   "单卡 XCD 数量。"
+  ],
+  "cus": [
+   "int",
+   "304 | 80",
+   "当前 GPU 的实际 CU 数量。"
+  ],
+  "NUM_CU": [
+   "int (constexpr)",
+   "304 | 80",
+   "当前 GPU 的 CU 数量（small_M 固定 grid 基数）。"
+  ],
+  "mtpr": [
+   "int",
+   "max_tok_per_rank",
+   "单卡允许的最大输入 token 数。"
+  ],
+  "tcap": [
+   "int",
+   "1 << token_shift",
+   "单卡 token 容量（向上对齐到 2 的幂）。"
+  ],
+  "TMAX": [
+   "int (constexpr)",
+   "world_size * small_mtpr",
+   "small_M 路径全卡最大 token 总数（每本地 expert 固定槽数）。"
+  ],
+  "s_cap": [
+   "int / fx.Int32",
+   "rows capacity",
+   "Extend 路径本卡接收缓冲区的最大行数（向上对齐到 BLOCK_M）。"
+  ],
+  "rows_cap": [
+   "fx.Int32",
+   "num_blocks * block_m",
+   "接收/中间缓冲区的总行容量（用于构造 buffer range 与偏移）。"
+  ],
+  "token_shift": [
+   "int (constexpr)",
+   "ceil(log2(mtpr))",
+   "down_id 中编码本卡 token 号所需的 bit 数。"
+  ],
+  "TOKEN_MASK": [
+   "int (constexpr)",
+   "(1 << token_shift) - 1",
+   "从 down_id / sorted_id 中提取 token 编号的位掩码。"
+  ],
+  "BM": [
+   "int (constexpr)",
+   "128 (Main) | 64 (Small)",
+   "单个 m-tile / block 的行数。"
+  ],
+  "BLOCK_M": [
+   "int (constexpr)",
+   "128",
+   "Extend 路径（Main/Hybrid）的基础 block 行数。"
+  ],
+  "SORT_BLOCK_M": [
+   "int (constexpr)",
+   "256",
+   "Large_M 任务的排序块行数（占 Hybrid 连续 2 个 128-row block）。"
+  ],
+  "ARB": [
+   "int (constexpr)",
+   "128 (Main) | 256 (Small)",
+   "每个 K-tile 的 A 字节数（每元素 1B FP8，即 K-tile 长度）。"
+  ],
+  "TILE_K": [
+   "int (constexpr)",
+   "128",
+   "Large_M 每个 K-block 的 K 维度长度（128 个 FP8 = 128 B）。"
+  ],
+  "NI": [
+   "int (constexpr)",
+   "128",
+   "单个 GEMM1 任务处理的 gate/up 单分支输出列数（总 256 列）。"
+  ],
+  "NO": [
+   "int (constexpr)",
+   "256",
+   "单个 GEMM2 任务处理的隐藏维度输出列数。"
+  ],
+  "NW": [
+   "int (constexpr)",
+   "8",
+   "每个 Workgroup 的 Wave 数量（8 × 64 = 512 线程）。"
+  ],
+  "NT": [
+   "int (constexpr)",
+   "512",
+   "每个 Workgroup 的线程总数（64 × NW）。"
+  ],
+  "PF": [
+   "int (constexpr)",
+   "2",
+   "Main/Small_M 引擎权重 VGPR 预取深度（提前 2 个 K-tile）。"
+  ],
+  "NG": [
+   "int (constexpr)",
+   "I // 128",
+   "每个 block 的 GEMM1 tile 数量。"
+  ],
+  "ND": [
+   "int (constexpr)",
+   "H // 256",
+   "每个 block 的 GEMM2 tile 数量。"
+  ],
+  "ROWV": [
+   "tuple[int]",
+   "(16,32,48,64,80,96,112,128)",
+   "Main 引擎的行裁剪变体档位，按有效行数选最小档省 MFMA。"
+  ],
+  "PRODUCERS": [
+   "int (constexpr)",
+   "16",
+   "Mega Kernel 中专职 P2P Dispatch 的 Producer 工作组数量。"
+  ],
+  "LAG": [
+   "int (constexpr)",
+   "2",
+   "同队列中 GEMM2 滞后 GEMM1 的 pair 组数（流水重叠）。"
+  ],
+  "QUEUES": [
+   "int (constexpr)",
+   "8",
+   "Mega Kernel 的 per-XCD 任务队列总数。"
+  ],
+  "B_BASE": [
+   "int (constexpr)",
+   "4 * PACKET_DWORDS (8192)",
+   "Large_M LDS 中 B Tile（32 KiB）相对于 LDS 起始的 dword 偏移。",
+   "lds_large"
+  ],
+  "PACKET_ROWS": [
+   "int (constexpr)",
+   "64",
+   "Large_M 每个 A/B packet 的行数（4 packet = 256 行）。",
+   "lds_large"
+  ],
+  "OOB_OFFSET": [
+   "int (constexpr)",
+   "0x7FFF0000",
+   "硬件越界掩码偏移（< 2 GiB 的 V# buffer 自动读 0、丢弃写）。"
+  ],
+  "tid": [
+   "fx.Int32",
+   "0..511",
+   "Workgroup 内线程 ID（thread_idx.x）。",
+   "thread_grid"
+  ],
+  "tx": [
+   "fx.Int32",
+   "0..511",
+   "Workgroup 内线程 ID（常经 _opaque_tx 防止 LLVM hoist）。",
+   "thread_grid"
+  ],
+  "lane": [
+   "fx.Int32",
+   "0..63",
+   "Wave 内 lane 编号（tid % 64）。",
+   "thread_grid"
+  ],
+  "wave": [
+   "fx.Int32 (uniform)",
+   "0..7",
+   "Workgroup 内 wave 编号（readfirstlane(tid // 64)）。",
+   "thread_grid"
+  ],
+  "group": [
+   "fx.Int32 (uniform)",
+   "0 | 1",
+   "Large_M 中 wave 组号（tid // 256）：Group 0 与 Group 1 错拍执行。",
+   "thread_grid"
+  ],
+  "wave_m": [
+   "fx.Int32 (uniform)",
+   "0 | 1",
+   "Large_M 2×4 Wave 网格的行坐标（等于 group）。",
+   "thread_grid"
+  ],
+  "wave_n": [
+   "fx.Int32 (uniform)",
+   "0..3",
+   "Large_M 2×4 Wave 网格的列坐标（wave % 4）。",
+   "thread_grid"
+  ],
+  "lane_div_16": [
+   "fx.Int32",
+   "0..3",
+   "lane // 16：对应 MFMA 操作数的 8-K 组号或累加器的 4 行组号。",
+   "mfma_ab"
+  ],
+  "lane_mod_16": [
+   "fx.Int32",
+   "0..15",
+   "lane % 16：对应 MFMA 的行号（TR=True）或列号（TR=False）；图为 TR=False 的 C。",
+   "mfma_c"
+  ],
+  "acc": [
+   "dict[key, list[rmem f32x4]]",
+   "[key][MR] × (4×f32)",
+   "Main/Small_M 的 MFMA 累加器字典；每个 rmem 存 1 个 16×16 块中本 lane 的 4 个 f32。图为 TR=False（GEMM2）的 C layout；TR=True（GEMM1）时行列互换。",
+   "mfma_c"
+  ],
+  "accum": [
+   "rmem Tensor[f32]",
+   "(4, 32) = 128 VGPR",
+   "Large_M 单 wave 累加器：覆盖 8 M_slices × 4 N_slices（每 lane 128 个 f32）。",
+   "large_accum"
+  ],
+  "partial": [
+   "rmem Tensor[f32]",
+   "(4, 4) = 16 VGPR",
+   "Large_M 双槽乒乓局部累加器（当前 128-K 组），下 pair MFMA 间隙乘 scale 退休入 accum。",
+   "large_accum"
+  ],
+  "partial_scale": [
+   "rmem Tensor[f32]",
+   "(1, 2)",
+   "Large_M 对应 partial 两槽的当前 128-K 组 A scale。",
+   "large_accum"
+  ],
+  "scale_a": [
+   "rmem Tensor[f32]",
+   "(1, 8)",
+   "Large_M 预取的下一 stage / 下一 K-block 的 A scale 寄存器。",
+   "large_accum"
+  ],
+  "af": [
+   "rmem Tensor[fp8]",
+   "(8,) = i64",
+   "单条 MFMA_16x16x32 的 A 操作数 fragment（8 个 FP8-FNUZ）。",
+   "mfma_ab"
+  ],
+  "bf": [
+   "rmem Tensor[fp8]",
+   "(8,) = i64",
+   "单条 MFMA_16x16x32 的 B 操作数 fragment（8 个 FP8-FNUZ）。",
+   "mfma_ab"
+  ],
+  "a_cur": [
+   "list[Vec[i32x2]]",
+   "[MR] × 8B",
+   "当前 MFMA step 的 A 操作数字（从 a_pair 切出奇/偶半块）。",
+   "mfma_ab"
+  ],
+  "b_cur": [
+   "dict[key, Vec[i32x2]]",
+   "[key] × 8B",
+   "当前 MFMA step 已解码好的 FP8 B 操作数字。",
+   "mfma_ab"
+  ],
+  "b_nxt": [
+   "dict[key, Vec[i32x2]]",
+   "[key] × 8B",
+   "提前 1 步解码好的下一个 MFMA step 的 B 操作数字。",
+   "mfma_ab"
+  ],
+  "bws": [
+   "dict[key, Vec[i32x2]]",
+   "[key] × 8B",
+   "decode_b 返回的 8×FP8 权重操作数字（2×i32）。",
+   "mfma_ab"
+  ],
+  "a_pair": [
+   "list[Vec[i32x4]]",
+   "[MR] × 16B",
+   "单条 ds_read_b128 读出的连续两个 MFMA step 的 A 数据（16B）。",
+   "a_pair_lds"
+  ],
+  "a_regs": [
+   "list[rmem i32x4]",
+   "[A_LOADS] × 16B",
+   "从 HBM 预取下一 K-tile A 矩阵的 VGPR 中转缓冲，随后写入 LDS。",
+   "a_pair_lds"
+  ],
+  "a_def": [
+   "list[rmem i32x2]",
+   "[MR] × 8B",
+   "延迟到下一个 tile barrier 之后才发射的末步 MFMA 的 A fragment。",
+   "mfma_ab"
+  ],
+  "b_def": [
+   "dict[key, rmem i32x2]",
+   "[key] × 8B",
+   "延迟到下一个 tile barrier 之后才发射的末步 MFMA 的 B fragment。",
+   "mfma_ab"
+  ],
+  "s_stage": [
+   "rmem Tensor[i32]",
+   "(4, 4) = 64B",
+   "Large_M 预取下一 K-block 4 个 A packet 的 VGPR 暂存（每 packet 16B）。",
+   "a_pair_lds"
+  ],
+  "h_stage": [
+   "rmem Tensor[i32]",
+   "(4, 2) = 32B",
+   "Large_M 预取下一 K-block B packet 的双槽 VGPR（[w0, w1, scale, scale]）。",
+   "fd2_wbuf"
+  ],
+  "held": [
+   "rmem Tensor[i32]",
+   "(4, 8) = 128B",
+   "Large_M Stage 0 从 32 KiB LDS 读入寄存器常驻的 4 个 N_slice × 2 half_k B 数据。",
+   "fd2_wbuf"
+  ],
+  "streamed": [
+   "list[list[Vec[i64x2]]]",
+   "[2][2] × 16B",
+   "Large_M 当前 stage 从 LDS 读出的 2 个 M_slice × 2 half_k A 数据。",
+   "a_pair_lds"
+  ],
+  "wbufs": [
+   "list[list[dict]]",
+   "[PF][2] × (w:i32x4, s:i32)",
+   "Main/Small_M 权重与 scale 的 VGPR 双缓冲预取队列（不进 LDS）。",
+   "fd2_wbuf"
+  ],
+  "raw": [
+   "dict[(key,g), list[i32]]",
+   "4×i32 = 32×FP4",
+   "128-K 权重块中本 lane 持有的 32 个 fd2 FP4 权重（4 个 dword）。",
+   "fd2_wbuf"
+  ],
+  "lut": [
+   "tuple[u32, u32, u32]",
+   "(lo, hi, 0x80808080)",
+   "当前 32-K 组已折叠 2^(5-delta) 的 8 项 FP8-FNUZ 字节查找表。",
+   "fd2_wbuf"
+  ],
+  "a_value": [
+   "fx.Int64",
+   "8×FP8",
+   "Large_M 喂给单条 MFMA 的 A 操作数字。",
+   "mfma_ab"
+  ],
+  "b_value": [
+   "fx.Int64",
+   "8×FP8",
+   "Large_M 喂给单条 MFMA 的 B 操作数字。",
+   "mfma_ab"
+  ],
+  "lds": [
+   "fx.StructPtr (LDS)",
+   "64 KiB (16384×i32)",
+   "Workgroup 64 KiB 共享内存：Main 放双缓冲 A + ratio 表；Large_M 放 32K A + 32K B。",
+   "lds_main"
+  ],
+  "lds_f32": [
+   "LDS Ptr[f32]",
+   "64 KiB",
+   "LDS 的 f32 类型视图，用于读写 128-K scale ratio 表与 fin。",
+   "lds_main"
+  ],
+  "lds16": [
+   "LDS Tensor[i32x4]",
+   "4096 × 16B",
+   "LDS 按 16B 向量切分的视图，支持 XOR swizzle 无冲突读写。",
+   "lds_main"
+  ],
+  "lds_bf16": [
+   "LDS Ptr[bf16]",
+   "64 KiB",
+   "GEMM2 Epilogue 复用 LDS 作为 [R, NO] BF16 转置写回缓冲。",
+   "lds_main"
+  ],
+  "ws": [
+   "Tensor / Ptr[i32]",
+   "[ARRIVED + num_blocks]",
+   "MORI 对称堆控制区：counts、CFLAG、FFLAG、ARRIVED。",
+   "ws_buf"
+  ],
+  "pWs": [
+   "fx.Pointer (MORI)",
+   "int32 [ARRIVED + B]",
+   "本卡 MORI 对称堆控制区指针。",
+   "ws_buf"
+  ],
+  "pPeerWs": [
+   "fx.Pointer",
+   "int64 [NPES]",
+   "所有 rank 的 ws 对称堆基址表（用于远端 atomic_add ARRIVED）。",
+   "ws_buf"
+  ],
+  "sched": [
+   "fx.Int64 / Ptr[i32]",
+   "[16 + (3|4)*B]",
+   "本卡跨 XCD 调度区：tickets[8]、qend[8]、expected、done、scaled、task_list。",
+   "sched_buf"
+  ],
+  "pSched": [
+   "fx.Pointer",
+   "int32 [16 + (3|4)*B]",
+   "本卡跨 XCD 调度区指针。",
+   "sched_buf"
+  ],
+  "pRecvA": [
+   "fx.Pointer (MORI)",
+   "uint8 [rows_cap, H]",
+   "本卡接收的排序后 FP8 激活矩阵（由各卡 Producer P2P 写入）。"
+  ],
+  "pRecvScale": [
+   "fx.Pointer (MORI)",
+   "f32 [rows_cap, x_groups]",
+   "本卡接收的激活 scale（行优先，Main 与 per_token 直接读）。"
+  ],
+  "pRecvScaleT": [
+   "fx.Pointer (Device)",
+   "f32 [H//128, rows_cap]",
+   "Hybrid/Large_M 专用转置激活 scale（由 GateUp tile 0 顺手转置，16 行占 1 cache line）。"
+  ],
+  "pA2": [
+   "fx.Pointer (Device)",
+   "uint8 [rows_cap, I]",
+   "GEMM1 输出的中间 FP8 激活（SiLU(gate)*up 量化后写穿）。"
+  ],
+  "pA2Scale": [
+   "fx.Pointer (Device)",
+   "f32 [rows_cap, I//128]",
+   "Main 引擎使用的行优先 a2 scale。"
+  ],
+  "pA2ScaleT": [
+   "fx.Pointer (Device)",
+   "f32 [I//128, rows_cap]",
+   "Large_M 引擎使用的转置 a2 scale。"
+  ],
+  "pW1": [
+   "fx.Pointer",
+   "uint8 [E_LOCAL, 2I, H/2]",
+   "fd2 格式的 GEMM1 (Gate+Up) MXFP4 权重。",
+   "fd2_wbuf"
+  ],
+  "pW1Scale": [
+   "fx.Pointer",
+   "uint8 (predelta + tail_exp)",
+   "GEMM1 权重的 predelta 字节表（末尾拼接 int32 每通道 max_code）。",
+   "fd2_wbuf"
+  ],
+  "pW1Exp": [
+   "fx.Pointer",
+   "int32 [E_LOCAL, 2I]",
+   "pW1Scale 尾部的每通道最大指数视图。"
+  ],
+  "pW2": [
+   "fx.Pointer",
+   "uint8 [E_LOCAL, H, I/2]",
+   "fd2 格式的 GEMM2 (Down) MXFP4 权重。",
+   "fd2_wbuf"
+  ],
+  "pW2Scale": [
+   "fx.Pointer",
+   "uint8 (predelta + tail_exp)",
+   "GEMM2 权重的 predelta 字节表（末尾拼接 tail_exp）。",
+   "fd2_wbuf"
+  ],
+  "pW2Exp": [
+   "fx.Pointer",
+   "int32 [E_LOCAL, H]",
+   "pW2Scale 尾部的每通道最大指数视图。"
+  ],
+  "pOutTable": [
+   "fx.Pointer",
+   "int64 [NPES]",
+   "所有 rank 输出张量 out [Tcap, H] (bf16) 的 MORI 对称地址表。"
+  ],
+  "pSendRoute": [
+   "fx.Pointer",
+   "int32 [T*topk]",
+   "plan 按 send_key 排序后的待发送路由编号（token*topk + slot）。"
+  ],
+  "pSendInfo": [
+   "fx.Pointer",
+   "int32 [T*topk]",
+   "与 pSendRoute 对应的目标打包信息：row | (global_expert << row_bits)，-1 跳过。",
+   "send_info_bits"
+  ],
+  "infos": [
+   "fx.Int32",
+   "bitfield (32b)",
+   "send_info 打包字：低位为目标行号，高位为全局 expert ID（负数为无效路由）。",
+   "send_info_bits"
+  ],
+  "info": [
+   "fx.Int32",
+   "bitfield (32b)",
+   "单条路由的 send_info 打包字。",
+   "send_info_bits"
+  ],
+  "down_id": [
+   "fx.Int32",
+   "bitfield (32b)",
+   "随行发往目标卡的源信息：(slot<<24) | (src_rank<<token_shift) | token。",
+   "send_info_bits"
+  ],
+  "pDownIds": [
+   "fx.Pointer (MORI)",
+   "int32 [rows_cap]",
+   "每条接收行对应的源卡与 token 打包 ID，供 GEMM2 Combine 定位源卡 out。",
+   "send_info_bits"
+  ],
+  "pRecvW": [
+   "fx.Pointer (MORI)",
+   "f32 [rows_cap]",
+   "每条接收行对应的路由权重（在 GEMM2 epilogue 中乘入）。"
+  ],
+  "pExpertIds": [
+   "fx.Pointer",
+   "int32 [num_blocks]",
+   "Main 路径每个 128-row block 所属的本地 expert 编号。"
+  ],
+  "pGuIds": [
+   "fx.Pointer",
+   "int32 [rows_cap]",
+   "Large_M GateUp 使用的排序行有效标记 ID。"
+  ],
+  "pNumValid": [
+   "fx.Pointer",
+   "int32 [1]",
+   "prep 写出的本卡接收总有效行数（上限 s_cap）。"
+  ],
+  "pPlan": [
+   "fx.Pointer",
+   "int32 [PLAN_INTS]",
+   "prep 写给 plan 的中间表（expert 基址、8 队列边界、send_key 游标等）。"
+  ],
+  "pCalls": [
+   "fx.Pointer",
+   "int32 [1]",
+   "单调递增的调用计数器；每次调用的 epoch = calls[0] + 1，由 finish 推进。"
+  ],
+  "out": [
+   "Tensor (MORI)",
+   "bf16 [T, H]",
+   "最终 MoE 输出视图（位于 MORI 对称堆，由各卡 GEMM2 写回）。"
+  ],
+  "x": [
+   "Tensor",
+   "bf16 [T, H]",
+   "本卡输入的隐藏状态激活。"
+  ],
+  "x8": [
+   "Tensor",
+   "uint8 (FP8) [T, H]",
+   "量化后的本卡 FP8 输入激活。"
+  ],
+  "xs": [
+   "Tensor",
+   "f32 [T, x_groups]",
+   "量化后的本卡输入 scale。"
+  ],
+  "n_valid": [
+   "fx.Int32 (uniform)",
+   "0..BM",
+   "当前 block 内的实际有效行数（决定 ROWV 变体与 arrived 等待目标）。"
+  ],
+  "ticket": [
+   "fx.Int32 (uniform)",
+   "-1 | >=0",
+   "从 per-XCD 队列领到的任务票号（前 queue_producers 为 Producer，其余为 GEMM1/2）。"
+  ],
+  "queue": [
+   "fx.Int32 (uniform)",
+   "0..7",
+   "当前任务所属的 per-XCD 队列编号。"
+  ],
+  "wide": [
+   "bool (constexpr)",
+   "True | False",
+   "接收缓冲或 a2 超过 2 GiB (OOB_OFFSET) 时为 True，改为 per-block 64-bit 基址。"
+  ],
+  "a1_token": [
+   "bool (constexpr)",
+   "True | False",
+   "是否使用 per-token 量化（True: 每行 1 个 scale；False: 每 128 列 1 个）。"
+  ],
+  "SMALL_LINE": [
+   "int (constexpr)",
+   "64 bytes (1 cache line)",
+   "Small_M 跨卡标志/计数器步长：每个跨卡标志或计数器独占 1 条 64B cache line，避免多卡原子写伪共享（false sharing）。"
+  ],
+  "SC_EPOCH": [
+   "int (constexpr)",
+   "i32 offset 0",
+   "Small_M 本地控制块 ctl 中存放已完成调用轮次（epoch 基数）的 int32 偏移。"
+  ],
+  "SC_TOP": [
+   "int (constexpr)",
+   "i32 offset 32",
+   "Small_M 控制块 ctl 中顶层 Combine 汇总完成计数的 int32 偏移（与 SC_EPOCH 隔开至少 1 条 cache line）。"
+  ],
+  "SC_SUB": [
+   "int (constexpr)",
+   "i32 offset 48",
+   "Small_M 控制块 ctl 中按 block_idx % 8 分片的 8 个子计数起点（每个占 16×i32 = 64B 独立 cache line），减少原子竞争。"
+  ],
+  "SC_HEAD": [
+   "int (constexpr)",
+   "i32 offset 176",
+   "Small_M 控制块 ctl 中 8 个 per-XCD 计算单元队列的领票计数器起点（每队列独占 64B cache line）。"
+  ],
+  "SC_TILE": [
+   "int (constexpr)",
+   "i32 offset 304",
+   "Small_M 控制块 ctl 中每个 m-tile 的 GEMM1 完成计数起点（每 tile 间隔 16×i32 = 64B），供 GEMM2 等待。"
+  ],
+  "EP_SIZES": [
+   "tuple[int, int]",
+   "(4, 8)",
+   "支持的专家并行（EP）卡数集合：2 的幂且不超过 8（rank 在源 ID 中占 3 bit）。"
+  ],
+  "LAYERS": [
+   "dict",
+   "(H, I) -> (routed, topks)",
+   "支持的模型 MoE 维度白名单：DeepSeek-V4-Flash (4096,2048,256,top6)、MiMo-V2.6-Flash (top8)、DeepSeek-V4.1-Flash (5120,2304,384,top6)。"
+  ],
+  "BUFFER_BYTES_MAX": [
+   "int (constexpr)",
+   "2 GiB (1 << 31)",
+   "单 V# buffer 描述符最大字节上限：masked lane 偏移为 0x7FFFFFFF，仅当缓冲 < 2 GiB 时硬件才判定越界。"
+  ],
+  "CM_SC0": [
+   "int (constexpr)",
+   "bit 0 (1)",
+   "gfx942 访存 aux 缓存修饰位 sc0：绕过 CU L1 缓存。"
+  ],
+  "CM_NT": [
+   "int (constexpr)",
+   "bit 1 (2)",
+   "gfx942 访存 aux 缓存修饰位 nt（non-temporal）：流式读写，不污染 L2 缓存。"
+  ],
+  "CM_SC1": [
+   "int (constexpr)",
+   "bit 4 (16)",
+   "gfx942 访存 aux 缓存修饰位 sc1：跨 XCD 写穿/绕过本地 XCD L2，确保其他 XCD 可见。"
+  ],
+  "CM_SYS": [
+   "int (constexpr)",
+   "17 (sc0 | sc1)",
+   "gfx942 系统级缓存策略：读绕过 L1/L2，写穿透所有 XCD L2 直达显存/远端 MORI 堆。"
+  ],
+  "LDS_BYTES_MAX": [
+   "int (constexpr)",
+   "65536 B (64 KiB)",
+   "gfx942 每个 Workgroup 的硬件 LDS 上限；超限会导致核函数静默启动失败而不抛异常。"
+  ],
+  "NO_PACKED_FP32": [
+   "dict",
+   "LLVM fn attr",
+   "禁用 packed FP32 VALU（-packed-fp32-ops）：gfx942 上 v_pk_*_f32 永不与 MFMA co-issue，禁用后提速 4–6%。"
+  ],
+  "_POLL": [
+   "dict",
+   "scope -> load_fn",
+   "spin_ge 按内存一致性作用域分派的轮询读函数表（agent-one-as 跨 XCD，one-as 跨卡）。"
+  ],
+  "SPIN_TIMEOUT_ITERS": [
+   "int",
+   "env var (default 0)",
+   "防挂死调试开关（AITER_MEGA_GFX942_SPIN_TIMEOUT_ITERS）：>0 时自旋超此次数触发 s_trap 2 立即中止。"
+  ],
+  "SCHED_EXPECTED": [
+   "int (constexpr)",
+   "i32 offset 16",
+   "sched 中每 block 预期有效路由数 expected[B] 的起始 int32 偏移（前 16 个字为 tickets[8] + qend[8]）。",
+   "sched_buf"
+  ],
+  "SCHED_QEND": [
+   "int (constexpr)",
+   "i32 offset 8",
+   "Hybrid 路径 sched 中 8 条 per-XCD 队列任务终点 qend[8] 的起始 int32 偏移。",
+   "sched_buf"
+  ],
+  "SCHED_TASKS": [
+   "int (constexpr)",
+   "3",
+   "sched 中位于 task_list 之前的每 block 数组个数（expected、done、scaled 共 3 段）。",
+   "sched_buf"
+  ],
+  "TASK_EXPERT_SHIFT": [
+   "int (constexpr)",
+   "20 bits",
+   "Hybrid task_list 条目中本地 expert 编号的起始 bit 位（低 20 位存 first_block * 2 + is_large）。",
+   "sched_buf"
+  ],
+  "MAX_KEYS": [
+   "int (constexpr)",
+   "64",
+   "plan 发送优先级桶数量上限（对应目标 block 在目标 XCD 队列中的相对位置 0..63，超出截断为 63）。"
+  ],
+  "ROUTE_BATCH": [
+   "int (constexpr)",
+   "8",
+   "prep 中每线程批量合并发射的路由加载数，提升全局访存并发度。"
+  ],
+  "SLICE_PER_THREAD": [
+   "int (constexpr)",
+   "4",
+   "plan 中每个切片线程处理的路由条数（单 WG 256×4 = 1024 条路由）。"
+  ],
+  "PLAN_TOTAL": [
+   "int (constexpr)",
+   "i32 offset 0",
+   "prep 写给 plan 的中间表中各全局 expert 总路由数数组起点（偏移 0）。"
+  ],
+  "ROW_BITS": [
+   "int (constexpr)",
+   "19 bits",
+   "非 wide 模式下 send_info 低位分配给目标行号的 bit 数（支持至多 524,288 行）。",
+   "send_info_bits"
+  ],
+  "PREP_THREADS": [
+   "int (constexpr)",
+   "1024",
+   "ep_prep_kernel 单 Workgroup 的线程数（16 个 wave）。"
+  ],
+  "PLAN_THREADS": [
+   "int (constexpr)",
+   "256",
+   "ep_plan_kernel 每个切片 Workgroup 的线程数（4 个 wave）。"
+  ],
+  "AMAX_FLOOR_BITS": [
+   "int (constexpr)",
+   "2^-117 (f32 bits)",
+   "FP8 量化器 amax 下界 2^-117 的 IEEE-754 位模式，防止极小值组 240/amax 溢出 FP32 或 scale 变次正规数。"
+  ],
+  "HYBRID_TAIL_MIN": [
+   "dict",
+   "CU -> (below, past)",
+   "按 GPU CU 数配置的 Hybrid 尾块切分阈值：MI300X (160,128)，MI308X (192,192)；尾块 > 阈值跑 large_M，否则跑 main。"
+  ],
+  "HYBRID_CACHE_W": [
+   "tuple[int]",
+   "(304,)",
+   "允许 Hybrid 路径的 main 子任务在大 batch (T >= big_tokens) 时开启权重 L2 缓存的 GPU CU 列表（仅 MI300X 实测正收益）。"
+  ],
+  "KINDS": [
+   "tuple[str]",
+   "('main', 'hybrid')",
+   "ExtendRuntime 支持的两种 Extend 路径名称。"
+  ],
+  "CHUNK": [
+   "int (constexpr)",
+   "8 routes",
+   "Mega Kernel 中 Producer 单个 wave 在两次 ARRIVED 原子信号之间批量发送的路由数。"
+  ],
+  "P2P_AUX": [
+   "int (constexpr)",
+   "19 (sc0|nt|sc1)",
+   "Producer 跨卡 P2P 写穿缓存修饰符：确保 vmcnt(0) 之后远端数据已全局可见。"
+  ],
+  "POINTERS": [
+   "list[str]",
+   "25 pointer args",
+   "Main 与 Hybrid Mega Kernel 共用的 25 个基础指针参数名列表（按 kernarg 顺序）。"
+  ],
+  "SCALARS": [
+   "tuple[str]",
+   "4 i32 args",
+   "Mega Kernel 末尾的 4 个标量参数名（num_routes, num_tokens, me, num_blocks）。"
+  ],
+  "PARAMS": [
+   "tuple",
+   "kernarg signature",
+   "内核完整参数签名表（指针列表 + 扩展指针 + i32 标量），决定 kernarg 内存布局。"
+  ],
+  "_TASK_ARGS": [
+   "dict",
+   "short -> kernarg",
+   "main.py 传给 tasks.py 的 8 个核心缓冲短名到 kernarg 参数名的映射表。"
+  ],
+  "_XCDS": [
+   "dict",
+   "304->8, 80->4",
+   "支持的 gfx942 GPU CU 数到 XCD 数的映射（MI300X/325X: 304→8，MI308X: 80→4）。"
+  ],
+  "X_QUANTS": [
+   "tuple[str]",
+   "('per_1x128', 'per_token')",
+   "支持的输入激活 x FP8 量化模式。"
+  ],
+  "SMALL_M": [
+   "str",
+   "'small_M'",
+   "Decode 单 Launch 全融合路径标识常量。"
+  ],
+  "MAIN": [
+   "str",
+   "'main'",
+   "128-row 流式权重 Extend 路径标识常量。"
+  ],
+  "HYBRID": [
+   "str",
+   "'hybrid'",
+   "256-row large_M + 128-row main 混合 Extend 路径标识常量。"
+  ],
+  "ROUTES": [
+   "tuple[str]",
+   "(SMALL_M, MAIN, HYBRID)",
+   "所有合法执行路径标识集合。"
+  ],
+  "UNBOUNDED": [
+   "int (constexpr)",
+   "1 << 30",
+   "RoutePolicy.small_max 默认值：表示不额外限制 small_M 行数（仅受 small_m_mtpr 容量限制）。"
+  ],
+  "_TUNED": [
+   "dict",
+   "(CU,EP,H,I,E_L,k)->Policy",
+   "通过 bench_mega_moe_gfx942.py --tune 实测得到的各模型/卡型最优 RoutePolicy 表。"
+  ],
+  "_DEFAULT": [
+   "dict",
+   "CU -> RoutePolicy",
+   "未命中 _TUNED 时的按设备默认分流策略（MI300X: small<=256, main<=448/75%；MI308X: small<=256, main<=512/75%）。"
+  ],
+  "P2P": [
+   "int (constexpr)",
+   "19 (CM_SYS | CM_NT)",
+   "Small_M 写远端 MORI uncached 堆的缓存修饰符（系统级写穿 + non-temporal）。"
+  ],
+  "P": [
+   "int (constexpr)",
+   "16",
+   "Small_M 中负责量化与跨卡抢槽发送的 Producer Workgroup 数量。"
+  ],
+  "BCM": [
+   "int (constexpr)",
+   "2 (nt)",
+   "Small_M 权重加载的默认缓存修饰符（non-temporal）。"
+  ],
+  "SMALL_PARAMS": [
+   "list[tuple]",
+   "17 kernarg params",
+   "Small_M 单一大核的完整 kernarg 参数签名（15 个 Int64 指针 + 2 个 Int32 标量）。"
+  ],
+  "SMALL_KEY": [
+   "dict",
+   "BM=64,ARB=256,PF=2,WPC=1",
+   "MI300X (304 CU) 下 Small_M 的默认内核分块配置。"
+  ],
+  "SMALL_KEY_CU80": [
+   "dict",
+   "BM=32,ARB=128,PF=1,WPC=2",
+   "MI308X (80 CU) 下 Small_M 的常规分块配置（2 WG/CU 提升延迟隐藏）。"
+  ],
+  "SMALL_KEY_CU80_TINY": [
+   "dict",
+   "BM=16,PF=1,WPC=2",
+   "MI308X (80 CU) 极小 batch (<=64 行) 专用 16-row m-tile 配置。"
+  ],
+  "SMALL_TINY_ROWS": [
+   "int (constexpr)",
+   "64",
+   "MI308X 切换 SMALL_KEY_CU80_TINY 的最大单卡行数阈值。"
+  ],
+  "NIW": [
+   "int (constexpr)",
+   "16 (NI // NW)",
+   "Main/Small_M 中每个 wave 负责的 GEMM1 单分支输出列数。"
+  ],
+  "NC1": [
+   "int (constexpr)",
+   "1 (NIW // 16)",
+   "Main/Small_M 中每个 wave 负责的 GEMM1 16 列 MFMA 块数。"
+  ],
+  "WT_AUX": [
+   "int (constexpr)",
+   "16 (CM_SC1)",
+   "GEMM1 写回中间激活 a2 的缓存修饰符（写穿本 XCD L2，确保跨 XCD 的 GEMM2 可见）。"
+  ],
+  "TILE_N": [
+   "int (constexpr)",
+   "128 (GateUp) | 256 (Down)",
+   "Large_M 单个任务处理的 N 方向输出列数。"
+  ],
+  "TRANSPOSE_PITCH": [
+   "int (constexpr)",
+   "34 dwords (136 B)",
+   "Large_M Down epilogue LDS 转置行步长（32+2 填充 2 dword 消除 LDS 写/读 bank conflict）。"
+  ],
+  "LOG2E": [
+   "float (constexpr)",
+   "1.44269504...",
+   "log2(e)，用于把 SiLU 中的 exp(-x) 转成单指令硬件 v_exp_f32(-x * LOG2E)。"
+  ],
+  "FP8_MAX": [
+   "float (constexpr)",
+   "240.0",
+   "FP8 E4M3 FNUZ 的最大有限正值，用于量化缩放 max(amax, 2^-117) / 240。"
+  ],
+  "STORE_AUX": [
+   "int (constexpr)",
+   "16 (sc1)",
+   "Large_M GateUp 写穿 a2 的缓存修饰符（sc1 穿透本地 XCD L2）。"
+  ],
+  "PACKET_DWORDS": [
+   "int (constexpr)",
+   "2048 dwords (8 KiB)",
+   "Large_M 单个 64-row × 128B packet 占用的 LDS dword 数。",
+   "lds_large"
+  ],
+  "M_SLICES": [
+   "int (constexpr)",
+   "8",
+   "Large_M 每个 wave 负责的 16 行 M 切片数（8×16 = 128 行/wave）。",
+   "large_accum"
+  ],
+  "N_SLICES": [
+   "int (constexpr)",
+   "4",
+   "Large_M 每个 wave 负责的 16 列 N 切片数（4×16 = 64 列/wave）。",
+   "large_accum"
+  ],
+  "FD2_CHUNK_BYTES": [
+   "int (constexpr)",
+   "1024 B (1 KiB)",
+   "fd2 权重格式中一个 16 行 × 128-K 块的字节大小（64 lanes × 16 B）。",
+   "fd2_wbuf"
+  ]
+ },
+ "params": {
+  "a": [
+   "dict | fx.Value",
+   "内核参数字典或操作数 a"
+  ],
+  "lane": [
+   "fx.Int32",
+   "Wave 内 lane 编号 (0..63)"
+  ],
+  "R": [
+   "int (constexpr)",
+   "当前 ROWV 变体的有效计算行数 (16..128)"
+  ],
+  "rows": [
+   "int | fx.Int32 | RowBuffers",
+   "有效行数或共享行缓冲对象"
+  ],
+  "t": [
+   "SimpleNamespace | Tensor",
+   "Mega Kernel 任务上下文对象或对称张量"
+  ],
+  "wide": [
+   "bool",
+   "是否启用 >2 GiB 的 per-block 64-bit 基址模式"
+  ],
+  "E_LOCAL": [
+   "int",
+   "单卡本地 expert 数量"
+  ],
+  "row": [
+   "fx.Int32",
+   "块内相对行号或目标行号"
+  ],
+  "NPES": [
+   "int",
+   "EP 并行卡数 (4 或 8)"
+  ],
+  "tx": [
+   "fx.Int32",
+   "Workgroup 内线程 ID (0..511)"
+  ],
+  "topk": [
+   "int",
+   "每 token 路由激活的 expert 数"
+  ],
+  "counts": [
+   "Sequence[int] | None",
+   "所有 EP rank 各自的输入行数列表"
+  ],
+  "lds": [
+   "fx.StructPtr | LDS Ptr",
+   "64 KiB Workgroup 共享内存指针"
+  ],
+  "value": [
+   "Any",
+   "待写入或设置的值"
+  ],
+  "inter_dim": [
+   "int",
+   "MoE 中间层维度 I"
+  ],
+  "I": [
+   "int",
+   "MoE 中间层维度 inter_dim"
+  ],
+  "expert": [
+   "fx.Int32",
+   "本地 expert 编号 (0..E_LOCAL-1)"
+  ],
+  "k_block": [
+   "fx.Int32",
+   "Large_M 当前 128-K 块序号"
+  ],
+  "route": [
+   "str | None",
+   "显式指定的执行路径 ('small_M'|'main'|'hybrid')"
+  ],
+  "w1": [
+   "Tensor",
+   "GEMM1 (Gate+Up) MXFP4 权重 [E, 2I, H/2]"
+  ],
+  "w1_scale": [
+   "Tensor",
+   "GEMM1 权重 scale（fd2 含尾部 tail_exp）"
+  ],
+  "w2": [
+   "Tensor",
+   "GEMM2 (Down) MXFP4 权重 [E, H, I/2]"
+  ],
+  "w2_scale": [
+   "Tensor",
+   "GEMM2 权重 scale（fd2 含尾部 tail_exp）"
+  ],
+  "max_tokens": [
+   "int | None",
+   "全卡最大单卡 token 数"
+  ],
+  "k": [
+   "SimpleNamespace",
+   "task_context 返回的 GEMM 上下文对象"
+  ],
+  "H": [
+   "int",
+   "隐藏层维度 model_dim"
+  ],
+  "block_m": [
+   "int",
+   "外层 block 行数 (128 或 256)"
+  ],
+  "raw": [
+   "bool | dict",
+   "是否跳过 prv 判零，或解码前的原始 fd2 权重字典"
+  ],
+  "wts": [
+   "Tensor",
+   "路由权重 f32 [T, topk]"
+  ],
+  "swiglu_limit": [
+   "float",
+   "SwiGLU 截断上限 (0 表示不截断)"
+  ],
+  "a1_token": [
+   "bool",
+   "是否启用 per-token 激活量化"
+  ],
+  "row0": [
+   "fx.Int32",
+   "当前块在排序缓冲中的起始行号"
+  ],
+  "wave": [
+   "fx.Int32",
+   "Workgroup 内 wave 编号 (0..7)"
+  ],
+  "packet": [
+   "int",
+   "Large_M 64-row packet 编号 (0..3)"
+  ],
+  "block": [
+   "fx.Int32",
+   "128-row block 编号（或 Hybrid 首块号）"
+  ],
+  "idx": [
+   "fx.Int32",
+   "元素索引/偏移"
+  ],
+  "addr": [
+   "fx.Int64",
+   "64-bit 全局显存字节地址"
+  ],
+  "x": [
+   "Tensor | fx.Int64",
+   "输入激活张量 bf16 [T, H]（或设备地址）"
+  ],
+  "model_dim": [
+   "int",
+   "模型隐藏层维度 H"
+  ],
+  "layer": [
+   "Layer",
+   "单卡 MoE 层配置数据类"
+  ],
+  "tile": [
+   "fx.Int32",
+   "N 方向 tile 编号 (GEMM1: 0..I/128-1, GEMM2: 0..H/256-1)"
+  ],
+  "kt": [
+   "fx.Int32",
+   "当前 K-tile 序号 (0..KT-1)"
+  ],
+  "slot": [
+   "int | fx.Int32",
+   "LDS 双缓冲槽位 / partial 槽位 / 路由槽位"
+  ],
+  "split": [
+   "bool",
+   "是否将 ratio 表的全部 load 与 store 拆分到 pre_a/post_a"
+  ],
+  "data": [
+   "Any",
+   "before(R) 预取并透传给 weights/scatter 的数据"
+  ],
+  "acc": [
+   "dict",
+   "Main/Small_M 的 MFMA 累加器字典 acc[key][mi]"
+  ],
+  "name": [
+   "str",
+   "名称/属性名/内核名"
+  ],
+  "index": [
+   "int | fx.Int32",
+   "Producer/元素索引"
+  ],
+  "v": [
+   "fx.Int32",
+   "待处理/广播的标量值"
+  ],
+  "world_size": [
+   "int",
+   "EP 并行卡数 (4 或 8)"
+  ],
+  "params": [
+   "tuple | list",
+   "内核参数 (name, fx_type) 列表"
+  ],
+  "mi": [
+   "int",
+   "16 行 M 块索引 (0..MR-1)"
+  ],
+  "rows_cap": [
+   "fx.Int32",
+   "接收/中间缓冲区总行容量"
+  ],
+  "tid": [
+   "fx.Int32",
+   "Workgroup 内线程 ID (0..511)"
+  ],
+  "n_slice": [
+   "int",
+   "Wave 内 16 列 N slice 索引 (0..3)"
+  ],
+  "nb": [
+   "fx.Int32",
+   "N 方向 tile 编号"
+  ],
+  "e": [
+   "fx.Int32",
+   "本地 expert 编号"
+  ],
+  "queue": [
+   "fx.Int32",
+   "per-XCD 队列编号 (0..7)"
+  ],
+  "experts": [
+   "int",
+   "全局 expert 总数"
+  ],
+  "stream": [
+   "Stream | None",
+   "执行流（None 表示当前 stream）"
+  ],
+  "rsrc": [
+   "BufferRsrc (V#)",
+   "AMD 128-bit Buffer Resource 描述符"
+  ],
+  "G": [
+   "int",
+   "128-K scale 组数 (K // 128)"
+  ],
+  "scale_src": [
+   "Callable",
+   "返回 scale 张量 (基址, 字节数) 的回调"
+  ],
+  "srow_of": [
+   "Callable",
+   "返回第 rr 行 scale 起始索引的回调"
+  ],
+  "target": [
+   "fx.Int32 | rmem f32x4",
+   "等待目标值或 MFMA 累加器目标"
+  ],
+  "ptr": [
+   "fx.Pointer",
+   "设备/LDS 指针"
+  ],
+  "b": [
+   "fx.Value",
+   "操作数 b"
+  ],
+  "g": [
+   "fx.Int32",
+   "全局 expert 编号 (0..E_GLOBAL-1)"
+  ],
+  "me": "当前 GPU 的 rank 编号",
+  "fn": [
+   "Callable",
+   "编译后的 FlyDSL launcher 或目标函数"
+  ],
+  "rank": [
+   "int",
+   "当前 GPU 的 EP rank 编号"
+  ],
+  "kind": [
+   "str",
+   "Extend 路径类型 ('main' | 'hybrid')"
+  ],
+  "bcm1": [
+   "int",
+   "GEMM1 权重缓存修饰符 (2=nt, 0=cache)"
+  ],
+  "bcm2": [
+   "int",
+   "GEMM2 权重缓存修饰符 (2=nt, 1=glc)"
+  ],
+  "K": [
+   "int",
+   "GEMM 归约维度 K"
+  ],
+  "bcm": [
+   "int",
+   "权重缓冲加载缓存修饰符 (0=cache, 1=glc, 2=nt)"
+  ],
+  "row_base16": [
+   "Callable",
+   "返回第 row 行 16B 单元索引的回调"
+  ],
+  "s": [
+   "int | fx.Int32",
+   "K-tile 内 MFMA step 序号 (0..3)"
+  ],
+  "u": [
+   "int | fx.Int32",
+   "预取槽序号或 Small_M 计算单元编号"
+  ],
+  "e_local": [
+   "int",
+   "单卡本地 expert 数量"
+  ],
+  "num_tokens": [
+   "fx.Int32",
+   "本卡输入 token 数量 T"
+  ],
+  "m_slice": [
+   "int",
+   "Wave 内 16 行 M slice 索引 (0..7)"
+  ],
+  "per_row": [
+   "bool",
+   "A 是否每行单 scale (per-token)"
+  ],
+  "half_k": [
+   "int",
+   "128-K 块的前/后 64-K 半块 (0|1)"
+  ],
+  "bounds": [
+   "fx.Int32 | None",
+   "Hybrid 8 队列任务边界向量"
+  ],
+  "quant": [
+   "str | fx.Int32",
+   "量化模式 ('a8w4') 或是否执行量化 (0 仅清零 out)"
+  ],
+  "voffset": [
+   "fx.Int32",
+   "每 lane 字节偏移 (VGPR)"
+  ],
+  "TOPK": [
+   "int",
+   "每 token 路由激活的 expert 数"
+  ],
+  "TMAX": [
+   "int",
+   "Small_M 全卡最大 token 容量"
+  ],
+  "BM": [
+   "int",
+   "m-tile / block 行数 (128 或 64)"
+  ],
+  "tmax": [
+   "int",
+   "Small_M 全卡最大 token 容量"
+  ],
+  "val": [
+   "fx.Int32 | fx.Float32",
+   "写入值/增量值"
+  ],
+  "xcds": [
+   "int",
+   "单卡 XCD 数量 (8 或 4)"
+  ],
+  "tail_min": [
+   "tuple[int, int]",
+   "Hybrid 尾块切分阈值 (below_256, past_256)"
+  ],
+  "main_only": [
+   "int | bool",
+   "非 0 时 Hybrid 路径强制只跑 128-row main 任务"
+  ],
+  "x8": "量化后 FP8 激活 uint8 [T, H]",
+  "xs": "量化后激活 scale f32 [T, x_groups]",
+  "out": "输出张量 bf16 [T, H]（MORI 对称堆）",
+  "tokens": "本卡输入 token 数量 T",
+  "d": [
+   "int | fx.Value",
+   "2 的幂除数或操作数 d"
+  ],
+  "E_GLOBAL": [
+   "int",
+   "全集群全局 expert 总数"
+  ],
+  "s_cap": [
+   "fx.Int32",
+   "本卡接收缓冲区最大行数上限"
+  ],
+  "pTopkIds": "本卡输入路由 expert ID 指针",
+  "pRouteIdx": "每条路由在同 expert 内的序号指针",
+  "pWs": "本卡 MORI 控制区 ws 指针",
+  "pSched": "本卡跨 XCD 调度区 sched 指针",
+  "pPlan": "prep→plan 中间表指针",
+  "num_routes": "本卡总路由数 (T * topk)",
+  "tasks": [
+   "bool",
+   "是否启用 Hybrid 任务列表模式"
+  ],
+  "hi": [
+   "fx.Uint32",
+   "高 32 位 / LUT 高 4 字节"
+  ],
+  "lo": [
+   "fx.Uint32",
+   "低 32 位 / LUT 低 4 字节"
+  ],
+  "lut": [
+   "tuple[u32, u32, u32]",
+   "32-K 组 8 项 FP8-FNUZ 查找表 (lo, hi, smask)"
+  ],
+  "ids": [
+   "Tensor",
+   "路由目标 expert ID int32 [T, topk]"
+  ],
+  "W": [
+   "dict[str, Tensor]",
+   "绑定后的权重与 tail_exp 参数字典"
+  ],
+  "attrs": [
+   "dict | None",
+   "LLVM 函数属性（如 NO_PACKED_FP32）"
+  ],
+  "shape": [
+   "**kwargs",
+   "mega_kernel 的层参数：H, topk, e_local, token_shift, producers, lag, xcds, npes"
+  ],
+  "task": [
+   "fx.Int32",
+   "Hybrid 任务编码 (first_block * 2 + is_large)"
+  ],
+  "ok": [
+   "fx.Bool",
+   "有效掩码条件"
+  ],
+  "pA": [
+   "fx.Pointer",
+   "输入激活 A 指针 (recv_a 或 a2)"
+  ],
+  "pB": [
+   "fx.Pointer",
+   "fd2 权重 B 指针 (w1 或 w2)"
+  ],
+  "pScaleA": [
+   "fx.Pointer",
+   "输入激活 scale 指针"
+  ],
+  "pScaleB": [
+   "fx.Pointer",
+   "权重 scale 指针（含尾部 tail_exp）"
+  ],
+  "pSortedIds": [
+   "fx.Pointer",
+   "排序行 ID 指针 (pGuIds 或 pDownIds)"
+  ],
+  "n_tile": [
+   "fx.Int32",
+   "N 方向 tile 编号"
+  ],
+  "epilog_hook": [
+   "Callable",
+   "Large_M epilogue ticket 预取钩子"
+  ],
+  "wave_m": [
+   "fx.Int32",
+   "Large_M 2×4 Wave 网格行坐标 (0|1)"
+  ],
+  "stage": [
+   "int",
+   "Large_M 4-stage K-block 流水阶段号 (0..3)"
+  ],
+  "j": [
+   "int",
+   "M slice 号（0..7）"
+  ],
+  "word": [
+   "int",
+   "16B 中的第 0 或第 1 个 i64 字 (8×FP8)"
+  ],
+  "pair": [
+   "tuple",
+   "(m_slice, [n_slice0, n_slice1]) 计算对"
+  ],
+  "producers": [
+   "int",
+   "Producer 工作组数量 (16)"
+  ],
+  "act": [
+   "str",
+   "激活函数类型 ('silu')"
+  ],
+  "layer_slot": [
+   "int",
+   "层槽号（gfx942 不用）"
+  ],
+  "prequant": [
+   "bool",
+   "是否为预量化输入 (forward_prequant)"
+  ],
+  "x_bf16": [
+   "Tensor bf16 [T, H]",
+   "本卡的 token 激活"
+  ],
+  "topk_ids": [
+   "Tensor [T, topk]",
+   "路由 expert id"
+  ],
+  "slice_output": [
+   "bool",
+   "兼容参数，无作用"
+  ],
+  "soffset": [
+   "fx.Int32",
+   "Wave-uniform 字节偏移 (SGPR)"
+  ],
+  "ARB": [
+   "int",
+   "每 K-tile 的 A 字节数 (128 或 256)"
+  ],
+  "PF": [
+   "int",
+   "权重 VGPR 预取深度 (默认 2)"
+  ],
+  "LIMIT": [
+   "float",
+   "SwiGLU 截断上限 (0 表示不截断)"
+  ],
+  "n_valid": [
+   "fx.Int32",
+   "当前 block/m-tile 的实际有效行数"
+  ],
+  "thread": [
+   "tuple",
+   "(tx, lane, wave, lane//16, lane%16)"
+  ],
+  "a_src": [
+   "Callable",
+   "返回 A 矩阵 (基址, 字节数) 的回调"
+  ],
+  "wait": [
+   "Callable | None",
+   "等待上游数据就绪的同步回调"
+  ],
+  "after_k": [
+   "Callable | None",
+   "K-loop 结束后立即执行的回调（如 ticket 预取）"
+  ],
+  "goff": [
+   "fx.Int32",
+   "当前 128-K 组在 LDS ratio 表中的行偏移"
+  ],
+  "w_u8": [
+   "Tensor[uint8]",
+   "原始 preshuffle 权重字节视图"
+  ]
+ },
+ "symbols": {
+  "R": {
+   "tex": "R",
+   "space": "const",
+   "desc": "本次 K-loop 的行数（16 的倍数，行变体之一）",
+   "type": "int",
+   "code": "R"
+  },
+  "MR": {
+   "tex": "M_R",
+   "space": "const",
+   "desc": "16 行块数 $R/16$",
+   "type": "int",
+   "code": "MR"
+  },
+  "TK": {
+   "tex": "T_K",
+   "space": "const",
+   "desc": "每个 K-tile 的 K 长度（= 每行每 tile 的 A 字节数）；main 128，small_M 256",
+   "type": "int",
+   "code": "TK = ARB"
+  },
+  "KT": {
+   "tex": "K_T",
+   "space": "const",
+   "desc": "K-tile 数 $K/T_K$",
+   "type": "int",
+   "code": "KT"
+  },
+  "S": {
+   "tex": "S",
+   "space": "const",
+   "desc": "每个 tile 的 MFMA step 数 $T_K/32$（MFMA 16×16×32）",
+   "type": "int",
+   "code": "STEPS"
+  },
+  "P": {
+   "tex": "P",
+   "space": "const",
+   "desc": "W 预取深度（tile 数）；main、small_M 为 2",
+   "type": "int",
+   "code": "PF"
+  },
+  "C": {
+   "tex": "C",
+   "space": "const",
+   "desc": "每行每 tile 的 16 B A 块数 $T_K/16$",
+   "type": "int",
+   "code": "CH"
+  },
+  "NT": {
+   "tex": "N_T",
+   "space": "const",
+   "desc": "WG 的线程数",
+   "type": "int",
+   "code": "NT"
+  },
+  "nA": {
+   "tex": "n_A",
+   "space": "const",
+   "desc": "每线程每 tile 负责的 16 B A 块数 $\\lceil RC/N_T \\rceil$",
+   "type": "int",
+   "code": "A_LOADS"
+  },
+  "i": {
+   "tex": "i",
+   "space": "const",
+   "desc": "本线程的第 $i$ 个 A 块（编译期展开）",
+   "type": "int",
+   "code": "i"
+  },
+  "j": {
+   "tex": "j",
+   "space": "const",
+   "desc": "本 wave 的一个 16 列 W 块",
+   "type": "int",
+   "code": "key"
+  },
+  "m": {
+   "tex": "m",
+   "space": "const",
+   "desc": "16 行块号，$0 \\le m < M_R$",
+   "type": "int",
+   "code": "mi"
+  },
+  "u": {
+   "tex": "u",
+   "space": "const",
+   "desc": "W 缓冲组 $k \\bmod P$（循环体展开后是常量）",
+   "type": "int",
+   "code": "u = q % PF"
+  },
+  "p": {
+   "tex": "p",
+   "space": "const",
+   "desc": "W 缓冲的奇偶 $\\lfloor k/P \\rfloor \\bmod 2$（同上）",
+   "type": "int",
+   "code": "p = q // PF"
+  },
+  "s": {
+   "tex": "s",
+   "space": "const",
+   "desc": "MFMA step 号（编译期展开）",
+   "type": "int",
+   "code": "s"
+  },
+  "lgkm": {
+   "tex": "\\mathrm{lgkmcnt}",
+   "space": "const",
+   "desc": "硬件计数器：未完成的 LDS / 标量访存数",
+   "type": "计数器",
+   "code": "s_waitcnt(lgkmcnt=0)"
+  },
+  "k": {
+   "tex": "k",
+   "space": "sgpr",
+   "desc": "K-tile 号（运行期循环变量，wave 内一致）",
+   "type": "i32",
+   "code": "kt"
+  },
+  "sL": {
+   "tex": "s_L",
+   "space": "sgpr",
+   "desc": "$A(k)$ 所在的 LDS 槽 $k \\bmod 2$",
+   "type": "i32",
+   "code": "slot"
+  },
+  "t": {
+   "tex": "t",
+   "space": "vgpr",
+   "desc": "线程号（WG 内）",
+   "type": "i32",
+   "code": "tx"
+  },
+  "r": {
+   "tex": "r",
+   "space": "vgpr",
+   "desc": "第 $i$ 个 A 块所在的行（行号 $\\ge R$ 的块不写 LDS）",
+   "type": "i32",
+   "shape": "$[n_A]$",
+   "code": "a_row"
+  },
+  "c": {
+   "tex": "c",
+   "space": "vgpr",
+   "desc": "第 $i$ 个 A 块在行内的 16 B 列",
+   "type": "i32",
+   "shape": "$[n_A]$",
+   "code": "a_c16"
+  },
+  "d": {
+   "tex": "d",
+   "space": "vgpr",
+   "desc": "它在 LDS 槽里的 16 B 单元下标（XOR swizzle 后）",
+   "type": "i32",
+   "shape": "$[n_A]$",
+   "code": "a_dst"
+  },
+  "g": {
+   "tex": "g",
+   "space": "vgpr",
+   "desc": "它在 HBM 中的 16 B 单元下标",
+   "type": "i32",
+   "shape": "$[n_A]$",
+   "code": "a_src"
+  },
+  "W": {
+   "tex": "\\mathcal W",
+   "space": "vgpr",
+   "desc": "W 预取缓冲：tile $k$ 放在 $\\mathcal W_{k \\bmod P,\\ \\lfloor k/P \\rfloor \\bmod 2}$",
+   "type": "每个 $(j$, 128-K 组$)$ 4×i32（32 个 fp4）+ 每 32 列 1×i32 scale",
+   "shape": "$[P][2]$",
+   "code": "wbufs[u][p]"
+  },
+  "a": {
+   "tex": "\\mathbf a",
+   "space": "vgpr",
+   "desc": "已从 HBM 取来、待写进 LDS 的 A",
+   "type": "4×i32（16 B FP8）",
+   "shape": "$[n_A]$",
+   "code": "a_regs"
+  },
+  "Ahat": {
+   "tex": "\\hat A",
+   "space": "vgpr",
+   "desc": "推迟到下一 tile 才执行的最后一步 MFMA 的 A",
+   "type": "2×i32（8 个 FP8）",
+   "shape": "$[M_R]$",
+   "code": "a_def"
+  },
+  "Bhat": {
+   "tex": "\\hat B",
+   "space": "vgpr",
+   "desc": "推迟执行的最后一步 MFMA 的 B",
+   "type": "2×i32（8 个 FP8）",
+   "shape": "$[j]$",
+   "code": "b_def"
+  },
+  "acc": {
+   "tex": "\\mathrm{acc}",
+   "space": "vgpr",
+   "desc": "W 列块 $j$ × 行块 $m$ 的累加器（MFMA C 布局：lane $L$ 持有行 $4\\lfloor L/16 \\rfloor + v$、列 $L \\bmod 16$）",
+   "type": "f32×4",
+   "shape": "$[j][M_R]$",
+   "code": "acc[key][mi]"
+  },
+  "w": {
+   "tex": "\\mathbf w",
+   "space": "vgpr",
+   "desc": "本 tile 的 W 原始 fp4 字",
+   "type": "4×i32（32 个 fp4）",
+   "shape": "$[j][T_K/128]$",
+   "code": "raw"
+  },
+  "Lambda": {
+   "tex": "\\Lambda",
+   "space": "vgpr",
+   "desc": "由 scale 字节建的 fp4 → FP8 查找表（scale 已折进去）",
+   "type": "i32",
+   "shape": "$[j][T_K/128]$",
+   "code": "lut"
+  },
+  "alpha": {
+   "tex": "\\alpha",
+   "space": "vgpr",
+   "desc": "行块 $m$ 一条 \\code{ds_read_b128} 读出的两步 A",
+   "type": "4×i32（16 B）",
+   "shape": "$[M_R]$",
+   "code": "a_pair"
+  },
+  "As": {
+   "tex": "A_s",
+   "space": "vgpr",
+   "desc": "step $s$ 的 A 片段",
+   "type": "2×i32（8 个 FP8）",
+   "shape": "$[M_R]$",
+   "code": "a_cur"
+  },
+  "B": {
+   "tex": "B",
+   "space": "vgpr",
+   "desc": "当前已解码的 B 片段（每个 W 列块）",
+   "type": "2×i32（8 个 FP8）",
+   "shape": "$[j]$",
+   "code": "b_cur"
+  },
+  "Bn": {
+   "tex": "B'",
+   "space": "vgpr",
+   "desc": "下一 step 的 B（提前一步解码）",
+   "type": "2×i32（8 个 FP8）",
+   "shape": "$[j]$",
+   "code": "b_nxt"
+  },
+  "L": {
+   "tex": "\\mathcal L",
+   "space": "lds",
+   "desc": "A 的两个 LDS 槽：tile $k$ 写进 $\\mathcal L_{k \\bmod 2}$，读完后留给 $k+2$",
+   "type": "FP8，16 B 单元（行内 XOR swizzle）",
+   "shape": "$[2][R \\cdot C]$ × 16 B",
+   "code": "lds16（slot）"
+  },
+  "Wg": {
+   "tex": "\\mathsf W",
+   "space": "hbm",
+   "desc": "W 在 HBM；$\\mathsf W[k]$ = 本 wave 各 16 列块在 $K \\in [kT_K, (k+1)T_K)$ 的 fp4 与 scale（buffer load 直接进寄存器）",
+   "type": "fd2 MXFP4（每 32 个 K 一个 e8m0 scale）",
+   "code": "arg_w, arg_ws"
+  },
+  "Ag": {
+   "tex": "\\mathsf A",
+   "space": "hbm",
+   "desc": "A 在 HBM；$\\mathsf A[k]$ = 这 $R$ 行在 $K \\in [kT_K, (k+1)T_K)$ 的部分，各行起点由 \\code{row_base16} 给出",
+   "type": "FP8 E4M3FNUZ",
+   "shape": "$[\\text{rows}][K]$",
+   "code": "arg_a"
+  },
+  "sigma": {
+   "tex": "\\sigma",
+   "space": "proc",
+   "desc": "16 B XOR swizzle：$\\sigma(r, c) = c \\oplus (r \\bmod C)$",
+   "code": "swz"
+  },
+  "Run": {
+   "desc": "$R$ 行的一次完整 K-loop",
+   "at": "kloop.py::_make_core.run"
+  },
+  "TileStep": {
+   "desc": "一个 K-tile 的排程（下一层 tile_step）",
+   "at": "kloop.py::_make_core.run.tile_step"
+  },
+  "ReadW": {
+   "desc": "从 $\\mathcal W_{u,p}$ 取出 W 字 $\\mathbf w$，并由 scale 字节建 LUT $\\Lambda$",
+   "at": "kloop.py::_make_core.read_w"
+  },
+  "DecodeB": {
+   "desc": "把一个 step 的 W 从 fp4 解码成 FP8 的 B 片段",
+   "at": "kloop.py::_make_core.run.decode_b"
+  },
+  "MFMA": {
+   "desc": "$\\forall j, m:\\ \\mathrm{acc}_{j,m} \\mathrel{+}= A_m B_j$（MFMA 16×16×32 FP8；GEMM1 用 TR 交换 A、B）",
+   "at": "kloop.py::_make_core.run.mfmas"
+  },
+  "x": {
+   "tex": "x",
+   "space": "hbm",
+   "desc": "本卡这次调用的输入 token",
+   "type": "bf16",
+   "shape": "$[T, H]$",
+   "code": "x_bf16"
+  },
+  "y": {
+   "tex": "y",
+   "space": "hbm",
+   "desc": "输出：指向内部输出缓冲的视图，下一次调用会覆盖",
+   "type": "bf16",
+   "shape": "$[T, H]$",
+   "code": "返回值"
+  },
+  "wts": {
+   "tex": "\\omega",
+   "space": "hbm",
+   "desc": "每个 token 的 top-k 路由权重",
+   "type": "f32",
+   "shape": "$[T, k]$",
+   "code": "wts"
+  },
+  "ids": {
+   "tex": "e",
+   "space": "hbm",
+   "desc": "每个 token 的 top-k expert id（越界 = padding 行，如 sglang 的 $e$ = experts）",
+   "type": "int32 / int64",
+   "shape": "$[T, k]$",
+   "code": "topk_ids"
+  },
+  "T": {
+   "tex": "T",
+   "space": "host",
+   "desc": "本卡这次的行（token）数，$\\le$ max_tok_per_rank",
+   "type": "int",
+   "code": "T"
+  },
+  "rho": {
+   "tex": "\\rho",
+   "space": "host",
+   "desc": "本次调用的路径：small_M、hybrid 或 main",
+   "code": "route"
+  },
+  "bz": {
+   "tex": "b",
+   "space": "host",
+   "desc": "最忙卡的行数（没有行的卡按 1 行 padding 算）",
+   "type": "int",
+   "code": "busiest"
+  },
+  "cnt": {
+   "tex": "c",
+   "space": "host",
+   "desc": "各卡这次的行数；所有 rank 必须传同一份",
+   "type": "list[int]",
+   "shape": "$[\\text{world}]$",
+   "code": "counts"
+  },
+  "smax": {
+   "tex": "m_{\\mathrm{s}}",
+   "space": "host",
+   "desc": "路由策略里 small_M 的行数阈值",
+   "type": "int",
+   "code": "self.small_max"
+  },
+  "scap": {
+   "tex": "m_{\\mathrm{cap}}",
+   "space": "host",
+   "desc": "small_M 实例能接的行数（small_m_mtprs 的最大值；0：没建）",
+   "type": "int",
+   "code": "small_rows"
+  },
+  "mu": {
+   "tex": "\\mu",
+   "space": "host",
+   "desc": "hybrid 这次是否只跑 main 任务（行数太少时）",
+   "type": "bool",
+   "code": "main_only"
+  },
+  "Wd": {
+   "tex": "\\mathbf W",
+   "space": "hbm",
+   "desc": "本层 fd2 权重与 scale（w1、w2 各一份），所有路径共用",
+   "type": "dict",
+   "code": "self._W"
+  },
+  "Pick": {
+   "desc": "选路：显式 route，或按 counts / max_tokens 由路由策略选；同时给出最忙卡行数",
+   "at": "mega_moe.py::MegaMoEGfx942._pick"
+  },
+  "Route": {
+   "desc": "路径：route_policy 按各卡行数（或 max_tokens）选；都没有时策略允许就 hybrid，否则 main",
+   "at": "mega_moe.py::MegaMoEGfx942.route"
+  },
+  "Routes": {
+   "desc": "越界 expert id → −1（int64 先 clamp 再收窄，避免 ±2³² 变成 expert 0），权重转 f32",
+   "at": "mega_moe.py::MegaMoEGfx942._routes"
+  },
+  "MainOnly": {
+   "desc": "hybrid 这次是否只跑 main 任务",
+   "at": "mega_moe.py::MegaMoEGfx942._main_only"
+  },
+  "HybridMainOnly": {
+   "desc": "hybrid 是否只跑 main 任务：最忙卡行数 $\\le$ hybrid_main_max，或占全部行数的比例 $\\ge$ hybrid_main_pct %（0：不按比例判）",
+   "at": "routes.py::RoutePolicy.hybrid_main_only"
+  },
+  "ForwardSmallM": {
+   "desc": "small_M 路径：整次调用一次 launch",
+   "at": "mega_moe.py::MegaMoEGfx942.forward_small_m"
+  },
+  "ExtendRuntime.forward": {
+   "desc": "main / hybrid 的一次调用：5 次 launch，Host 不等待",
+   "code": "ExtendRuntime.forward",
+   "at": "host.py::ExtendRuntime.forward"
+  },
+  "Eligible": {
+   "desc": "形状、CU 数（304 / 80）、EP4 / EP8、a8w4 silu 等是否在支持范围内",
+   "at": "mega_moe.py::eligible"
+  },
+  "PolicyFor": {
+   "desc": "按 CU 数、world size 与形状查本层实测的选路阈值",
+   "at": "routes.py::policy_for"
+  },
+  "CheckCapacities": {
+   "desc": "算最坏情况的接收行数；超出内核寻址能力就拒绝（在任何集体分配之前）",
+   "at": "mega_moe.py::MegaMoEGfx942._check_capacities"
+  },
+  "Layer": {
+   "desc": "不可变的层描述：rank、形状、CU / XCD 数、x_quant；三条路径共用",
+   "at": "host.py::Layer"
+  },
+  "RowBuffers": {
+   "desc": "接收行缓冲（对称堆）：main 与 hybrid 共享",
+   "at": "host.py::RowBuffers"
+  },
+  "ExtendRuntime": {
+   "desc": "main / hybrid 的运行时：控制区与 5 个内核",
+   "at": "host.py::ExtendRuntime"
+  },
+  "SmallMRuntime": {
+   "desc": "small_M 的运行时：单次 launch 的整层 MoE",
+   "at": "small_m.py::SmallMRuntime"
+  },
+  "W1": {
+   "tex": "W_1",
+   "space": "hbm",
+   "desc": "w1（gate / up）：fp4 a16w4 preshuffle",
+   "type": "fp4 × 2 / B",
+   "shape": "$[E, 2I, H/2]$ B",
+   "code": "w1"
+  },
+  "W2": {
+   "tex": "W_2",
+   "space": "hbm",
+   "desc": "w2（down）：fp4 a16w4 preshuffle",
+   "type": "fp4 × 2 / B",
+   "shape": "$[E, H, I/2]$ B",
+   "code": "w2"
+  },
+  "S1": {
+   "tex": "S_1",
+   "space": "hbm",
+   "desc": "w1 的 e8m0 scale：每 32 个 K 一字节",
+   "type": "e8m0",
+   "code": "w1_scale"
+  },
+  "S2": {
+   "tex": "S_2",
+   "space": "hbm",
+   "desc": "w2 的 e8m0 scale：每 32 个 K 一字节",
+   "type": "e8m0",
+   "code": "w2_scale"
+  },
+  "emax": {
+   "tex": "e_{\\max}",
+   "space": "hbm",
+   "desc": "每个输出通道各 32-K 组 scale 的最大指数；接在 fd2 scale 字节后面，由 epilogue 乘回 $2^{e_{\\max}-127-5}$",
+   "type": "int32",
+   "shape": "$[E, N]$",
+   "code": "exp（tail_exp 切出）"
+  },
+  "Predelta": {
+   "desc": "每个 32-K 组的 scale 改成相对本通道最大指数的差 $\\min(e_{\\max} - s, 11) \\cdot 8$",
+   "at": "weights.py::_predelta"
+  },
+  "FastDecode": {
+   "desc": "每个 dword 的 8 个 nibble 重排成 byte $j = k_j \\mid k_{j+4} \\ll 4$，−0（0x8）改成 +0",
+   "at": "weights.py::_fast_decode"
+  },
+  "TailExp": {
+   "desc": "从 fd2 scale 张量的尾部切出每通道最大指数 int32 $[E, N]$",
+   "at": "weights.py::tail_exp"
+  },
+  "ChannelFactor": {
+   "desc": "每通道因子 $2^{e_{\\max} - 127 - 5}$（f32，次正规数安全）",
+   "at": "cvt.py::_channel_factor"
+  },
+  "sm.P": {
+   "tex": "P",
+   "space": "const",
+   "desc": "Producer WG 数（小 batch 分散到 16 个 CU 上发：一个 CU 的远端 store 很慢）",
+   "type": "int = 16",
+   "code": "P"
+  },
+  "sm.NW": {
+   "tex": "N_W",
+   "space": "const",
+   "desc": "每个 WG 的 wave 数",
+   "type": "int = 8",
+   "code": "NW"
+  },
+  "sm.Eloc": {
+   "tex": "E_{\\mathrm{loc}}",
+   "space": "const",
+   "desc": "每卡的本地 expert 数",
+   "type": "int",
+   "code": "E_LOCAL"
+  },
+  "sm.Tmax": {
+   "tex": "T_{\\max}",
+   "space": "const",
+   "desc": "每个本地 expert 在对称堆里预留的固定行（槽）数",
+   "type": "int",
+   "code": "TMAX / CAP"
+  },
+  "sm.NG": {
+   "tex": "N_G",
+   "space": "const",
+   "desc": "每个 m-tile 的 GEMM1 单元数",
+   "type": "int",
+   "code": "NG"
+  },
+  "sm.ND": {
+   "tex": "N_D",
+   "space": "const",
+   "desc": "每个 m-tile 的 GEMM2 单元数",
+   "type": "int",
+   "code": "ND"
+  },
+  "sm.bid": {
+   "tex": "\\beta",
+   "space": "sgpr",
+   "desc": "WG 号（整卡常驻：grid 按 CU 数定）",
+   "type": "i32",
+   "code": "bid"
+  },
+  "sm.wv": {
+   "tex": "\\nu",
+   "space": "sgpr",
+   "desc": "WG 内的 wave 号",
+   "type": "i32",
+   "code": "wave"
+  },
+  "sm.ep": {
+   "tex": "\\epsilon",
+   "space": "sgpr",
+   "desc": "本次调用的 epoch：每次 +1，标志只比大小、不必清零",
+   "type": "i32",
+   "code": "epoch"
+  },
+  "sm.run": {
+   "tex": "\\mathrm{run}",
+   "space": "hbm",
+   "desc": "目标卡上每个本地 expert 的已占槽数；发送端对它 system-scope 原子加 1 拿槽号",
+   "type": "i32",
+   "shape": "$[E_{\\mathrm{loc}}]$（每卡一份）",
+   "code": "O_RUN"
+  },
+  "sm.done": {
+   "tex": "\\mathrm{done}",
+   "space": "hbm",
+   "desc": "每卡对称堆里的 Producer 完成计数：$\\mathrm{done}^{(d)}[r]$ 加满 $\\epsilon \\cdot 64$ = rank $r$ 发给 $d$ 的行全部落地",
+   "type": "i32",
+   "shape": "$[\\text{world}]$（每卡一份）",
+   "code": "O_DONE"
+  },
+  "sm.cflag": {
+   "tex": "\\mathrm{cflag}",
+   "space": "hbm",
+   "desc": "每卡对称堆里的回传完成标志：$\\mathrm{cflag}^{(d)}[r] = \\epsilon$ 表示 rank $r$ 已把 $d$ 的行算完写回",
+   "type": "i32",
+   "shape": "$[\\text{world}]$（每卡一份）",
+   "code": "O_CFLAG"
+  },
+  "sm.rx": {
+   "tex": "\\mathrm{rx}",
+   "space": "hbm",
+   "desc": "目标卡的接收行：FP8 的 token 行，第 $e T_{\\max} + s$ 行属于本地 expert $e$ 的槽 $s$",
+   "type": "FP8",
+   "shape": "$[E_{\\mathrm{loc}} T_{\\max}][H]$",
+   "code": "O_RX"
+  },
+  "sm.rs": {
+   "tex": "\\mathrm{rs}",
+   "space": "hbm",
+   "desc": "接收行的 scale：每 128 列一个",
+   "type": "f32",
+   "shape": "$[E_{\\mathrm{loc}} T_{\\max}][H/128]$",
+   "code": "O_RS"
+  },
+  "sm.rw": {
+   "tex": "\\mathrm{rw}",
+   "space": "hbm",
+   "desc": "接收行的路由权重",
+   "type": "f32",
+   "shape": "$[E_{\\mathrm{loc}} T_{\\max}]$",
+   "code": "O_RW"
+  },
+  "sm.rid": {
+   "tex": "\\mathrm{rid}",
+   "space": "hbm",
+   "desc": "接收行的来源：$(\\ell \\ll 24) \\mid (\\text{rank} \\ll 16) \\mid t$",
+   "type": "i32",
+   "shape": "$[E_{\\mathrm{loc}} T_{\\max}]$",
+   "code": "O_RID"
+  },
+  "sm.cin": {
+   "tex": "\\mathrm{cin}",
+   "space": "hbm",
+   "desc": "源卡上的 GEMM2 结果：token $t$ 第 $\\ell$ 条路由一个槽，各卡直接写入、无原子",
+   "type": "bf16",
+   "shape": "$[T][k][H]$",
+   "code": "cin"
+  },
+  "sm.head": {
+   "tex": "h",
+   "space": "hbm",
+   "desc": "切片 $c$ 的领取计数器（各占 16 个 int，避免伪共享）",
+   "type": "i32",
+   "shape": "$[8]$",
+   "code": "SC_HEAD + c·16"
+  },
+  "sm.tile": {
+   "tex": "\\tau",
+   "space": "hbm",
+   "desc": "每个 m-tile 已完成的 GEMM1 单元数；GEMM2 单元等它到 $N_G$",
+   "type": "i32",
+   "shape": "$[\\text{tiles}]$",
+   "code": "SC_TILE"
+  },
+  "sm.sub": {
+   "tex": "\\kappa",
+   "space": "hbm",
+   "desc": "finish 的组内计数（WG 按 $\\beta \\bmod 8$ 分 8 组）",
+   "type": "i32",
+   "shape": "$[8]$",
+   "code": "SC_SUB + g·16"
+  },
+  "sm.top": {
+   "tex": "\\kappa_{\\mathrm{top}}",
+   "space": "hbm",
+   "desc": "finish 的顶层计数：组内加满的 WG 再加它",
+   "type": "i32",
+   "code": "SC_TOP"
+  },
+  "sm.Lpeer": {
+   "tex": "\\mathcal L_{\\mathrm{peer}}",
+   "space": "lds",
+   "desc": "各 rank 对称堆的基址（GEMM2 回传用）",
+   "type": "i64",
+   "shape": "$[\\text{world}]$",
+   "code": "L_PEER"
+  },
+  "sm.tiles": {
+   "tex": "n_t",
+   "space": "sgpr",
+   "desc": "本卡 m-tile 总数（plan 写在 LDS）",
+   "type": "i32",
+   "code": "tiles"
+  },
+  "sm.home": {
+   "tex": "c_0",
+   "space": "sgpr",
+   "desc": "本 WG 所在 XCD 的切片号",
+   "type": "i32",
+   "code": "home"
+  },
+  "sm.u1": {
+   "tex": "u_1",
+   "space": "sgpr",
+   "desc": "GEMM1 单元总数 $n_t N_G$",
+   "type": "i32",
+   "code": "u1"
+  },
+  "sm.u2": {
+   "tex": "u_2",
+   "space": "sgpr",
+   "desc": "GEMM2 单元总数 $n_t N_D$",
+   "type": "i32",
+   "code": "u2"
+  },
+  "sm.c": {
+   "tex": "c",
+   "space": "sgpr",
+   "desc": "当前领取的切片号 $(c_0 + q) \\bmod 8$",
+   "type": "i32",
+   "code": "cand"
+  },
+  "sm.b1": {
+   "tex": "b_1",
+   "space": "sgpr",
+   "desc": "切片 $c$ 的 GEMM1 单元起点 $\\lfloor c\\,u_1/8 \\rfloor$",
+   "type": "i32",
+   "code": "b1"
+  },
+  "sm.n1": {
+   "tex": "n_1",
+   "space": "sgpr",
+   "desc": "切片 $c$ 的 GEMM1 单元数",
+   "type": "i32",
+   "code": "n1"
+  },
+  "sm.b2": {
+   "tex": "b_2",
+   "space": "sgpr",
+   "desc": "切片 $c$ 的 GEMM2 单元起点 $\\lfloor c\\,u_2/8 \\rfloor$",
+   "type": "i32",
+   "code": "b2"
+  },
+  "sm.n": {
+   "tex": "n",
+   "space": "sgpr",
+   "desc": "切片 $c$ 的单元总数（GEMM1 在前、GEMM2 在后）",
+   "type": "i32",
+   "code": "nall"
+  },
+  "sm.i": {
+   "tex": "i",
+   "space": "sgpr",
+   "desc": "领到的单元序号；$\\ge n$ 表示这一片已发完",
+   "type": "i32",
+   "code": "got / i"
+  },
+  "sm.g": {
+   "tex": "g",
+   "space": "vgpr",
+   "desc": "lane $\\ell < k$：第 $\\ell$ 条路由的全局 expert（无效为 −1）",
+   "type": "i32",
+   "code": "g"
+  },
+  "sm.d": {
+   "tex": "d",
+   "space": "vgpr",
+   "desc": "目标卡 $\\lfloor g / E_{\\mathrm{loc}} \\rfloor$",
+   "type": "i32",
+   "code": "dest"
+  },
+  "sm.e": {
+   "tex": "e",
+   "space": "vgpr",
+   "desc": "目标卡上的本地 expert $g \\bmod E_{\\mathrm{loc}}$",
+   "type": "i32",
+   "code": "e"
+  },
+  "sm.s": {
+   "tex": "s",
+   "space": "vgpr",
+   "desc": "抢到的槽号（$\\ge T_{\\max}$：满了，丢弃）",
+   "type": "i32",
+   "code": "slot"
+  },
+  "sm.w": {
+   "tex": "\\omega",
+   "space": "vgpr",
+   "desc": "第 $\\ell$ 条路由的权重",
+   "type": "f32",
+   "code": "wbits"
+  },
+  "sm.raw": {
+   "tex": "\\mathbf r",
+   "space": "vgpr",
+   "desc": "这一行 x（bf16）：lane $\\ell$ 持有列 $1024c + 16\\ell$ 起的 16 列，$c = 0, \\dots, H/1024 - 1$",
+   "type": "bf16",
+   "code": "raw"
+  },
+  "sm.q": {
+   "tex": "\\mathbf q",
+   "space": "vgpr",
+   "desc": "量化后的 FP8 行，分布同 $\\mathbf r$：lane $\\ell$ 持有列 $1024c + 16\\ell$ 起的 16 列",
+   "type": "FP8",
+   "code": "qs"
+  },
+  "sm.sc": {
+   "tex": "\\sigma_q",
+   "space": "vgpr",
+   "desc": "量化 scale：lane $\\ell < H/128$ 持有第 $\\ell$ 个 128 列组的",
+   "type": "f32",
+   "code": "sv"
+  },
+  "ProduceIf": {
+   "desc": "前 $P$ 个 WG：量化并发送本卡 token，落地后给每个 rank 的 done 加份额",
+   "at": "small_m.py::ep_mega_small_kernel.kernel.produce_if"
+  },
+  "Produce": {
+   "desc": "一个 Producer wave：逐 token 抢槽、量化、写穿到目标卡",
+   "at": "small_m.py::ep_mega_small_kernel.kernel.produce"
+  },
+  "QuantRow": {
+   "desc": "一行 bf16 → FP8 + 每 128 列一个 scale（per_token 时一行一个）",
+   "code": "quant_row / quant_row_token",
+   "at": "small_m.py::ep_mega_small_kernel.kernel.quant_row"
+  },
+  "LoadRow": {
+   "desc": "整个 wave 发出一行 x 的 bf16 读：每 lane 若干 16 B 列块",
+   "at": "small_m.py::ep_mega_small_kernel.kernel.load_row"
+  },
+  "Reload": {
+   "desc": "重读 kernarg",
+   "at": "small_m.py::ep_mega_small_kernel.kernel.reload"
+  },
+  "WaitFlags": {
+   "desc": "wave 0 自旋到 world 个标志都等于 target，再 barrier",
+   "at": "small_m.py::ep_mega_small_kernel.kernel.wait_flags"
+  },
+  "Plan": {
+   "desc": "由本卡 run[e] 推出 m-tile 表（写在 LDS）",
+   "at": "small_m.py::ep_mega_small_kernel.kernel.plan"
+  },
+  "RunUnit": {
+   "desc": "执行第 $i$ 个单元：$i < n_1$ 是 GEMM1 单元 $b_1 + i$，否则 GEMM2 单元 $b_2 + i - n_1$",
+   "at": "small_m.py::ep_mega_small_kernel.kernel.run_unit"
+  },
+  "Finish": {
+   "desc": "最后一个 WG 清零计数器、写 epoch、向全卡置 cflag",
+   "at": "small_m.py::ep_mega_small_kernel.kernel.finish"
+  },
+  "Combine": {
+   "desc": "等全卡 cflag，按槽号顺序求和写 out",
+   "at": "small_m.py::ep_mega_small_kernel.kernel.combine"
+  },
+  "ep.ep": {
+   "tex": "\\epsilon",
+   "space": "sgpr",
+   "desc": "本次调用的 epoch：$\\mathrm{calls}[0] + 1$；标志只比大小、不必清零",
+   "type": "i32",
+   "code": "epoch"
+  },
+  "ep.calls": {
+   "tex": "\\mathrm{calls}",
+   "space": "hbm",
+   "desc": "调用计数：finish 在全卡等齐后推进",
+   "type": "i32",
+   "shape": "$[1]$",
+   "code": "pCalls"
+  },
+  "ep.ws": {
+   "tex": "\\mathrm{ws}",
+   "space": "hbm",
+   "desc": "每卡对称堆里的控制区：计数矩阵、CFLAG / FFLAG、每个接收 block 的 ARRIVED",
+   "type": "i32",
+   "code": "self.ws (pWs)"
+  },
+  "ep.C": {
+   "tex": "C",
+   "space": "hbm",
+   "desc": "计数矩阵：$C[s][g]$ = rank $s$ 发往全局 expert $g$ 的路由数；每卡的 ws 里都有完整的一份",
+   "type": "i32",
+   "shape": "$[\\text{world}][E_g]$",
+   "code": "ws.counts"
+  },
+  "ep.cflag": {
+   "tex": "\\mathrm{CF}",
+   "space": "hbm",
+   "desc": "计数交换的栅栏：$\\mathrm{CF}^{(d)}[s] = \\epsilon$ 表示 $s$ 的计数行已写到 $d$",
+   "type": "i32",
+   "shape": "$[\\text{world}]$",
+   "code": "CFLAG"
+  },
+  "ep.fflag": {
+   "tex": "\\mathrm{FF}",
+   "space": "hbm",
+   "desc": "finish 的栅栏：$\\mathrm{FF}^{(d)}[s] = \\epsilon$ 表示 $s$ 的大核已退出（它的远端原子都已完成）",
+   "type": "i32",
+   "shape": "$[\\text{world}]$",
+   "code": "FFLAG"
+  },
+  "ep.arr": {
+   "tex": "\\mathrm{ARR}",
+   "space": "hbm",
+   "desc": "每个接收 block 已到的行数：Producer 每写完一个 chunk（8 条路由），逐条给目标 block 加 1；GEMM1 等它到期望行数",
+   "type": "i32",
+   "shape": "$[n_{\\mathrm{blk}}]$",
+   "code": "ARRIVED"
+  },
+  "ep.out": {
+   "tex": "\\mathrm{out}",
+   "space": "hbm",
+   "desc": "combine 的目标：各卡的 GEMM2 用 BF16 原子加回源卡",
+   "type": "bf16",
+   "shape": "$[T, H]$",
+   "code": "self.out"
+  },
+  "ep.x8": {
+   "tex": "\\hat x",
+   "space": "hbm",
+   "desc": "量化后的 x",
+   "type": "FP8",
+   "shape": "$[T, H]$",
+   "code": "x8"
+  },
+  "ep.xs": {
+   "tex": "s_x",
+   "space": "hbm",
+   "desc": "x 的量化 scale：每 128 列一个（per_token：每行一个）",
+   "type": "f32",
+   "shape": "$[T, H/128]$",
+   "code": "xs"
+  },
+  "ep.S": {
+   "tex": "S",
+   "space": "sgpr",
+   "desc": "接收缓冲的行数：最坏情况 world·$t_{\\mathrm{cap}}$·k + $E_{\\mathrm{loc}}$·128，取到 128 的倍数",
+   "type": "i32",
+   "code": "s_cap"
+  },
+  "ep.nblk": {
+   "tex": "n_{\\mathrm{blk}}",
+   "space": "sgpr",
+   "desc": "接收 block 数 $S/128$",
+   "type": "i32",
+   "code": "num_blocks"
+  },
+  "ep.Eg": {
+   "tex": "E_g",
+   "space": "const",
+   "desc": "全局 expert 数（world × $E_{\\mathrm{loc}}$）",
+   "type": "int",
+   "code": "E_GLOBAL"
+  },
+  "ep.hist": {
+   "tex": "\\mathcal L_h",
+   "space": "lds",
+   "desc": "本卡发往每个全局 expert 的路由数",
+   "type": "i32",
+   "shape": "$[E_g]$",
+   "code": "P_HIST"
+  },
+  "ep.ridx": {
+   "tex": "\\iota",
+   "space": "hbm",
+   "desc": "每条路由在「本卡发往同一 expert 的路由」中的编号",
+   "type": "i32",
+   "shape": "$[Tk]$",
+   "code": "route_idx"
+  },
+  "ep.N": {
+   "tex": "N_g",
+   "space": "lds",
+   "desc": "全局 expert $g$ 从所有源收到的路由数 $\\sum_s C[s][g]$",
+   "type": "i32",
+   "shape": "$[E_g]$",
+   "code": "P_TOTAL"
+  },
+  "ep.mn": {
+   "tex": "m_g",
+   "space": "lds",
+   "desc": "单个源发往 $g$ 的最少路由数：每个源的前 $m_g$ 条按源交错排行",
+   "type": "i32",
+   "shape": "$[E_g]$",
+   "code": "P_MIN"
+  },
+  "ep.base": {
+   "tex": "\\mathrm{base}_g",
+   "space": "lds",
+   "desc": "expert $g$ 在目标卡接收缓冲里的起始行：按 128 对齐、expert 顺序排",
+   "type": "i32",
+   "shape": "$[E_g]$",
+   "code": "P_BASE"
+  },
+  "ep.qs": {
+   "tex": "Q_d",
+   "space": "lds",
+   "desc": "目标卡 $d$ 的 8 个 XCD 队列的起始 block",
+   "type": "i32",
+   "shape": "$[\\text{world}][9]$",
+   "code": "P_QSTART"
+  },
+  "ep.row": {
+   "tex": "\\mathrm{row}",
+   "space": "vgpr",
+   "desc": "路由在目标卡接收缓冲中的行",
+   "type": "i32",
+   "code": "row (_mega_row)"
+  },
+  "ep.key": {
+   "tex": "\\kappa",
+   "space": "vgpr",
+   "desc": "发送 key：目标 block 在目标卡 XCD 队列里的位置，越小越先发",
+   "type": "i32",
+   "code": "key (_route_key)"
+  },
+  "ep.info": {
+   "tex": "\\mathrm{info}",
+   "space": "vgpr",
+   "desc": "$\\mathrm{row} \\mid (g \\ll b_{\\mathrm{row}})$；行号 $\\ge S$ 记 $-1$（不发）",
+   "type": "i32",
+   "code": "info"
+  },
+  "ep.rank": {
+   "tex": "\\pi",
+   "space": "vgpr",
+   "desc": "路由在本 WG、同一 key 里的名次（LDS 原子）",
+   "type": "i32",
+   "code": "rank"
+  },
+  "ep.cnt": {
+   "tex": "n_\\kappa",
+   "space": "lds",
+   "desc": "本 WG 每个 key 的路由数",
+   "type": "i32",
+   "shape": "$[\\text{keys}]$",
+   "code": "L_KEY_COUNT"
+  },
+  "ep.cur": {
+   "tex": "\\mathrm{cur}_\\kappa",
+   "space": "hbm",
+   "desc": "每个 key 的全局预留游标",
+   "type": "i32",
+   "shape": "$[\\text{keys}]$",
+   "code": "PLAN_KEY_CURSOR"
+  },
+  "ep.kb": {
+   "tex": "\\mathrm{kb}_\\kappa",
+   "space": "hbm",
+   "desc": "每个 key 在发送表里的起点（prep 的前缀和）",
+   "type": "i32",
+   "shape": "$[\\text{keys}]$",
+   "code": "PLAN_KEY_BASE"
+  },
+  "ep.SR": {
+   "tex": "\\mathrm{SR}",
+   "space": "hbm",
+   "desc": "发送表：按 key 排好的路由号",
+   "type": "i32",
+   "shape": "$[Tk]$",
+   "code": "send_route"
+  },
+  "ep.SI": {
+   "tex": "\\mathrm{SI}",
+   "space": "hbm",
+   "desc": "发送表里每条路由的 info",
+   "type": "i32",
+   "shape": "$[Tk]$",
+   "code": "send_info"
+  },
+  "ep.eid": {
+   "tex": "\\mathrm{eid}",
+   "space": "hbm",
+   "desc": "每个接收 block 的本地 expert",
+   "type": "i32",
+   "shape": "$[n_{\\mathrm{blk}}]$",
+   "code": "expert_ids"
+  },
+  "ep.expect": {
+   "tex": "\\mathrm{exp}",
+   "space": "hbm",
+   "desc": "每个接收 block 的期望行数",
+   "type": "i32",
+   "shape": "$[n_{\\mathrm{blk}}]$",
+   "code": "sched[SCHED_EXPECTED + b]"
+  },
+  "MegaRow": {
+   "desc": "第 $\\iota$ 条本卡发往 $g$ 的路由在目标卡的行：$\\iota < m_g$ 时 $\\mathrm{base}_g + \\text{world}\\cdot\\iota + \\mathrm{me}$（各源交错），之后各源连续",
+   "at": "comm.py::_mega_row_fn._mega_row"
+  },
+  "RouteKey": {
+   "desc": "行 → 发送 key：它所在 block 在目标卡 XCD 队列里的位置",
+   "at": "comm.py::_route_key"
+  },
+  "HybridSplit": {
+   "desc": "一个本地 expert 的行 → large_M 任务数（每任务 256 行，尾块大于 tail_min 也算）与 main 任务数",
+   "at": "comm.py::hybrid_split"
+  },
+  "FlagWait": {
+   "desc": "自旋（system scope 的 load）到标志等于 epoch",
+   "at": "comm.py::_flag_wait"
+  },
+  "Layout": {
+   "desc": "控制区 ws 与 prep 计划表各段的 int32 偏移",
+   "at": "comm.py::layout"
+  },
+  "BarrierAll": {
+   "desc": "等所有 rank 的对称分配完成（之后才读它们的 peer 表）",
+   "at": "host.py::barrier_all"
+  },
+  "LaunchNamed": {
+   "desc": "按 launcher 的 arg_names 从参数字典取值并 launch（张量传指针）",
+   "at": "host.py::launch_named"
+  },
+  "Launcher": {
+   "desc": "builder(**key) 编译出的 launcher：按 (builder, device, key) 缓存，一个 launcher 只在一块设备上跑",
+   "at": "host.py::launcher"
+  },
+  "CheckCapacity": {
+   "desc": "最坏情况的接收行数；行号放不进 send_info 的行字段、或每个 plan 切片的路由超限就拒绝",
+   "at": "host.py::ExtendRuntime.check_capacity"
+  },
+  "MegaGrid": {
+   "desc": "持久大核的 grid：按形状与 Producer 数估的 WG 数",
+   "at": "mega.py::mega_grid"
+  },
+  "mk.q": {
+   "tex": "q",
+   "space": "sgpr",
+   "desc": "队列号：8 条 per-XCD 队列之一，各管本卡 1/8 的 block",
+   "type": "i32",
+   "code": "queue"
+  },
+  "mk.tau": {
+   "tex": "\\tau",
+   "space": "sgpr",
+   "desc": "领到的 ticket；$-1$：全部队列已空，WG 退出",
+   "type": "i32",
+   "code": "ticket"
+  },
+  "mk.Pq": {
+   "tex": "P_q",
+   "space": "const",
+   "desc": "每条队列的 Producer 票数：PRODUCERS / 8 = 2",
+   "type": "int",
+   "code": "queue_producers"
+  },
+  "mk.lag": {
+   "tex": "\\ell",
+   "space": "const",
+   "desc": "GEMM2 落后 GEMM1 的组数：LAG = 2",
+   "type": "int",
+   "code": "lag"
+  },
+  "mk.tp": {
+   "tex": "\\tau_p",
+   "space": "sgpr",
+   "desc": "上一任务 epilogue 里预取的本 XCD 队列票（无：$-1$）",
+   "type": "i32",
+   "code": "prefetched / next_ticket"
+  },
+  "mk.tk": {
+   "tex": "\\mathrm{tk}",
+   "space": "hbm",
+   "desc": "每条队列已发出的票数：普通 load 探测，原子加领票",
+   "type": "i32",
+   "shape": "$[8]$",
+   "code": "sched[q]"
+  },
+  "mk.nq": {
+   "tex": "n_{\\mathrm{tk}}",
+   "space": "sgpr",
+   "desc": "每条队列的票数：$P_q$ + 各组（2 个 block）的 GEMM1 与 GEMM2 任务数",
+   "type": "i32",
+   "shape": "$[8]$",
+   "code": "queue_tasks(q)"
+  },
+  "mk.home": {
+   "tex": "q_0",
+   "space": "sgpr",
+   "desc": "本 XCD 的队列：它的 block 共享本 XCD 的 L2",
+   "type": "i32",
+   "code": "home (_home_queue)"
+  },
+  "mk.open": {
+   "tex": "M_o",
+   "space": "sgpr",
+   "desc": "还有票的队列（位掩码）",
+   "type": "i32",
+   "code": "open_mask"
+  },
+  "mk.prod": {
+   "tex": "M_p",
+   "space": "sgpr",
+   "desc": "还有 Producer 票的队列（位掩码）",
+   "type": "i32",
+   "code": "prod_mask"
+  },
+  "mk.ab": {
+   "tex": "\\mathcal L_{ab}",
+   "space": "lds",
+   "desc": "wave 0 的决定经它广播给整个 WG：字 0、1 是 $q, \\tau$；hybrid 的字 3、4 是该队列的首个任务与任务数（字 2 是 Producer 领 chunk 的计数）",
+   "type": "i32",
+   "shape": "$[5]$",
+   "code": "lds.ab[0..4]"
+  },
+  "mk.p": {
+   "tex": "p",
+   "space": "sgpr",
+   "desc": "Producer 任务号 $0..15$（$= P_q q + \\tau$）",
+   "type": "i32",
+   "code": "index"
+  },
+  "mk.span": {
+   "tex": "n_c",
+   "space": "sgpr",
+   "desc": "一个 chunk 的路由数：CHUNK = 8；small_chunks 时更少",
+   "type": "i32",
+   "code": "span"
+  },
+  "mk.cl": {
+   "tex": "c_L",
+   "space": "lds",
+   "desc": "WG 内领 chunk 的计数",
+   "type": "i32",
+   "code": "lds.ab[2]"
+  },
+  "mk.chi": {
+   "tex": "\\chi",
+   "space": "sgpr",
+   "desc": "本 wave 正在发的 chunk",
+   "type": "i32",
+   "code": "chunk"
+  },
+  "mk.peer": {
+   "tex": "\\mathrm{peer}",
+   "space": "vgpr",
+   "desc": "lane $r$（$r <$ world）持有 rank $r$ 的 5 个缓冲基址（x、scale、ids、权重、ws；lo / hi 各一个 dword）",
+   "type": "i32",
+   "code": "bases"
+  },
+  "mk.d": {
+   "tex": "\\mathbf d",
+   "space": "vgpr",
+   "desc": "chunk 中第 $j$ 条路由的 x 行（FP8：lane $\\ell$ 持有列 $1024c + 16\\ell$ 起的 16 列）、scale 与权重：在任何 store 之前全部 load 进寄存器",
+   "type": "i32×4",
+   "code": "pending"
+  },
+  "TakeTicket": {
+   "desc": "领本 WG 的下一个 $(q, \\tau)$：预取的票优先，其次 Producer 票，再从本 XCD 的队列起轮询",
+   "at": "mega.py::mega_kernel.mega_kernel.take_ticket"
+  },
+  "Rebind": {
+   "desc": "重读参数与线程号：挡住 LLVM 把各类任务的地址计算提到任务循环外（large_M：VGPR 溢出 2 → 26，SGPR 溢出 56 → 252）",
+   "at": "mega.py::mega_kernel.mega_kernel.rebind"
+  },
+  "SendRoutes": {
+   "desc": "Producer 任务：按发送表把路由 P2P 写到目标卡，落地后逐条给对端 ARRIVED 加 1",
+   "at": "mega.py::mega_kernel.mega_kernel.produce"
+  },
+  "Gemm1": {
+   "desc": "GEMM1 任务：等 block 的行到齐 → gate/up GEMM → SiLU·up → FP8 a2 → done 加 1；返回 epilogue 里预取的票",
+   "code": "gate（main：gemm1；large_M：gateup_task）",
+   "at": "main.py::tasks.gemm1"
+  },
+  "Gemm2": {
+   "desc": "GEMM2 任务：等 block 的 GEMM1 全部完成 → down GEMM → BF16 原子加回源卡 out；返回预取的票",
+   "code": "down（main：gemm2；large_M：down_task）",
+   "at": "main.py::tasks.gemm2"
+  },
+  "gm.b": {
+   "tex": "b",
+   "space": "sgpr",
+   "desc": "接收 block（128 行）",
+   "type": "i32",
+   "code": "block"
+  },
+  "gm.n": {
+   "tex": "n",
+   "space": "sgpr",
+   "desc": "任务的列块：GEMM1 是 inter 列 $[128n, 128n + 128)$，GEMM2 是输出列 $[256n, 256n + 256)$",
+   "type": "i32",
+   "code": "nb"
+  },
+  "gm.e": {
+   "tex": "e",
+   "space": "sgpr",
+   "desc": "block 的本地 expert",
+   "type": "i32",
+   "code": "e"
+  },
+  "gm.nv": {
+   "tex": "n_v",
+   "space": "sgpr",
+   "desc": "block 的有效行数，其余是 padding 行",
+   "type": "i32",
+   "code": "n_valid"
+  },
+  "gm.R": {
+   "tex": "R",
+   "space": "const",
+   "desc": "行变体：不小于 $n_v$ 的 16、32、…，每个变体编译一份",
+   "type": "int",
+   "code": "R（_dispatch_rows）"
+  },
+  "gm.rA": {
+   "tex": "A_r",
+   "space": "hbm",
+   "desc": "接收缓冲：Producer 写来的 FP8 x 行",
+   "type": "FP8",
+   "shape": "$[S, H]$",
+   "code": "recv_a (pRecvA)"
+  },
+  "gm.rS": {
+   "tex": "s_r",
+   "space": "hbm",
+   "desc": "接收行的 x scale：每 128 列一个（per_token：每行一个）",
+   "type": "f32",
+   "shape": "$[S, H/128]$",
+   "code": "recv_scale (pRecvScale)"
+  },
+  "gm.rW": {
+   "tex": "\\omega_r",
+   "space": "hbm",
+   "desc": "接收行的路由权重",
+   "type": "f32",
+   "shape": "$[S]$",
+   "code": "recv_w (pRecvW)"
+  },
+  "gm.done": {
+   "tex": "\\mathrm{done}",
+   "space": "hbm",
+   "desc": "每个 block 已完成的 GEMM1 任务数：GEMM2 等它到 $N_G$",
+   "type": "i32",
+   "shape": "$[n_{\\mathrm{blk}}]$",
+   "code": "sched[SCHED_EXPECTED + n_blk + b]"
+  },
+  "gm.NG": {
+   "tex": "N_G",
+   "space": "const",
+   "desc": "一个 block 的 GEMM1 任务数 $I / 128$",
+   "type": "int",
+   "code": "NG"
+  },
+  "gm.a2": {
+   "tex": "a_2",
+   "space": "hbm",
+   "desc": "GEMM1 的输出 SiLU(gate)·up（FP8），GEMM2 的 A",
+   "type": "FP8",
+   "shape": "$[S, I]$",
+   "code": "a2"
+  },
+  "gm.a2s": {
+   "tex": "s_2",
+   "space": "hbm",
+   "desc": "$a_2$ 的 scale：每行每 128 列一个",
+   "type": "f32",
+   "shape": "$[S, I/128]$",
+   "code": "a2s"
+  },
+  "gm.gamma": {
+   "tex": "\\gamma",
+   "space": "lds",
+   "desc": "相邻 128-K 组 scale 的比值 $s_{g-1} / s_g$（$g = 0$：1）：K-loop 在组 $g$ 开头把累加器乘上 $\\gamma_g$",
+   "type": "f32",
+   "shape": "$[G][BM]$",
+   "code": "lds_f32[RATIO + g·BM + r]"
+  },
+  "gm.fin": {
+   "tex": "f",
+   "space": "lds",
+   "desc": "行的收尾 scale：最后一个 128-K 组的 scale（per_token：行唯一的 scale）。于是 $\\mathrm{acc} \\cdot f = \\sum_g s_g P_g$，$P_g$ 为组 $g$ 的部分和",
+   "type": "f32",
+   "shape": "$[BM]$",
+   "code": "lds_f32[RATIO + G·BM + r]"
+  },
+  "gm.phi": {
+   "tex": "\\phi",
+   "space": "vgpr",
+   "desc": "列的通道因子 $2^{\\mathrm{maxcode} - 132}$（fd2 的每通道 scale）",
+   "type": "f32",
+   "code": "_channel_factor(w1e / w2e)"
+  },
+  "Gemm1Task": {
+   "desc": "GEMM1 的计算：expert $e$ 的 $n_v$ 行 × 128 个 inter 列的 gate 与 up → SiLU·up → FP8 $a_2$",
+   "at": "tasks.py::gemm1_task"
+  },
+  "Gemm1Epilogue": {
+   "desc": "反量化 → SiLU(gate)·up → 行 amax → FP8 $a_2$ 与 scale，写穿",
+   "code": "gemm1_task.epilogue",
+   "at": "tasks.py::gemm1_task.epilogue"
+  },
+  "Gemm2Task": {
+   "desc": "GEMM2 的计算：$a_2$ 行 × 256 个输出列 → 乘路由权重 → bf16 tile（LDS）→ scatter",
+   "at": "tasks.py::gemm2_task"
+  },
+  "scatter": {
+   "desc": "bf16 tile 的每行以 BF16x2 原子加到源卡 out[token]",
+   "code": "scatter（gemm2 内）",
+   "at": "main.py::tasks.gemm2.scatter"
+  },
+  "Ratios": {
+   "desc": "每行每个 128-K 组：相邻组 scale 的比值 $\\gamma$ 与收尾 scale $f$ 写进 LDS（split 时 store 推到第一个 A tile 的 load 之后）",
+   "at": "tasks.py::_ratios"
+  },
+  "MakeCore": {
+   "desc": "建一个 K-loop：W 流式解码、A 经 LDS；返回它的 run",
+   "at": "kloop.py::_make_core"
+  },
+  "lm.scaled": {
+   "tex": "\\mathrm{scaled}",
+   "space": "hbm",
+   "desc": "block 的 x scale 已转置（GateUp tile 0 做完加 1）：其它 tile 等它",
+   "type": "i32",
+   "shape": "$[n_{\\mathrm{blk}}]$",
+   "code": "sched[SCHED_EXPECTED + 2 n_blk + b]"
+  },
+  "lm.acc": {
+   "tex": "\\mathbf C",
+   "space": "vgpr",
+   "desc": "累加器：M slice $m$ × N slice $n$ 在第 acc_index$(m, n)$ 列；finish() 之后才完整",
+   "type": "f32",
+   "shape": "$[4, 32]$",
+   "code": "accum"
+  },
+  "lm.kb": {
+   "tex": "k_b",
+   "space": "sgpr",
+   "desc": "当前 128-K block",
+   "type": "i32",
+   "code": "k_block"
+  },
+  "lm.kn": {
+   "tex": "k_b'",
+   "space": "sgpr",
+   "desc": "下一 block $\\min(k_b + 1, K_B - 1)$：最后一个 block 重复取最后一块，取数留在循环体内",
+   "type": "i32",
+   "code": "k_next"
+  },
+  "lm.KB": {
+   "tex": "K_B",
+   "space": "const",
+   "desc": "K block 数 $K / 128$",
+   "type": "int",
+   "code": "KB"
+  },
+  "lm.LA": {
+   "tex": "\\mathcal L_A",
+   "space": "lds",
+   "desc": "A tile：4 个 packet，各 64 行；packet $p$ 用完就换成下一 block 的",
+   "type": "FP8",
+   "shape": "$[4][64, 128]$",
+   "code": "lds.ab[a_write + p·PACKET_DWORDS]"
+  },
+  "lm.LB": {
+   "tex": "\\mathcal L_B",
+   "space": "lds",
+   "desc": "B tile（解码后的 FP8）：gate0、gate1、up0、up1 各 64 行",
+   "type": "FP8",
+   "shape": "$[4][64, 128]$",
+   "code": "lds.ab[B_BASE + …]"
+  },
+  "lm.sS": {
+   "tex": "S_A",
+   "space": "vgpr",
+   "desc": "A packet 的寄存器暂存：下一 block 的 4 个 packet",
+   "type": "i32×4",
+   "shape": "$[4]$",
+   "code": "s_stage"
+  },
+  "lm.hS": {
+   "tex": "S_B",
+   "space": "vgpr",
+   "desc": "B packet 的寄存器暂存（fd2 W，未解码）：2 个槽",
+   "type": "i32×4",
+   "shape": "$[2]$",
+   "code": "h_stage"
+  },
+  "lm.held": {
+   "tex": "\\mathcal H",
+   "space": "vgpr",
+   "desc": "本 block 的整个 B（4 个 N slice × 2 个半 K）：stage 0 从 LDS 读进寄存器，4 个 stage 共用",
+   "type": "i32×4",
+   "shape": "$[4][2]$",
+   "code": "held"
+  },
+  "lm.sa": {
+   "tex": "s_A",
+   "space": "vgpr",
+   "desc": "A slice 的 scale：按 stage 奇偶双缓冲",
+   "type": "f32",
+   "shape": "$[2][2]$",
+   "code": "scale_a"
+  },
+  "TaskRows": {
+   "desc": "本任务各 block 的期望行数及其和：只数本任务的路由",
+   "at": "large_m/tasks.py::tasks.task_rows"
+  },
+  "TransposeScales": {
+   "desc": "把 block 的 x scale $[\\text{rows}, K_B]$ 转置成 $[K_B, \\text{rows}]$（padding 0），然后 $\\mathrm{scaled}[b] \\mathrel{+}= 1$",
+   "at": "large_m/tasks.py::tasks.transpose_block_scales"
+  },
+  "GateUpEmit": {
+   "desc": "256 行 × (128 gate + 128 up) 列：K-loop → SiLU·up → FP8 a2，scale 转置写出",
+   "code": "emit_gateup（emit_task）",
+   "at": "large_m/gateup.py::gateup_task_emitter.emit_task"
+  },
+  "KLoopL": {
+   "desc": "large_M 的 K-loop：序幕把 block 0 放进 LDS，然后每个 128-K block 一次 run_k；返回 (accum, finish)",
+   "at": "large_m/kloop.py::k_loop"
+  },
+  "RetireTail": {
+   "desc": "有效行 $\\le 192$ 时：把最后一个有效 stage 的最后一对部分和乘 A scale 并入 accum（之后的 stage 跳过了 MFMA，没人替它并入）",
+   "at": "large_m/kloop.py::k_loop.retire_tail"
+  },
+  "IssuePairs": {
+   "desc": "一个 stage 的 4 对 MFMA（A：本 stage 的两个 slice，B：held）；每发一条 MFMA，顺带把上一对的一个部分和元素乘 A scale 并入 accum（FMA 藏在 MFMA 的延迟里）",
+   "at": "large_m/kloop.py::k_loop.issue_pairs"
+  }
+ },
+ "tv_layouts": {
+  "load_row_x": {
+   "title": "load_row：x[t, :] 一行 bf16（以 H = 4096、CH = 4 为例）",
+   "cute": "(64,(8,2,4)):(16,(1,8,1024))",
+   "tile": [
+    4096
+   ],
+   "linear": {
+    "shape": [
+     4096
+    ],
+    "reg_bases": [
+     [
+      1
+     ],
+     [
+      2
+     ],
+     [
+      4
+     ],
+     [
+      8
+     ],
+     [
+      1024
+     ],
+     [
+      2048
+     ]
+    ],
+    "lane_bases": [
+     [
+      16
+     ],
+     [
+      32
+     ],
+     [
+      64
+     ],
+     [
+      128
+     ],
+     [
+      256
+     ],
+     [
+      512
+     ]
+    ],
+    "warp_bases": []
+   }
+  },
+  "mfma_ab": {
+   "title": "MFMA 16×16×32 FP8 的 A / B 片段（行 × K = 16 × 32，一个 step）",
+   "cute": "((16,4),8):((1,128),16)",
+   "tile": [
+    16,
+    32
+   ],
+   "linear": {
+    "shape": [
+     16,
+     32
+    ],
+    "reg_bases": [
+     [
+      0,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      0,
+      4
+     ]
+    ],
+    "lane_bases": [
+     [
+      1,
+      0
+     ],
+     [
+      2,
+      0
+     ],
+     [
+      4,
+      0
+     ],
+     [
+      8,
+      0
+     ],
+     [
+      0,
+      8
+     ],
+     [
+      0,
+      16
+     ]
+    ],
+    "warp_bases": []
+   }
+  },
+  "main_k128": {
+   "title": "Main 的 A / W 一个 128-K 块（行 × K = 16 × 128，4 个 MFMA step）",
+   "cute": "((16,4),32):((1,512),16)",
+   "tile": [
+    16,
+    128
+   ],
+   "linear": {
+    "shape": [
+     16,
+     128
+    ],
+    "reg_bases": [
+     [
+      0,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      0,
+      4
+     ],
+     [
+      0,
+      8
+     ],
+     [
+      0,
+      16
+     ]
+    ],
+    "lane_bases": [
+     [
+      1,
+      0
+     ],
+     [
+      2,
+      0
+     ],
+     [
+      4,
+      0
+     ],
+     [
+      8,
+      0
+     ],
+     [
+      0,
+      32
+     ],
+     [
+      0,
+      64
+     ]
+    ],
+    "warp_bases": []
+   }
+  },
+  "mfma_c": {
+   "title": "MFMA 16×16 C 累加器，TR=False（GEMM2；行 = token，列 = 输出列）",
+   "cute": "((16,4),4):((16,4),1)",
+   "tile": [
+    16,
+    16
+   ],
+   "linear": {
+    "shape": [
+     16,
+     16
+    ],
+    "reg_bases": [
+     [
+      1,
+      0
+     ],
+     [
+      2,
+      0
+     ]
+    ],
+    "lane_bases": [
+     [
+      0,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      0,
+      4
+     ],
+     [
+      0,
+      8
+     ],
+     [
+      4,
+      0
+     ],
+     [
+      8,
+      0
+     ]
+    ],
+    "warp_bases": []
+   }
+  },
+  "mfma_c_tr": {
+   "title": "MFMA 16×16 C 累加器，TR=True（GEMM1；行 = token，列 = 输出列）",
+   "cute": "((16,4),4):((1,64),16)",
+   "tile": [
+    16,
+    16
+   ],
+   "linear": {
+    "shape": [
+     16,
+     16
+    ],
+    "reg_bases": [
+     [
+      0,
+      1
+     ],
+     [
+      0,
+      2
+     ]
+    ],
+    "lane_bases": [
+     [
+      1,
+      0
+     ],
+     [
+      2,
+      0
+     ],
+     [
+      4,
+      0
+     ],
+     [
+      8,
+      0
+     ],
+     [
+      0,
+      4
+     ],
+     [
+      0,
+      8
+     ]
+    ],
+    "warp_bases": []
+   }
+  }
+ }
+}

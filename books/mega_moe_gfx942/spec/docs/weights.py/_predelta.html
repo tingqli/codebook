@@ -1,0 +1,2 @@
+<p>scale 字节布局 <code>(N/32, K/256, klane 4, nlane 16, kpack 2, npack 2)</code> 先重排成 <code>[N, K/32]</code> 的 e8m0 码，取每通道最大码 <code>max_code</code>，
+<code>delta = min(max_code − code, 11)</code>，存 <code>delta·8</code>（步长 8 = FP8 指数位的 1）再排回 preshuffle 顺序。delta &gt; 11 的组若含非零 W 则报错（解码只能表示 2⁻⁶ 起的缩放）。</p>

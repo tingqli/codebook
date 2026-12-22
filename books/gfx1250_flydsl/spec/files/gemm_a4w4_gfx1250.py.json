@@ -1,0 +1,425 @@
+{
+ "mod_doc": "通用 MXFP4 GEMM：32×16×128 的 scaled WMMA、带越界界限的 TDM、cluster 内融合 split-K。",
+ "func_docs": {
+  "launch_gemm_a4w4": {
+   "summary": "通用 MXFP4（E2M1 + 1×32 e8m0 scale）GEMM 的 @flyc.jit 启动器：校验 tile 组合，算每个 stage 的 LDS 布局与容量，用 make_gemm_grid 生成 grid（N 方向补齐到 cluster_n 的倍数），以运行时 cluster (i32_cm, cluster_n, split_k) 启动；split-K 在 cluster 内融合归约。",
+   "params": {
+    "arg_c": "split_k 大于 1 时的 FP32 部分和暂存区（按 tile 分平面）；split_k 为 1 时不使用",
+    "arg_a": "A 的全局指针：FP4 [M, K/2] 字节（两个值一字节）",
+    "arg_b": "B 的全局指针：FP4，每 16 行一组预洗牌，每组 (K/2)×16 字节",
+    "arg_scale_a": "A 的 e8m0 scale：每 32 行一个超行，每超行 ⌈K/128⌉·128 字节（32×4 洗牌）",
+    "arg_scale_b": "B 的 e8m0 scale：同 A 的超行布局（每 32 列一个超行）",
+    "M": "M（运行时）",
+    "N": "N",
+    "K": "K（FP4 元素数）",
+    "lda": "A 行步长（元素；字节数为一半）",
+    "ldc": "输出行步长（元素）",
+    "arg_out": "bf16/f16 输出 C [M, N]",
+    "i32_cm": "运行时 cluster_m（cluster 在 M 方向的 WG 数，按 M 选取）",
+    "tile_m": "WG 的 M tile",
+    "tile_n": "WG 的 N tile",
+    "tile_k": "K tile（128/256/512/1024）",
+    "num_buffers": "LDS stage 数（2..4）",
+    "use_cluster": "是否按 cluster 启动（False 只用于单 WG 启动，不多播）",
+    "split_k": "K 切分数（1/2/4/8），所有切片放在同一 cluster"
+   }
+  },
+  "launch_gemm_a4w4.kernel": {
+   "summary": "一个 WG 计算 [tile_m, tile_n] 输出块的一个 K 切片：wave 0..3 各发 A、B、SA、SB 的 2-D TDM（带越界界限和多播掩码）到 num_buffers 个 slot，每个 wave 用 32×16×128 FP4 WMMAScale（B 片段作 A 操作数）累加 wm_rep×wn_rep 个块，epilogue 经 LDS 用 TDM 存出、逐向量存出，或做 cluster 融合 split-K。",
+   "params": {
+    "c": "FP32 部分和暂存区（split-K 时使用）",
+    "a": "A 的 FP4 指针",
+    "b": "预洗牌 B 的 FP4 指针",
+    "sa": "A 的 e8m0 scale 指针",
+    "sb": "B 的 e8m0 scale 指针",
+    "k": "K",
+    "ld_a": "A 行步长（元素）",
+    "ld_c": "C 行步长（元素）",
+    "out_ptr": "输出 C 指针",
+    "i32_cm": "运行时 cluster_m（算多播掩码用）"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4.kernel.view": {
+   "summary": "在 ptr 上建立布局为 (shape, stride) 的视图。",
+   "params": {
+    "ptr": "基指针",
+    "shape": "形状",
+    "stride": "步长"
+   },
+   "ret": "fx.Tensor",
+   "helper": true
+  },
+  "launch_gemm_a4w4.kernel.stage": {
+   "summary": "第 s 个 stage 的 LDS 指针 base + s·pitch。",
+   "ret": "LDS 指针",
+   "helper": true
+  },
+  "launch_gemm_a4w4.kernel.clear": {
+   "summary": "整个 WG 用 16 字节向量把 LDS [ptr, ptr+size) 清零；TDM 跳过的越界行内容未定义，所以在序言前和 K 尾 tile 复用 slot 前调用。",
+   "params": {
+    "ptr": "LDS 起点",
+    "size": "清零字节数"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4.kernel.issue": {
+   "summary": "向 stage s 发出切片内第 kt 个 K tile：K 尾 tile（或 split-K 不整除）先清零并同步，再由 wave 0..3（模 waves）分别发 A、B、SA、SB 的 TDM。",
+   "params": {
+    "s": "目标 stage",
+    "kt": "切片内 K tile 序号"
+   }
+  },
+  "launch_gemm_a4w4.kernel.issue.copy": {
+   "summary": "若本 wave 是 owner，就建 2-D TDM 描述符（全局步长、LDS 行填充、外/内越界界限、workgroup_mask）并 tensor_load_2d。",
+   "params": {
+    "owner": "负责发射的 wave 号（模 waves）",
+    "src": "全局源地址（已含 tile 偏移）",
+    "offset": "stage 内的 LDS 字节偏移",
+    "shape": "tile 形状（行, 字节）",
+    "stride": "全局行步长（字节）",
+    "outer": "外维有效行数（越界部分不搬）",
+    "inner": "内维有效字节数",
+    "pad": "每行 LDS 填充字节（A 为 16，其余 0）",
+    "mask": "MCAST workgroup_mask"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4.kernel.stage_addr": {
+   "summary": "stage s 的 LDS 字节地址。",
+   "ret": "fx.Int32",
+   "helper": true
+  },
+  "launch_gemm_a4w4.kernel.new_bank": {
+   "summary": "分配一组片段寄存器：wm_rep 个 A 片段（8×i32）、wn_rep 个 B 片段（16×i32）及各自一个 scale 字。",
+   "ret": "(acts, weights, ascales, bscales)",
+   "helper": true
+  },
+  "launch_gemm_a4w4.kernel.load_bank": {
+   "summary": "把 K 步 ks 的 A/B 片段和 scale 从 stage 读进 bank：A 两次 ds_load_b128（行 lane16），B 两个 16 行块各两次，scale 各一次 ds_load_b32。",
+   "params": {
+    "bank": "目标片段组",
+    "addr": "stage 的 LDS 字节地址"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4.kernel.mma_bank": {
+   "summary": "用 bank 中的片段对全部 wm×wn 累加器发 WMMAScale：权重片段作 A 操作数，按 wm 奇偶（tile_m 为 16 时按 bm 是否 32 对齐）选 opsel，取 32 行 scale 字中对应的半边。",
+   "params": {
+    "bank": "已装好片段和 scale 的片段组"
+   }
+  },
+  "launch_gemm_a4w4.kernel.plain_tile": {
+   "summary": "单 bank 调度一个 K tile：逐 K 步读片段、s_wait_dscnt(0)、发 WMMA；第 0 步读完后插入 future tile 的 TDM 预取。",
+   "params": {
+    "slot": "要计算的 stage",
+    "future": "要预取的 K tile（None 不预取）"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4.kernel.run_tile": {
+   "summary": "双 bank 调度一个 K tile：每步先把下一 K 步读进另一个 bank 再发本步 WMMA；最后一步先 dscnt(0) + pipeline_fence 释放本 slot，再把 refill tile 补发进它，并读下一个 tile 的第 0 步。",
+   "params": {
+    "slot": "当前 stage",
+    "next_slot": "下一个 tile 的 stage（None 表示最后一个 tile）",
+    "refill": "补发进本 slot 的 K tile（None 不补发）",
+    "outstanding": "fence 时允许未完成的 TDM 条数"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4.kernel.store_guarded": {
+   "summary": "split_k 为 1 时的逐向量输出：每个线程搬 16 字节（8 个元素），在 N 界内整向量写，越界时逐元素判断后写。",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 79,
+   "needle": "a_row, b_row = pack_k + 16, pack_k * b_group",
+   "title": "LDS 行宽",
+   "body": "A 每行 tile_k/2 字节再补 16 B；B 以 16 行为一组，一组在 LDS 中的行宽是单行的 16 倍。"
+  },
+  {
+   "line": 129,
+   "needle": "kp, scale_stride = fx.ceildiv(k, 32) * 16, fx.ceildiv(k, 128) * 128",
+   "title": "全局步长",
+   "body": "kp 是一行 FP4 的字节数（K/2 向上取整到 16）；scale_stride 是一个 32 行超行的 scale 字节数（32 行 × K/32，取整到 128）。"
+  },
+  {
+   "line": 134,
+   "needle": "plane = fx.Int32(rocdl.cluster_workgroup_id_z()) * (i32_cm * cluster_n)",
+   "title": "掩码平移",
+   "body": "cluster 的 z 维放 K 切片；把掩码左移一整个 (i32_cm×cluster_n) 平面，多播只送达同一 K 切片的 WG。"
+  },
+  {
+   "line": 164,
+   "needle": "needs_clear = (",
+   "title": "尾 tile 清零",
+   "body": "TDM 不写越界行，那部分 LDS 内容未定义；K 尾 tile（或 split-K 不整除时）复用 slot 前先清零并同步（含 cluster barrier），保证越界部分为零。"
+  },
+  {
+   "line": 265,
+   "needle": "pipelined = ks_count % 2 == 0 and acc_vgprs + 2 * bank_vgprs",
+   "title": "双 bank 预算",
+   "body": "两组片段（每组 9·wm_rep + 17·wn_rep 个 VGPR）加累加器不超过 800、且 K 步数为偶数时才双缓冲片段：最后一个 K 步用 bank 1，下一 tile 的第 0 步装进 bank 0。"
+  },
+  {
+   "line": 316,
+   "needle": "if bm % 32 == 0:",
+   "title": "16 行 tile 的 opsel",
+   "body": "tile_m 为 16 时只用 32 行 scale 字的一半：tile 起点 32 对齐用低 16 lane（atoms[0]），否则用高 16 lane（atoms[1]）。"
+  },
+  {
+   "line": 383,
+   "needle": "issue(i, fx.min(i, count - 1))",
+   "title": "等量发射",
+   "body": "K 比序言短时用重复的最后一个 tile 填满 slot，每个 owner wave 的在途 TDM 数保持一致，fence 的计数才正确。"
+  },
+  {
+   "line": 472,
+   "needle": "(ld_c % 8 == 0)",
+   "title": "TDM 存储条件",
+   "body": "整 N 的 tile 用 TDM 存储（行数由视图裁到 m−bm）；N 边缘的 tile 退回逐向量带判断的存储。"
+  },
+  {
+   "line": 531,
+   "needle": "grid = (grid[0], fx.ceildiv(fx.ceildiv(N, tile_n), cluster_n) * cluster_n, grid[2])",
+   "title": "N 方向补齐",
+   "body": "grid.y 取整到 cluster_n 的倍数，每个 cluster 的 WG 数完整。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    161,
+    194
+   ],
+   "title": "issue：清零与 TDM 描述符",
+   "html": "<p>K 尾 tile 先清零 slot 并同步（含 cluster barrier），因为越界行不会被 TDM 写。<code>copy</code> 只在 owner wave 中建 2-D 描述符：外界 <code>outer</code> 为有效行数，内界 <code>inner</code> 为有效字节数，A 每行补 16 B，<code>workgroup_mask</code> 让同一 cluster 行或列的 WG 共享一次加载。</p>"
+  },
+  {
+   "lines": [
+    285,
+    308
+   ],
+   "title": "load_bank：片段读取",
+   "html": "<p>A：行 <code>lane16</code>、K 字节 <code>kh·16</code> 与 +32，两次 ds_load_b128 得 8 个 i32（16 行 × 128 FP4）。B：两个 16 行块各读两次（第二次 +32·16），拼成 16 个 i32（32 行 × 128 FP4）。scale：每个 32 行超行一个 i32 字（4 个 K/32 scale），由 <code>lane</code> 选行。</p><p>lane 基址（<code>a_lane</code> 等）在循环外算好，循环内的偏移都是 DS 立即数。</p>"
+  },
+  {
+   "lines": [
+    358,
+    377
+   ],
+   "title": "run_tile：双 bank 流水",
+   "html": "<p>bank 0 已装好本 tile 第 0 步。每一步先把下一 K 步读进另一个 bank，再发本步 WMMA；最后一步先 <code>s_wait_dscnt(0)</code> 和 <code>pipeline_fence</code>（本 WG 所有 wave 都读完此 slot，且下一个 slot 已到），然后把 <code>refill</code> tile 补发进刚空出的 slot，并读下一 tile 的第 0 步。</p>"
+  },
+  {
+   "lines": [
+    378,
+    415
+   ],
+   "title": "序言、稳态与排空",
+   "html": "<p>双 bank：先把全部 <code>num_buffers</code> 个 slot 发满，fence 等第一个 slot，读它的第 0 步；稳态 <code>count−num_buffers</code> 个 tile 各补发 <code>kt+num_buffers</code>；最后 num_buffers 个 tile 不补发，fence 允许数逐个递减。</p><p>单 bank：常规 <code>num_buffers−1</code> 深的预取，每个 tile 前 fence，计算的第 0 步之后发预取。最后的 <code>pipeline_fence(0)</code> 保证 cluster 内的多播都已落地。</p>"
+  },
+  {
+   "lines": [
+    416,
+    435
+   ],
+   "title": "累加器写入 LDS",
+   "html": "<p>每个累加器是 32 列 × 16 行的块：lane 持有第 <code>lane16</code> 行，两个 8 列半块各写一次。split-K 时先旋转行号，把本 WG 负责归约的行段放到最后，供 <code>emit_fused_splitk_epilogue</code> 发布其余的行。</p>"
+  }
+ ],
+ "vars": {
+  "waves": [
+   "Constexpr[int]",
+   "",
+   "WG 内 wave 数 m_warp·n_warp"
+  ],
+  "block": [
+   "Constexpr[int]",
+   "",
+   "WG 线程数 waves·32"
+  ],
+  "wm_rep": [
+   "Constexpr[int]",
+   "",
+   "wave 内 16 行 A 片段数"
+  ],
+  "wn_rep": [
+   "Constexpr[int]",
+   "",
+   "wave 内 32 行 B 片段数"
+  ],
+  "ks_count": [
+   "Constexpr[int]",
+   "",
+   "K tile 内的 WMMA K 步数 tile_k/128"
+  ],
+  "pack_k": [
+   "Constexpr[int]",
+   "",
+   "一个 K tile 一行的 FP4 字节数 tile_k/2"
+  ],
+  "b_group": [
+   "Constexpr[int]",
+   "",
+   "B 预洗牌的行组大小 16"
+  ],
+  "a_row": [
+   "Constexpr[int]",
+   "",
+   "A 的 LDS 行字节数 pack_k+16"
+  ],
+  "b_row": [
+   "Constexpr[int]",
+   "",
+   "B 一个 16 行组的 LDS 字节数"
+  ],
+  "a_bytes": [
+   "Constexpr[int]",
+   "",
+   "stage 中 A 区的字节数"
+  ],
+  "sa_off": [
+   "Constexpr[int]",
+   "",
+   "stage 中 A scale 区的偏移"
+  ],
+  "pitch": [
+   "Constexpr[int]",
+   "",
+   "stage 间距（1 KiB 对齐）"
+  ],
+  "c_lds_row": [
+   "Constexpr[int]",
+   "",
+   "C 暂存的行宽 tile_n+8"
+  ],
+  "arena_bytes": [
+   "Constexpr[int]",
+   "",
+   "LDS 总字节数"
+  ],
+  "wave": [
+   "fx.Int32（SGPR）",
+   "",
+   "wave 号"
+  ],
+  "lane16": [
+   "fx.Int32",
+   "",
+   "lane % 16：A 片段行、累加器行"
+  ],
+  "kh": [
+   "fx.Int32",
+   "",
+   "lane // 16：K 的 16 字节半块，也是累加器的 8 列半块"
+  ],
+  "wm_base": [
+   "fx.Int32",
+   "",
+   "wave 在 tile 内的起始行"
+  ],
+  "wn_base": [
+   "fx.Int32",
+   "",
+   "wave 在 tile 内的起始列"
+  ],
+  "split": [
+   "fx.Int32",
+   "",
+   "本 WG 的 K 切片号 bz // chunks"
+  ],
+  "chunk": [
+   "fx.Int32",
+   "",
+   "grid.z 中的 M 块组号"
+  ],
+  "bm": [
+   "fx.Int32",
+   "",
+   "tile 的起始行"
+  ],
+  "bn": [
+   "fx.Int32",
+   "",
+   "tile 的起始列"
+  ],
+  "per_split": [
+   "fx.Int32",
+   "",
+   "每个切片的 K tile 数 ⌈ktiles/split_k⌉"
+  ],
+  "first": [
+   "fx.Int32",
+   "",
+   "本切片第一个 K tile"
+  ],
+  "count": [
+   "fx.Int32",
+   "",
+   "本切片的 K tile 数"
+  ],
+  "kp": [
+   "fx.Int32",
+   "",
+   "一行 FP4 的字节数（K/2 取整到 16）"
+  ],
+  "scale_stride": [
+   "fx.Int32",
+   "",
+   "一个 32 行 scale 超行的字节数"
+  ],
+  "amask": [
+   "fx.Int32",
+   "",
+   "A 与 SA 的多播掩码"
+  ],
+  "bmask": [
+   "fx.Int32",
+   "",
+   "B 与 SB 的多播掩码"
+  ],
+  "acc": [
+   "list[寄存器 tensor]",
+   "[wm_rep·wn_rep][16×f32]",
+   "累加器"
+  ],
+  "atoms": [
+   "list[MMA atom]",
+   "[2]",
+   "WMMAScale 32×16×128 FP4，opsel_b 为 0 / 1"
+  ],
+  "banks": [
+   "list",
+   "[1 或 2]",
+   "片段寄存器组 (acts, weights, ascales, bscales)"
+  ],
+  "pipelined": [
+   "Constexpr[bool]",
+   "",
+   "是否双 bank 流水"
+  ],
+  "a_lane": [
+   "fx.Int32",
+   "",
+   "本 lane 的 A 片段 LDS 基址（stage 内）"
+  ],
+  "b_lane": [
+   "fx.Int32",
+   "",
+   "本 lane 的 B 片段 LDS 基址（stage 内）"
+  ],
+  "steady": [
+   "fx.Int32",
+   "",
+   "稳态 tile 数"
+  ],
+  "partial_elem": [
+   "dtype",
+   "",
+   "LDS 暂存元素类型：split-K 为 f32，否则输出类型"
+  ]
+ }
+}

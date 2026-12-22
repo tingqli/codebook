@@ -1,0 +1,1 @@
+<p>单线程版：调用方自己选队列 qId（例如 all-to-all 里每个线程负责一个 (对端, 队列)），一次拷贝整个 copy_size，其余与 SdmaPutWarp 的一个 lane 相同，包括“两次预留、一次发布”带来的单生产者前提。<code>queNum</code> 参数在这里没有用到。</p>

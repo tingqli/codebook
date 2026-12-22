@@ -1,0 +1,14 @@
+<p><code>ep_prep_kernel</code> 只启动 <b>1 个 1024 线程 WG</b>，在 plan 和大核之前一次做完全集群的路由统计与排程。所有 rank 读到同一份计数矩阵，因此各自算出的布局完全一致，
+无需再交换。</p>
+<pre class="algo" title="\code{ep_prep_kernel}：计数交换与规划（1 个 1024 线程 WG）">\Input{本卡路由 $\v{ids}$（$\v{T}k$ 条）；$\v{ep.ep} \gets \v{ep.calls}[0] + 1$}
+\State $\v{ep.hist} \gets 0$；$\v{ep.arr}[\cdot] \gets 0$ \Comment{在发出计数标志之前清零 ARRIVED}
+\ForPar{路由 $j$} $\v{ep.ridx}_j \gets \mathrm{atomicAdd}(\v{ep.hist}[\v{ids}_j], 1)$ \Comment{LDS 原子：本卡发往同一 expert 的第几条}
+\ForPar{rank $d$，expert $g$} $\v{ep.C}^{(d)}[\mathrm{me}][g] \gets \v{ep.hist}[g]$ \Comment{计数行 P2P 写到每个 rank}
+\State wait vmcnt $= 0$；barrier
+\ForPar{$d &lt;$ world} $\v{ep.cflag}^{(d)}[\mathrm{me}] \gets \v{ep.ep}$；\Call{FlagWait}{$\v{ep.cflag}[d]$, $\v{ep.ep}$} \Comment{epoch 栅栏：全卡计数都已到}
+\ForPar{全局 expert $g$} $\v{ep.N} \gets \sum_s \v{ep.C}[s][g]$，$\v{ep.mn} \gets \min_s \v{ep.C}[s][g]$
+\ForPar{$g$} $\v{ep.base} \gets \sum_{g&#x27; &lt; g,\ g&#x27; \text{ 同卡}} \lceil \v{ep.N}[g&#x27;] / 128 \rceil \cdot 128$ \Comment{各目标卡上 expert 依次按 128 对齐}
+\State $\v{ep.qs}[i] \gets \lfloor \min(\mathrm{rows}_d, \v{ep.S})/128 \rfloor \cdot i / 8$，$i = 0..8$ \Comment{目标卡的 block 均分给 8 个 XCD 队列}
+\ForPar{$g$} 按本卡发往 $g$ 的路由所落的 block 统计每个 $\v{ep.key}$ 的路由数；前缀和 $\to \v{ep.kb}$
+\State num_valid $\gets \min(\mathrm{rows}_{\mathrm{me}}, \v{ep.S})$
+\If{hybrid} 每个本地 expert：\Call{HybridSplit}{$\v{ep.N}$} 得任务数；二分出 8 个队列的任务终点 \Comment{main_only 时只有 main 任务}</pre>

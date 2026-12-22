@@ -1,0 +1,1 @@
+<p>归约只读本地内存：自己的 input 和 gather 区里别人写来的几格，地址都是 <code>w.lsa_ptr(my_rank, off)</code>。每个线程一次读 16 B（4 个 f32），对每个来源 <code>range_constexpr</code> 展开累加，写回 output。它在第二次主机 barrier 之后启动，所以 gather 区已经齐了。</p>

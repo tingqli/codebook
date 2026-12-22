@@ -1,0 +1,604 @@
+{
+ "title": "深入剖析 MegaMoE gfx942：全源码内嵌精读版",
+ "hero_badge": "AITER · FlyDSL · MI300X / MI325X / MI308X",
+ "hero_desc": "以对外接口 <code>MegaMoEGfx942</code> 为根的导读树，沿调用关系逐层展开到每个子函数：点哪一层就跳到哪段代码，设计说明（图、表、无死锁论证）就嵌在那段代码的上方；不在主线上的辅助函数折叠成 <code>⋯</code> 胶囊、集中列在「辅助 / 公共小函数」；复杂代码段带段落注释，悬浮展开并框出所指的行。全部 23 个文件（6,144 行）内嵌，每个符号（含 FlyDSL / torch 等外部名字）都有悬浮说明。",
+ "chapters": [
+  {
+   "title": "入口、三路分流与运行时",
+   "files": [
+    "__init__.py",
+    "mega_moe.py",
+    "routes.py",
+    "host.py"
+   ]
+  },
+  {
+   "title": "MXFP4 fd2 权重格式与极速解码",
+   "files": [
+    "weights.py",
+    "cvt.py"
+   ]
+  },
+  {
+   "title": "跨卡通信协议与前置编排",
+   "files": [
+    "protocol.py",
+    "comm.py"
+   ]
+  },
+  {
+   "title": "Persistent Mega Kernel 调度骨架",
+   "files": [
+    "mega.py",
+    "hybrid.py"
+   ]
+  },
+  {
+   "title": "Main 引擎：128-Row 流式权重 GEMM",
+   "files": [
+    "main.py",
+    "tasks.py",
+    "kloop.py"
+   ]
+  },
+  {
+   "title": "Large_M 引擎：256-Row 极致吞吐",
+   "files": [
+    "large_m/__init__.py",
+    "large_m/tasks.py",
+    "large_m/kloop.py",
+    "large_m/gateup.py",
+    "large_m/down.py",
+    "large_m/util.py"
+   ]
+  },
+  {
+   "title": "Small_M 引擎：Decode 单次融合",
+   "files": [
+    "small_m.py"
+   ]
+  },
+  {
+   "title": "gfx942 硬件与编译器对抗手册",
+   "files": [
+    "hw.py",
+    "atomic.py",
+    "mem.py"
+   ]
+  }
+ ],
+ "roadmap": [
+  {
+   "at": "mega_moe.py::MegaMoEGfx942",
+   "title": "对外接口（一张卡的 MoE 层）",
+   "children": [
+    {
+     "at": "mega_moe.py::eligible",
+     "title": "哪些层能跑"
+    },
+    {
+     "at": "mega_moe.py::MegaMoEGfx942.prepare_weights",
+     "title": "fd2 权重（每层离线一次）",
+     "children": [
+      {
+       "at": "weights.py::prepare_weights",
+       "name": "weights.prepare_weights",
+       "title": "a16w4 preshuffle → fd2",
+       "children": [
+        {
+         "at": "weights.py::_fast_decode",
+         "title": "nibble 重排"
+        },
+        {
+         "at": "weights.py::_predelta",
+         "title": "组 scale 折叠成相对指数"
+        },
+        {
+         "at": "cvt.py::_fp4x8_to_fp8x8_fast",
+         "title": "运行时一个 dword → 8 个 FP8",
+         "children": [
+          {
+           "at": "cvt.py::_fp8_lut_predelta",
+           "title": "每 32-K 组的 LUT"
+          },
+          {
+           "at": "cvt.py::_channel_factor",
+           "title": "每通道因子"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "at": "mega_moe.py::MegaMoEGfx942.__init__",
+     "title": "集体构造三条路径"
+    },
+    {
+     "at": "mega_moe.py::MegaMoEGfx942.forward",
+     "title": "选路并分派一次调用",
+     "children": [
+      {
+       "at": "mega_moe.py::MegaMoEGfx942.route",
+       "title": "用各卡行数选路",
+       "children": [
+        {
+         "at": "routes.py::RoutePolicy",
+         "title": "三路阈值",
+         "children": [
+          {
+           "at": "routes.py::RoutePolicy.pick",
+           "title": "small_M / hybrid / main"
+          },
+          {
+           "at": "routes.py::RoutePolicy.hybrid_main_only",
+           "title": "只跑 main 任务的条件"
+          }
+         ]
+        },
+        {
+         "at": "routes.py::policy_for",
+         "title": "按层查实测阈值"
+        }
+       ]
+      },
+      {
+       "at": "mega_moe.py::MegaMoEGfx942.forward_prequant",
+       "title": "已量化的输入"
+      },
+      {
+       "at": "mega_moe.py::MegaMoEGfx942.forward_small_m",
+       "title": "small_M 入口"
+      }
+     ]
+    },
+    {
+     "at": "small_m.py::SmallMRuntime",
+     "name": "small_M",
+     "title": "Decode 单次 Launch 全融合",
+     "children": [
+      {
+       "at": "small_m.py::SmallMRuntime.__init__",
+       "name": "SmallMRuntime.__init__",
+       "title": "对称堆、控制块与内核变体",
+       "children": [
+        {
+         "at": "protocol.py::small_sym_layout",
+         "title": "对称堆分区"
+        }
+       ]
+      },
+      {
+       "at": "small_m.py::SmallMRuntime.forward",
+       "name": "SmallMRuntime.forward",
+       "title": "一次 launch"
+      },
+      {
+       "at": "small_m.py::ep_mega_small_kernel",
+       "title": "单核全融合内核",
+       "children": [
+        {
+         "at": "small_m.py::ep_mega_small_kernel.kernel",
+         "title": "设备端（Producer → GEMM → Combine）",
+         "children": [
+          {
+           "at": "small_m.py::606",
+           "id": "主流程",
+           "name": "主流程",
+           "title": "一次 launch 的六步"
+          },
+          {
+           "at": "small_m.py::ep_mega_small_kernel.kernel.produce_if",
+           "title": "前 16 个 WG 当 Producer",
+           "children": [
+            {
+             "at": "small_m.py::ep_mega_small_kernel.kernel.produce",
+             "title": "边量化边原子抢槽",
+             "children": [
+              {
+               "at": "small_m.py::ep_mega_small_kernel.kernel.load_row",
+               "title": "wave 读一行 bf16 x"
+              },
+              {
+               "at": "small_m.py::ep_mega_small_kernel.kernel.quant_row",
+               "title": "per 1×128 量化"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "at": "small_m.py::ep_mega_small_kernel.kernel.plan",
+           "title": "run[e] → m-tile 表"
+          },
+          {
+           "at": "small_m.py::ep_mega_small_kernel.kernel.locate",
+           "title": "m-tile → expert 与行"
+          },
+          {
+           "at": "small_m.py::ep_mega_small_kernel.kernel.gemm1_unit",
+           "title": "GEMM1 单元",
+           "children": [
+            {
+             "at": "tasks.py::gemm1_task",
+             "title": "gate/up GEMM → SiLU·up → FP8 a2",
+             "ref": true
+            }
+           ]
+          },
+          {
+           "at": "small_m.py::ep_mega_small_kernel.kernel.gemm2_unit",
+           "title": "GEMM2 单元",
+           "children": [
+            {
+             "at": "small_m.py::ep_mega_small_kernel.kernel.gemm2_unit.scatter",
+             "title": "写回源卡 cin[token, slot]"
+            },
+            {
+             "at": "tasks.py::gemm2_task",
+             "title": "down GEMM → ×权重 → bf16 tile",
+             "ref": true
+            }
+           ]
+          },
+          {
+           "at": "small_m.py::ep_mega_small_kernel.kernel.finish",
+           "title": "最后一个 WG 置全卡 cflag"
+          },
+          {
+           "at": "small_m.py::ep_mega_small_kernel.kernel.combine",
+           "title": "按 slot 顺序确定性求和"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "at": "host.py::ExtendRuntime",
+     "name": "main / hybrid",
+     "title": "ExtendRuntime（5-kernel 流水）",
+     "children": [
+      {
+       "at": "host.py::RowBuffers",
+       "title": "两条路径共享的行缓冲",
+       "children": [
+        {
+         "at": "host.py::RowBuffers.__init__",
+         "name": "RowBuffers.__init__",
+         "title": "集体分配"
+        }
+       ]
+      },
+      {
+       "at": "host.py::ExtendRuntime.__init__",
+       "name": "ExtendRuntime.__init__",
+       "title": "控制区与 5 个内核",
+       "children": [
+        {
+         "at": "comm.py::layout",
+         "title": "ws / sched / plan 的偏移表",
+         "children": [
+          {
+           "at": "protocol.py::ws_layout",
+           "title": "跨卡工作区"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "at": "host.py::ExtendRuntime.forward",
+       "name": "ExtendRuntime.forward",
+       "title": "一次调用 5 次 launch"
+      },
+      {
+       "at": "comm.py::mega_quant_kernel",
+       "name": "① mega_quant_kernel",
+       "title": "量化 x、清零 out",
+       "children": [
+        {
+         "at": "comm.py::mega_quant_kernel.kernel",
+         "title": "per 1×128"
+        },
+        {
+         "at": "comm.py::mega_quant_kernel.kernel_token",
+         "title": "per token"
+        }
+       ]
+      },
+      {
+       "at": "comm.py::compile_ep_prep",
+       "name": "② compile_ep_prep",
+       "title": "计数交换与规划（1 WG）",
+       "children": [
+        {
+         "at": "comm.py::compile_ep_prep.ep_prep_kernel",
+         "title": "设备端",
+         "children": [
+          {
+           "at": "comm.py::_mega_row_fn._mega_row",
+           "title": "源卡轮转交错的行布局"
+          },
+          {
+           "at": "comm.py::_route_key",
+           "title": "发送优先级"
+          },
+          {
+           "at": "comm.py::hybrid_split",
+           "title": "expert 拆成 large_M / main 任务"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "at": "comm.py::compile_ep_plan",
+       "name": "③ compile_ep_plan",
+       "title": "按 send_key 排发送表",
+       "children": [
+        {
+         "at": "comm.py::compile_ep_plan.ep_plan_kernel",
+         "title": "分布式桶排序"
+        }
+       ]
+      },
+      {
+       "at": "mega.py::mega_kernel",
+       "name": "④ mega_kernel",
+       "title": "持久化调度大核",
+       "children": [
+        {
+         "at": "mega.py::mega_kernel.mega_kernel",
+         "name": "mega_kernel（设备端）",
+         "title": "领票 → 执行循环",
+         "children": [
+          {
+           "at": "mega.py::mega_kernel.mega_kernel.take_ticket",
+           "title": "Producer 优先、本 XCD 优先、空了就退"
+          },
+          {
+           "at": "mega.py::mega_kernel.mega_kernel.run_task",
+           "title": "ticket → Producer / GEMM1 / GEMM2"
+          },
+          {
+           "at": "mega.py::mega_kernel.mega_kernel.produce",
+           "title": "按发送表 P2P 写路由"
+          },
+          {
+           "at": "mega.py::mega_kernel.mega_kernel.prefetch_hook",
+           "title": "epilogue 里预取下一张票"
+          },
+          {
+           "at": "mega.py::mega_kernel.mega_kernel.rebind",
+           "title": "每个任务重读参数"
+          }
+         ]
+        },
+        {
+         "at": "main.py::build_kernel",
+         "name": "main",
+         "title": "128 行任务的大核",
+         "children": [
+          {
+           "at": "main.py::tasks",
+           "name": "main.tasks",
+           "title": "GEMM1 / GEMM2 任务",
+           "children": [
+            {
+             "at": "main.py::tasks.gemm1",
+             "title": "等 ARRIVED → GEMM1 → done++",
+             "children": [
+              {
+               "at": "tasks.py::gemm1_task",
+               "title": "gate/up GEMM → SiLU·up → FP8 a2",
+               "children": [
+                {
+                 "at": "tasks.py::gemm1_task.run_rows",
+                 "title": "R 行变体的流程"
+                },
+                {
+                 "at": "tasks.py::_ratios",
+                 "title": "128-K scale 比值重缩放"
+                },
+                {
+                 "at": "kloop.py::_make_core",
+                 "title": "流式 W 的 K-loop",
+                 "children": [
+                  {
+                   "at": "kloop.py::_make_core.run",
+                   "title": "一次完整 K-loop",
+                   "children": [
+                    {
+                     "at": "kloop.py::_make_core.run.tile_step",
+                     "title": "一个 K-tile 的排程"
+                    },
+                    {
+                     "at": "kloop.py::_make_core.run._k_loop",
+                     "title": "稳态主循环"
+                    }
+                   ]
+                  }
+                 ]
+                },
+                {
+                 "at": "tasks.py::gemm1_task.epilogue",
+                 "title": "SiLU·up → 行 amax → FP8"
+                }
+               ]
+              }
+             ]
+            },
+            {
+             "at": "main.py::tasks.gemm2",
+             "title": "等 done → GEMM2 → 原子回传",
+             "children": [
+              {
+               "at": "tasks.py::gemm2_task",
+               "title": "down GEMM → ×权重 → bf16 tile",
+               "children": [
+                {
+                 "at": "tasks.py::gemm2_task.run_rows",
+                 "title": "R 行变体的流程"
+                },
+                {
+                 "at": "tasks.py::gemm2_task.epilogue",
+                 "title": "×权重 → bf16 tile → scatter"
+                },
+                {
+                 "at": "kloop.py::_make_core",
+                 "title": "流式 W 的 K-loop",
+                 "ref": true
+                }
+               ]
+              },
+              {
+               "at": "main.py::tasks.gemm2.scatter",
+               "title": "BF16x2 原子加到源卡 out"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "at": "hybrid.py::build_kernel",
+         "name": "hybrid",
+         "title": "main + large_M 混合任务的大核",
+         "children": [
+          {
+           "at": "hybrid.py::build_kernel.gate",
+           "title": "GEMM1 按最低位分派"
+          },
+          {
+           "at": "hybrid.py::build_kernel.down",
+           "title": "GEMM2 按最低位分派"
+          },
+          {
+           "at": "large_m/tasks.py::tasks",
+           "name": "large_M 任务",
+           "title": "256 行 GateUp / Down",
+           "children": [
+            {
+             "at": "large_m/tasks.py::tasks.gateup_task",
+             "title": "等待、转置 scale、GateUp",
+             "children": [
+              {
+               "at": "large_m/tasks.py::tasks.transpose_block_scales",
+               "title": "A scale 转置"
+              },
+              {
+               "at": "large_m/gateup.py::gateup_task_emitter.emit_task",
+               "name": "GateUp emit",
+               "title": "256×(128+128) tile"
+              }
+             ]
+            },
+            {
+             "at": "large_m/tasks.py::tasks.down_task",
+             "title": "等 done → Down",
+             "children": [
+              {
+               "at": "large_m/down.py::down_task_emitter.emit_task",
+               "name": "Down emit",
+               "title": "256×256 tile + 原子 combine"
+              }
+             ]
+            },
+            {
+             "at": "large_m/kloop.py::k_loop",
+             "title": "256×256 双 LDS 错拍流水",
+             "children": [
+              {
+               "at": "large_m/kloop.py::k_loop.run_k",
+               "title": "一个 K block 的 4 个 stage"
+              },
+              {
+               "at": "large_m/kloop.py::k_loop.issue_pairs",
+               "title": "MFMA 阴影下的渐进退休"
+              },
+              {
+               "at": "large_m/kloop.py::k_loop.retire_tail",
+               "title": "跳过 stage 后的收尾"
+              },
+              {
+               "at": "large_m/kloop.py::k_loop.finish",
+               "title": "最后一对的退休与收尾 barrier"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "at": "comm.py::mega_finish_kernel",
+       "name": "⑤ mega_finish_kernel",
+       "title": "完成栅栏与 epoch",
+       "children": [
+        {
+         "at": "comm.py::mega_finish_kernel.kernel",
+         "title": "设备端"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "layout_files": "*",
+ "layout_rules": {
+  "lane": [
+   "lane0",
+   "tx0",
+   "lane_div_16",
+   "lane_mod_16",
+   "thread",
+   "th"
+  ],
+  "uniform_names": [
+   "wave0"
+  ],
+  "uniform": [
+   "_readlane",
+   "_u",
+   "_uniform"
+  ],
+  "gather": {
+   "_bcast_lane": 1
+  },
+  "tuple": {
+   "_opaque_tx": [
+    "G",
+    "G",
+    "U"
+   ],
+   "threads": [
+    "G",
+    "U",
+    "U",
+    "U",
+    "U"
+   ]
+  },
+  "cross": [
+   "_quant_fp8",
+   "_scan"
+  ]
+ },
+ "token_refs": [
+  {
+   "files": [
+    "small_m.py"
+   ],
+   "pattern": "\\b(?:a|a0|a1|args)\\[(?P<ref>\"(?:x|ids|tw|out|sym|stab|ctl|a2|a2s|w1|w1s|w1e|w2|w2s|w2e|n|me)\")\\]",
+   "ref": "small_m.py::72"
+  }
+ ]
+}

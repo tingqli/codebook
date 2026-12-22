@@ -1,0 +1,10 @@
+
+    <svg viewBox="0 0 330 82" width="330" height="82">
+      <text x="6" y="13" font-size="10" font-weight="700" fill="#79c0ff">位域打包：send_info (32b) 与 down_id (32b)</text>
+      <rect x="6" y="20" width="28" height="22" rx="3" fill="#f85149" fill-opacity="0.30" stroke="#f85149"/><text x="20" y="34" text-anchor="middle" font-family="monospace" font-size="8" fill="#e6edf3">sgn</text>
+      <rect x="38" y="20" width="108" height="22" rx="3" fill="#a371f7" fill-opacity="0.30" stroke="#a371f7"/><text x="92" y="34" text-anchor="middle" font-family="monospace" font-size="8.5" fill="#e6edf3">global_expert</text>
+      <rect x="150" y="20" width="174" height="22" rx="3" fill="#2563eb" fill-opacity="0.30" stroke="#60a5fa"/><text x="237" y="34" text-anchor="middle" font-family="monospace" font-size="8.5" fill="#e6edf3">dest_row [0..row_bits)</text>
+      <rect x="6" y="50" width="82" height="22" rx="3" fill="#d97706" fill-opacity="0.30" stroke="#fbbf24"/><text x="47" y="64" text-anchor="middle" font-family="monospace" font-size="8.5" fill="#e6edf3">slot [31:24]</text>
+      <rect x="92" y="50" width="76" height="22" rx="3" fill="#2da44e" fill-opacity="0.30" stroke="#3fb950"/><text x="130" y="64" text-anchor="middle" font-family="monospace" font-size="8.5" fill="#e6edf3">rank (3b)</text>
+      <rect x="172" y="50" width="152" height="22" rx="3" fill="#0891b2" fill-opacity="0.30" stroke="#22d3ee"/><text x="248" y="64" text-anchor="middle" font-family="monospace" font-size="8.5" fill="#e6edf3">token [0..token_shift)</text>
+    </svg>

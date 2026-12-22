@@ -1,0 +1,1 @@
+<p>静态表的查法：两卡各自的 OAM 号 i、j 由 <a class="line-jump" data-jump="src/application/transport/sdma/anvil.cpp::anvil::AnvilLib::getOamId">getOamId</a> 读 PCI sysfs 的 <code>xgmi_physical_id</code> 得到，引擎号是 <code>2·T[i][j]</code>（“Use even engines only”）。OAM 号越界时抛异常，调用方保留 KFD 掩码。这张表只对 8 卡 MI300X 类 hive 有意义；其他拓扑应以 KFD 掩码为准。</p>

@@ -1,0 +1,1 @@
+<p>lane l 持 q 行 l mod 16，第 f 个片段持 kv 位置 16f + 8·(l / 16) + [0, 8)。掩码按 causal 偏移与窗口算出 [q_min, q_max]，越界置 −inf。行最大值：3 路树 + <code>permlanex16</code> 合并 l ⊕ 16。只有行最大值比旧值涨超过 8·log2e 才更新 m（ballot 汇总成一个标量分支），corr = exp2(m_old − m_new)；P = exp2(S − m)，行和同样两步归约，d = corr·d + sum。有 sink 时 m 从 sink·log2e、d 从 1 起步。</p>

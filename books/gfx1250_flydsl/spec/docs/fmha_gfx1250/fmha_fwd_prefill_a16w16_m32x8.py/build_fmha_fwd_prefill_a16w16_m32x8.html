@@ -1,0 +1,1 @@
+<p>按 (布局, qk 维, v 维, n_block, 掩码, LSE, sink, GQA, 页大小, dtype) 编译。n_block 默认 qk 维 ≤ 128 取 128，否则 64（K / V 半区须 ≤ 26 KB）。grid = (⌈max_seqlen_q · gqa / BLOCK_M⌉, kv 头数, batch)，256 线程；编译提示打开 expert scheduling mode 2、waves_per_eu = 2。三个 @flyc.kernel 分别是 paged、THD、BSHD 布局。</p>

@@ -1,0 +1,1 @@
+<p>先由 <a class="line-jump" data-jump="include/mori/application/transport/sdma/sdma_doorbell.hpp::anvil::SdmaDoorbellEngine">SdmaDoorbellEngine</a> 算出门铃落在哪个引擎的区间，区间号与引擎号奇偶不同就不信（KFD 按偶数个引擎偏移分区，奇偶必然一致）；再判 (off − 0x800) mod 0x50 ≥ off mod 32：左边是门铃在本引擎区间里的位置，右边是它在 32 B 块里的位置，前者不小于后者当且仅当块起点在本区间内。</p>

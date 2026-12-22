@@ -1,0 +1,1 @@
+<p>票据式 grid 屏障：每个 WG 在 disp_bar 上原子加拿票。第一个到达的 WG 先等每个 peer 的 recv_num[rank] 归零（上一轮已被消费），拿到最高票的 WG 给每个 peer 系统域写 recv_num[rank] = dest_pe_ctr + 1；第一个到达者随后等所有源 peer 的 recv_num，累加出 total_recv，清零计数器留给下一轮。</p>

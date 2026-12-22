@@ -1,0 +1,2 @@
+<p>路由计划内核（<a class="line-jump" data-jump="comm.py::compile_ep_plan.ep_plan_kernel">ep_plan_kernel</a>）：把本卡的 <code>T·topk</code> 条路由按发送 key 排好，写出 Producer 要读的 <code>send_route</code>（路由号）与
+<code>send_info</code>（目标行号 | 全局 expert），以及本卡作为接收方的各 block 元数据。</p>

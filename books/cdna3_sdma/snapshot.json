@@ -1,0 +1,645 @@
+{
+ "source": {
+  "repo": "ROCm/mori",
+  "commit": "c1b10ba9332148482ae1a834fe830a5f9fd9e9ae"
+ },
+ "package": "python/=",
+ "ext": {
+  "__future__": {
+   "kind": "module",
+   "src": "python3.11 · __future__.py",
+   "doc": "Record of phased-in incompatible language changes.\n\nEach line is of the form:\n\n    FeatureName = \"_Feature(\" OptionalRelease \",\" MandatoryRelease \",\"\n                              CompilerFlag \")\"\n\nwhere, normally, OptionalRelease < MandatoryRelease, and both are 5-tuples\nof the same form as sys.version_info:\n\n    (PY_MAJOR_VERSION, # the 2 in 2.1.0a3; an int\n     PY_MINOR_VERSION, # the 1; an int\n     PY_MICRO_VERSION, # the 0; an int\n     PY_RELEASE_LEVEL, # \"alpha\", \"beta\", \"candidate\" or \"final\"; string\n     PY_RELEASE_SERIAL # the 3; an int\n    )\n\nOptionalRelease records the first release in which\n\n    from __future__ import FeatureName\n\nwas accepted.\n\nIn the case of MandatoryReleases that have not yet occurred,\nMandatoryRelease predicts the release in which the feature will become part\nof the language.\n\nElse MandatoryRelease records when the feature became part of the language;\nin releases at or after that, modules no longer need\n\n    from __future__ import FeatureName\n\nto use the feature in question, but may continue to use such imports.\n\nMandatoryRelease may also be None, meaning that a planned feature got\ndropped or that the release version is undetermined. …",
+   "uses": 2
+  },
+  "__future__.annotations": {
+   "kind": "var",
+   "src": "python3.11 · __future__.py:L145",
+   "code": "annotations = _Feature((3, 7, 0, \"beta\", 1),\n                       None,\n                       CO_FUTURE_ANNOTATIONS)",
+   "uses": 2
+  },
+  "cco_example_common": {
+   "kind": "module",
+   "src": "mori-examples@c1b10ba · cco_example_common.py",
+   "doc": "Shared host-side helpers for the cco FlyDSL examples.\n\ncco windows are raw device pointers in cco's own VMM (``win.local_ptr``), and cco\nonly registers memory it allocated — so there's no clean way to back a window with\na third-party GPU array object. Fill/read therefore goes through hipMemcpy:\ndependency-free and AMD-portable via ``mori.jit.hip_driver`` (ctypes over\nlibamdhip64).",
+   "uses": 1
+  },
+  "cco_example_common.F32": {
+   "kind": "class",
+   "src": "python3.11 · ctypes/__init__.py:L194",
+   "sig": "class c_float(_SimpleCData)",
+   "uses": 3
+  },
+  "cco_example_common.fill": {
+   "kind": "def",
+   "src": "mori-examples@c1b10ba · cco_example_common.py:L65",
+   "sig": "fill(dev_ptr, values, ctype=ctypes.c_uint64) -> None",
+   "code": "def fill(dev_ptr: int, values, ctype=ctypes.c_uint64) -> None:\n    arr = (ctype * len(values))(*values)\n    _copy(ctypes.c_void_p(dev_ptr), arr, ctypes.sizeof(arr), _H2D)",
+   "doc": "Host -> window: write `values` (a sequence) into device memory at dev_ptr.",
+   "uses": 2
+  },
+  "cco_example_common.read": {
+   "kind": "def",
+   "src": "mori-examples@c1b10ba · cco_example_common.py:L75",
+   "sig": "read(dev_ptr, count, ctype=ctypes.c_uint64)",
+   "code": "def read(dev_ptr: int, count: int, ctype=ctypes.c_uint64):\n    arr = (ctype * count)()\n    _copy(arr, ctypes.c_void_p(dev_ptr), ctypes.sizeof(arr), _D2H)\n    return arr",
+   "doc": "Window -> host: read `count` elements of `ctype` from device memory.",
+   "uses": 2
+  },
+  "cco_example_common.set_device": {
+   "kind": "def",
+   "src": "mori-examples@c1b10ba · cco_example_common.py:L45",
+   "sig": "set_device(rank) -> None",
+   "code": "def set_device(rank: int) -> None:\n    hip = _get_hip_lib()\n    n = ctypes.c_int(0)\n    hip.hipGetDeviceCount(ctypes.byref(n))\n    gpu = int(os.environ.get(\"CCO_GPU\", rank % n.value))\n    _check(hip.hipSetDevice(ctypes.c_int(gpu)), \"hipSetDevice\")",
+   "doc": "Select the GPU for this rank (override with CCO_GPU, e.g. for the 2-node launcher).",
+   "uses": 2
+  },
+  "cco_example_common.sync": {
+   "kind": "def",
+   "src": "mori-examples@c1b10ba · cco_example_common.py:L54",
+   "sig": "sync() -> None",
+   "code": "def sync() -> None:\n    _check(_get_hip_lib().hipDeviceSynchronize(), \"hipDeviceSynchronize\")",
+   "uses": 3
+  },
+  "cco_example_common.zero": {
+   "kind": "def",
+   "src": "mori-examples@c1b10ba · cco_example_common.py:L71",
+   "sig": "zero(dev_ptr, nbytes) -> None",
+   "code": "def zero(dev_ptr: int, nbytes: int) -> None:\n    _copy(ctypes.c_void_p(dev_ptr), (ctypes.c_uint8 * nbytes)(), nbytes, _H2D)",
+   "uses": 2
+  },
+  "collections": {
+   "kind": "module",
+   "src": "python3.11 · collections/__init__.py",
+   "doc": "This module implements specialized container datatypes providing\nalternatives to Python's general purpose built-in containers, dict,\nlist, set, and tuple.\n\n* namedtuple   factory function for creating tuple subclasses with named fields\n* deque        list-like container with fast appends and pops on either end\n* ChainMap     dict-like class for creating a single view of multiple mappings\n* Counter      dict subclass for counting hashable objects\n* OrderedDict  dict subclass that remembers the order entries were added\n* defaultdict  dict subclass that calls a factory function to supply missing values\n* UserDict     wrapper around dictionary objects for easier dict subclassing\n* UserList     wrapper around list objects for easier list subclassing\n* UserString   wrapper around string objects for easier string subclassing",
+   "uses": 1
+  },
+  "collections.abc": {
+   "kind": "module",
+   "src": "python3.11 · collections/abc.py",
+   "uses": 1
+  },
+  "collections.abc.Callable": {
+   "kind": "class",
+   "src": "python3.11 · _collections_abc.py:L508",
+   "sig": "class Callable(metaclass=ABCMeta)",
+   "uses": 1
+  },
+  "contextlib": {
+   "kind": "module",
+   "src": "python3.11 · contextlib.py",
+   "doc": "Utilities for with-statement contexts.  See PEP 343.",
+   "uses": 2
+  },
+  "contextlib.suppress": {
+   "kind": "class",
+   "src": "python3.11 · contextlib.py:L429",
+   "sig": "class suppress(AbstractContextManager)\nsuppress(*exceptions)",
+   "doc": "Context manager to suppress specified exceptions\n\nAfter the exception is suppressed, execution proceeds with the next\nstatement following the with statement.\n\n     with suppress(FileNotFoundError):\n         os.remove(somefile)\n     # Execution still resumes here if the file was already removed",
+   "uses": 1
+  },
+  "flydsl": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/__init__.py",
+   "uses": 20
+  },
+  "flydsl._mlir": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/",
+   "uses": 2
+  },
+  "flydsl._mlir.dialects": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/",
+   "uses": 1
+  },
+  "flydsl._mlir.dialects.arith": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/arith.py",
+   "uses": 2
+  },
+  "flydsl._mlir.dialects.arith.AndIOp": {
+   "kind": "MLIR op",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_arith_ops_gen.py:L308",
+   "sig": "class AndIOp(_ods_ir.OpView)",
+   "op": "arith.andi",
+   "doc": "The `andi` operation takes two operands and returns one result, each of\nthese is required to be the same type. This type may be an integer scalar\ntype, a vector whose element type is integer, or a tensor of integers. It\nhas no standard attributes.\n\nExample:\n\n```mlir\n// Scalar integer bitwise and.\n%a = arith.andi %b, %c : i64\n\n// SIMD vector element-wise bitwise integer and.\n%f = arith.andi %g, %h : vector<4xi32>\n\n// Tensor element-wise bitwise integer and.\n%x = arith.andi %y, %z : tensor<4x?xi8>\n```",
+   "uses": 1
+  },
+  "flydsl._mlir.dialects.llvm": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/llvm.py",
+   "uses": 3
+  },
+  "flydsl._mlir.dialects.llvm.AtomicOrdering": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_llvm_enum_gen.py:L110",
+   "sig": "class AtomicOrdering(IntEnum)",
+   "doc": "Atomic ordering for LLVM's memory model",
+   "uses": 1
+  },
+  "flydsl._mlir.dialects.llvm.AtomicOrdering.monotonic": {
+   "kind": "attr",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_llvm_enum_gen.py:L115",
+   "code": "monotonic = 2",
+   "uses": 1
+  },
+  "flydsl._mlir.dialects.llvm.load": {
+   "kind": "MLIR op",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_llvm_ops_gen.py:L15265",
+   "op": "llvm.load",
+   "sig": "load(res, addr, *, alignment=None, volatile_=None, nontemporal=None, invariant=None, invariant_group=None, ordering=None, syncscope=None, dereferenceable=None, access_groups=None, alias_scopes=None, noalias_scopes=None, tbaa=None) -> _ods_ir.OpResult",
+   "doc": "The `load` operation is used to read from memory. A load may be marked as\natomic, volatile, and/or nontemporal, and takes a number of optional\nattributes that specify aliasing information.\n\nAn atomic load only supports a limited set of pointer, integer, and\nfloating point types, and requires an explicit alignment.\n\nExamples:\n```mlir\n// A volatile load of a float variable.\n%0 = llvm.load volatile %ptr : !llvm.ptr -> f32\n\n// A nontemporal load of a float variable.\n%0 = llvm.load %ptr {nontemporal} : !llvm.ptr -> f32\n\n// An atomic load of an integer variable.\n%0 = llvm.load %ptr atomic monotonic {alignment = 8 : i64}\n    : !llvm.ptr -> i64\n```\n\nSee the following link for more details:\nhttps://llvm.org/docs/LangRef.html#load-instruction",
+   "uses": 1
+  },
+  "flydsl._mlir.dialects.scf": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/scf.py",
+   "uses": 4
+  },
+  "flydsl._mlir.dialects.scf.ConditionOp": {
+   "kind": "MLIR op",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_scf_ops_gen.py:L31",
+   "sig": "class ConditionOp(_ods_ir.OpView)",
+   "op": "scf.condition",
+   "doc": "This operation accepts the continuation (i.e., inverse of exit) condition\nof the `scf.while` construct. If its first argument is true, the \"after\"\nregion of `scf.while` is executed, with the remaining arguments forwarded\nto the entry block of the region. Otherwise, the loop terminates.",
+   "uses": 1
+  },
+  "flydsl._mlir.dialects.scf.WhileOp": {
+   "kind": "MLIR op",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_scf_ops_gen.py:L1209",
+   "sig": "class WhileOp(_ods_ir.OpView)",
+   "op": "scf.while",
+   "doc": "This operation represents a generic \"while\"/\"do-while\" loop that keeps\niterating as long as a condition is satisfied. There is no restriction on\nthe complexity of the condition. It consists of two regions (with single\nblock each): \"before\" region and \"after\" region. The names of regions\nindicates whether they execute before or after the condition check.\nTherefore, if the main loop payload is located in the \"before\" region, the\noperation is a \"do-while\" loop. Otherwise, it is a \"while\" loop. …",
+   "uses": 1
+  },
+  "flydsl._mlir.dialects.scf.YieldOp": {
+   "kind": "MLIR op",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_scf_ops_gen.py:L1370",
+   "sig": "class YieldOp(_ods_ir.OpView)",
+   "op": "scf.yield",
+   "doc": "The `scf.yield` operation yields an SSA value from the SCF dialect op region and\nterminates the regions. The semantics of how the values are yielded is\ndefined by the parent operation.\nIf `scf.yield` has any operands, the operands must match the parent\noperation's results.\nIf the parent operation defines no values, then the `scf.yield` may be\nleft out in the custom syntax and the builders will insert one implicitly.\nOtherwise, it has to be present in the syntax to indicate which values are\nyielded.",
+   "uses": 1
+  },
+  "flydsl._mlir.ir": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/ir.py",
+   "uses": 5
+  },
+  "flydsl._mlir.ir.Block": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/_mlir_libs/_mlir/ir.pyi:L511",
+   "sig": "class Block",
+   "uses": 2
+  },
+  "flydsl._mlir.ir.Block.create_at_start": {
+   "kind": "method",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/_mlir_libs/_mlir/ir.pyi:L549",
+   "sig": "create_at_start(parent, arg_types=[], arg_locs=None) -> Block",
+   "doc": "Creates and returns a new Block at the beginning of the given region (with given argument types and locations).",
+   "uses": 2
+  },
+  "flydsl._mlir.ir.InsertionPoint": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/_mlir_libs/_mlir/ir.pyi:L609",
+   "sig": "class InsertionPoint\nInsertionPoint(block) -> None",
+   "uses": 2
+  },
+  "flydsl.compiler": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/compiler/__init__.py",
+   "uses": 19
+  },
+  "flydsl.compiler.backends": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/compiler/backends/__init__.py",
+   "doc": "Pluggable GPU compile-backend registry.\n\nUsage::\n\n    from flydsl.compiler.backends import get_backend, register_backend\n\n    backend = get_backend()          # resolve from FLYDSL_COMPILE_BACKEND (default: rocm)\n    backend = get_backend(\"rocm\")    # explicit\n\n    register_backend(\"my_hw\", MyBackendFactory)  # third-party extension",
+   "uses": 1
+  },
+  "flydsl.compiler.backends.get_backend": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/compiler/backends/__init__.py:L96",
+   "sig": "get_backend(name=None, *, arch='') -> BaseBackend",
+   "code": "def get_backend(name: Optional[str] = None, *, arch: str = \"\") -> BaseBackend:\n    if name is None:\n        name = compile_backend_name()\n    name = name.lower()\n    if not arch:\n        backend_cls = _registry.get(name)\n        if backend_cls is None:\n            if name in _import_errors:\n                raise ImportError(f\"Compile backend '{name}' failed to import\") from _import_errors[name]\n            available = \", \".join(sorted(_registry)) or \"(none)\"\n            raise ValueError(f\"Unknown compile backend '{name}'. Registered backends: {available}\")\n        arch = backend_cls.detect_target().arch\n    return _make_backend(name, arch)",
+   "doc": "Resolve a backend instance.\n\n*name* defaults to ``FLYDSL_COMPILE_BACKEND`` env var (or ``'rocm'``).\n*arch* overrides the auto-detected architecture when non-empty.\n\nCompile/runtime pairing (``FLYDSL_COMPILE_BACKEND`` vs ``FLYDSL_RUNTIME_KIND``)\nis validated on each :class:`~flydsl.compiler.jit_function.JitFunction` call\n(via :func:`flydsl.runtime.device_runtime.ensure_compile_runtime_pairing_from_env`)\nand again on first :func:`flydsl.runtime.device_runtime.get_device_runtime`,\nnot here.",
+   "uses": 2
+  },
+  "flydsl.compiler.compile": {
+   "kind": "var",
+   "src": "flydsl 0.5.3 · flydsl/compiler/jit_function.py:L1564",
+   "code": "compile = CompileCallable()",
+   "doc": "(CompileCallable) Subscriptable compile callable.\n\nUsage::\n\n    flyc.compile(launch, *args)                          # no hints\n    flyc.compile[{\"fast_fp_math\": True}](launch, *args)  # with hints\n    flyc.compile[hints](launch)                          # deferred\n    flyc.compile(launch, *args, compile_only=True)       # never launches",
+   "uses": 2
+  },
+  "flydsl.compiler.extern_link": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/compiler/extern_link.py",
+   "doc": "Link metadata helpers for external device functions.",
+   "uses": 1
+  },
+  "flydsl.compiler.extern_link.link_extern": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/compiler/extern_link.py:L63",
+   "sig": "link_extern(extern, *, bitcode_path=None, module_init_fn=None) -> LinkedExternFunction",
+   "code": "def link_extern(\n    extern: FFIExternFunction,\n    *,\n    bitcode_path: Optional[str] = None,\n    module_init_fn: Optional[Any] = None,\n) -> LinkedExternFunction:\n    return LinkedExternFunction(\n        extern,\n        bitcode_path=bitcode_path,\n        module_init_fn=module_init_fn,\n    )",
+   "doc": "Attach external bitcode and post-load initialization metadata to an FFI.",
+   "uses": 2
+  },
+  "flydsl.compiler.jit": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/compiler/jit_function.py:L1369",
+   "sig": "jit(func=None) -> JitFunction",
+   "code": "def jit(func: Optional[Callable] = None) -> JitFunction:\n    if func is None:\n        return lambda f: JitFunction(f)\n    return JitFunction(func)",
+   "doc": "JIT decorator for host launcher functions.",
+   "uses": 4
+  },
+  "flydsl.compiler.kernel": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/compiler/kernel_function.py:L637",
+   "sig": "kernel(func=None, *, name=None, known_block_size=None) -> KernelFunction",
+   "code": "def kernel(\n    func: Optional[Callable] = None,\n    *,\n    name: Optional[str] = None,\n    known_block_size=None,\n) -> KernelFunction:\n    if func is None:\n        return lambda f: KernelFunction(f, name=name, known_block_size=known_block_size)\n    return KernelFunction(func, name=name, known_block_size=known_block_size)",
+   "doc": "Decorator for GPU kernel functions.\n\nUsage:\n    @kernel\n    def my_kernel(a: Tensor, b: Tensor):\n        # kernel body\n        ...\n\n    # With explicit kernel name (visible in profiler):\n    @kernel(name=\"gemm_m16n128k128_bf16\")\n    def my_kernel(a: Tensor):\n        ...\n\n    # With an explicit block size contract (normally inferred at launch):\n    @kernel(known_block_size=[512, 1, 1])\n    def my_kernel(a: Tensor):\n        ...\n\nThe decorated function can be called inside a @jit function to\ncapture a pending kernel call. ``.launch(config)`` emits the specialized\nkernel definition and launch op together.\n\nArgs:\n    func: Function to decorate\n    name: Optional kernel name override; shown in profiler instead of the\n          Python function name. Tile/dtype info can be embedded here.\n    known_block_size: Optional list of [x, y, z] block dimensions. Sets\n          the ``known_block_size`` attribute on the GPU function, which the\n          AMDGPU backend uses to derive ``max_flat_workgroup_size``.\n          When omitted, static integer launch dimensions are inferred\n          automatically. Explicit values remain useful as a contract for\n          dynamic launch dimensions. …",
+   "uses": 4
+  },
+  "flydsl.compiler.kernel_function": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/compiler/kernel_function.py",
+   "uses": 1
+  },
+  "flydsl.compiler.kernel_function.CompilationContext": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/compiler/kernel_function.py:L166",
+   "sig": "class CompilationContext\nCompilationContext()",
+   "doc": "Context for tracking compilation state within a @jit function.\n\nManages:\n- GPU module op for kernel definitions\n- Kernel counter for unique naming\n- Location trackers for debugging",
+   "uses": 2
+  },
+  "flydsl.compiler.kernel_function.CompilationContext.get_current": {
+   "kind": "method",
+   "src": "flydsl 0.5.3 · flydsl/compiler/kernel_function.py:L214",
+   "sig": "get_current() -> Optional['CompilationContext']",
+   "code": "@classmethod\ndef get_current(cls) -> Optional[\"CompilationContext\"]:\n    return getattr(cls._current, \"value\", None)",
+   "uses": 1
+  },
+  "flydsl.expr": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/expr/__init__.py",
+   "uses": 80
+  },
+  "flydsl.expr.Constexpr": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L460",
+   "sig": "class Constexpr",
+   "uses": 2
+  },
+  "flydsl.expr.Int32": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/numeric.py:L828",
+   "sig": "class Int32(Integer, metaclass=NumericMeta, width=32, signed=True, ir_type=T.i32)",
+   "uses": 18
+  },
+  "flydsl.expr.Int64": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/numeric.py:L832",
+   "sig": "class Int64(Integer, metaclass=NumericMeta, width=64, signed=True, ir_type=T.i64)",
+   "uses": 28
+  },
+  "flydsl.expr.Stream": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L1467",
+   "sig": "class Stream\nStream(value=None)",
+   "doc": "Opaque async queue handle for kernel launch.\n\n``None`` is the default queue; an :class:`int` is a raw pointer. Any other\nvalue is interpreted by the active device runtime\n(:mod:`flydsl.runtime.device_runtime`).",
+   "uses": 7
+  },
+  "flydsl.expr.Vector": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L1651",
+   "sig": "class Vector(ArithValue)\nVector(value, shape=None, dtype=None)",
+   "doc": "Thread-local register vector with value semantics.\n\nWraps a flat ``vector<NxTy>`` ir.Value with shape and dtype metadata.\nArithmetic operators are inherited from ArithValue; scalar operands\nare auto-broadcast via ``_coerce_other``.",
+   "uses": 1
+  },
+  "flydsl.expr.extern": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/expr/extern.py",
+   "doc": "External function expression API.\n\nThis module provides a pure FFI callable for use inside ``@flyc.kernel`` bodies.\nIt declares external LLVM symbols and emits ``llvm.call`` operations, but does\nnot attach external bitcode or module-load initialization metadata. Use\n``flydsl.compiler.extern_link`` for those compiler/runtime concerns.",
+   "uses": 1
+  },
+  "flydsl.expr.extern.ffi": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/extern.py:L53",
+   "sig": "class ExternFunction\nExternFunction(symbol, arg_types, ret_type, is_pure=False, bitcode_path=None, module_init_fn=None)",
+   "doc": "Callable that emits an ``llvm.call`` op inside a ``@flyc.kernel`` body.",
+   "uses": 2
+  },
+  "flydsl.expr.gpu": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/expr/gpu.py",
+   "doc": "GPU intrinsics and address space helpers.\n\nProvides thread/block indexing (``thread_idx``, ``block_idx``),\nsynchronization (``barrier``), and shared memory address space\n(``smem_space``/``lds_space``) for kernel authoring.\n\nUsage::\n\n    import flydsl.expr as fx\n\n    tid = fx.thread_idx.x\n    bid = fx.block_idx.x\n    fx.gpu.barrier()",
+   "uses": 4
+  },
+  "flydsl.expr.gpu.barrier": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/gpu.py:L74",
+   "sig": "barrier(*args, **kwargs)",
+   "code": "@dsl_loc_tracing\ndef barrier(*args, **kwargs):\n    return gpu.barrier(*args, **kwargs)",
+   "op": "gpu.barrier",
+   "via": "flydsl 0.5.3 · flydsl/_mlir/dialects/_gpu_ops_gen.py:L461",
+   "doc": "The `barrier` op synchronizes work items within the specified execution\nscope. By default, the scope is `workgroup`, synchronizing all work items\nin a workgroup.\n\n```mlir\n// Synchronize all work items in the workgroup, making all prior\n// memory accesses visible.\ngpu.barrier\n```\n\nwaits until all work items in the workgroup have reached the operation\nand all memory accesses made by these work items prior to the op are\nvisible to all work items in the workgroup. Data hazards between work items\naccessing the same memory can be avoided by synchronizing work items\nin-between these accesses.\n\nThe `scope` attribute controls the execution scope of the barrier:\n\n```mlir\n// Synchronize within a subgroup (warp/wavefront).\ngpu.barrier scope <subgroup>\n// Synchronize within a cluster.\ngpu.barrier scope <cluster>\n```\n\nA `named` barrier allows synchronizing a specific subset of subgroups\nthat have been associated with a named barrier handle. Named barriers\nrequire workgroup scope.\n\n```mlir\n// Initialize a named barrier for 4 participating members.\n%nb = gpu.initialize_named_barrier %c4 : i32 -> !gpu.named_barrier\n// Wait on the named barrier.\ngpu.barrier named(%nb : !gpu.named_barrier)\n``` …",
+   "uses": 2
+  },
+  "flydsl.expr.range_constexpr": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/primitive.py:L336",
+   "sig": "range_constexpr(*args)",
+   "code": "def range_constexpr(*args):\n    return builtins.range(*args)",
+   "uses": 2
+  },
+  "flydsl.expr.struct": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/struct.py:L647",
+   "sig": "class struct(metaclass=CompositeMeta, policy=CompositeKind.Product, display='Struct')",
+   "uses": 1
+  },
+  "flydsl.expr.thread_idx": {
+   "kind": "var",
+   "src": "flydsl 0.5.3 · flydsl/expr/gpu.py:L133",
+   "code": "thread_idx = Tuple3D(gpu.thread_id)",
+   "uses": 4
+  },
+  "flydsl.expr.thread_idx.x": {
+   "kind": "dynamic attr",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L1513",
+   "sig": "__getattr__(name)",
+   "code": "def __getattr__(self, name):\n    if name in (\"x\", \"y\", \"z\"):\n        from .meta import capture_user_location\n\n        return self.dtype(self.factory(name, loc=capture_user_location()))\n    raise AttributeError(name)",
+   "uses": 4
+  },
+  "flydsl.expr.typing": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py",
+   "uses": 2
+  },
+  "flydsl.expr.typing.Int32": {
+   "see": "flydsl.expr.Int32"
+  },
+  "flydsl.expr.typing.Int64": {
+   "see": "flydsl.expr.Int64"
+  },
+  "flydsl.expr.typing.T": {
+   "kind": "var",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L422",
+   "code": "T = Types()",
+   "doc": "(Types) Property-based MLIR type constructors backed by DSL numeric classes.\n\nUsage::\n\n    from flydsl.expr.typing import T\n    T.f16            # ir.F16Type\n    T.i32x4          # vector<4xi32>\n    T.vec(8, T.f16)  # vector<8xf16>",
+   "uses": 2
+  },
+  "flydsl.expr.typing.T.f32": {
+   "kind": "property",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L406",
+   "sig": "f32() -> ir.Type",
+   "code": "@property\ndef f32(self) -> ir.Type:\n    return Float32.ir_type",
+   "uses": 1
+  },
+  "mori": {
+   "kind": "module",
+   "src": "mori@c1b10ba · mori/__init__.py",
+   "uses": 13
+  },
+  "mori.cco": {
+   "kind": "module",
+   "src": "mori@c1b10ba · mori/cco/__init__.py",
+   "uses": 11
+  },
+  "mori.cco.CCODevCommRequirements": {
+   "kind": "class",
+   "src": "mori@c1b10ba · mori/cco/communicator.py:L103",
+   "sig": "class CCODevCommRequirements(_cco.DevCommRequirements)",
+   "doc": "CCO device communicator requirements.\n\nInitialised to safe defaults matching\n``CCO_DEV_COMM_REQUIREMENTS_INITIALIZER``.  Override fields before\npassing to :py:meth:`Communicator.create_dev_comm`.",
+   "uses": 4
+  },
+  "mori.cco.Communicator": {
+   "kind": "class",
+   "src": "mori@c1b10ba · mori/cco/communicator.py:L363",
+   "sig": "class Communicator\nCommunicator() -> None",
+   "doc": "CCO communicator for intra- and inter-node symmetric memory operations.",
+   "uses": 3
+  },
+  "mori.cco.Communicator.get_unique_id": {
+   "kind": "method",
+   "src": "mori@c1b10ba · mori/cco/communicator.py:L375",
+   "sig": "get_unique_id() -> UniqueId",
+   "code": "@staticmethod\ndef get_unique_id() -> UniqueId:\n    return get_unique_id()",
+   "doc": "Generate a rendezvous token on rank 0.",
+   "uses": 1
+  },
+  "mori.cco.Communicator.init": {
+   "kind": "method",
+   "src": "mori@c1b10ba · mori/cco/communicator.py:L380",
+   "sig": "init(nranks, rank, unique_id, per_rank_vmm=DEFAULT_PER_RANK_VMM) -> Communicator",
+   "code": "@classmethod\ndef init(\n    cls,\n    nranks: int,\n    rank: int,\n    unique_id: UniqueId,\n    per_rank_vmm: int = DEFAULT_PER_RANK_VMM,\n) -> Communicator:\n    comm = cls()\n    uid = unique_id.ptr if isinstance(unique_id, UniqueId) else unique_id\n    comm._raw = _cco.comm_create(uid, nranks, rank, per_rank_vmm)\n    comm._rank = rank\n    comm._nranks = nranks\n    return comm",
+   "doc": "Collective: create a CCO communicator.",
+   "uses": 1
+  },
+  "mori.cco.GDA_CONNECTION_NONE": {},
+  "mori.cco.device": {
+   "kind": "module",
+   "src": "mori@c1b10ba · mori/cco/device/__init__.py",
+   "doc": "cco device-side bindings for DSL kernels.\n\nSub-packages target a specific DSL:\n\n  * :mod:`mori.cco.device.flydsl` — FlyDSL (``@flyc.kernel``) bindings.\n\nAll bindings link against the cco device bitcode located by\n:mod:`mori.cco.device.bitcode`.",
+   "uses": 9
+  },
+  "mori.cco.device.bitcode": {
+   "kind": "module",
+   "src": "mori@c1b10ba · mori/cco/device/bitcode.py",
+   "doc": "The cco device bitcode (libmori_cco_device.bc): locate it, or build it.\n\nThe bitcode holds the ``extern \"C\"`` cco GDA/LSA/SDMA device wrappers\n(``cco_gda_put`` / ``cco_lsa_ptr`` / ``cco_devcomm_rank`` / ...) built from\n``src/cco/device/cco_device_wrapper.cpp``.\n\nOne bitcode per GPU arch serves every NIC and both code object versions. What\nused to be a build flag is a parameter left in the IR: two external constants\n(the NIC provider, ionic CCQE) that a small text module, linked right after the\nbitcode, defines. The kernel compiler then folds the wrappers to the one\nprovider. So a kernel links two files, in this order::\n\n    libmori_cco_device.bc   nic_<mlx5|bnxt|ionic|ionic_ccqe>.ll\n\n``find_cco_link_libs()`` returns both. Only the GDA wrappers read the parameters,\nand the FlyDSL and Triton bindings link the second file only for a kernel that\ncalls one: a kernel of the LSA and SDMA wrappers links the bitcode alone.\n\nBuilding ahead of time and building on first use are the same function. Each\nbuild goes to ``<root>/<arch>/<key>/``, where the key hashes the sources the\nwrapper includes, the compile flags and this file; only the root differs:: …",
+   "uses": 2
+  },
+  "mori.cco.device.bitcode.find_cco_bitcode": {
+   "kind": "def",
+   "src": "mori@c1b10ba · mori/cco/device/bitcode.py:L520",
+   "sig": "find_cco_bitcode(cov=None, *, arch=None) -> str",
+   "code": "def find_cco_bitcode(cov: \"int | None\" = None, *, arch: \"str | None\" = None) -> str:\n    return find_cco_link_libs(arch)[0]",
+   "doc": "Return the absolute path to ``libmori_cco_device.bc``.\n\n*cov* is accepted for older callers and ignored: one bitcode serves both code\nobject versions. Link it together with its parameters: ``find_cco_link_libs()``.",
+   "uses": 1
+  },
+  "mori.cco.device.bitcode.find_cco_link_libs": {
+   "kind": "def",
+   "src": "mori@c1b10ba · mori/cco/device/bitcode.py:L493",
+   "sig": "find_cco_link_libs(arch=None, *, build=True) -> 'list[str]'",
+   "code": "def find_cco_link_libs(arch: \"str | None\" = None, *, build: bool = True) -> \"list[str]\":\n    cache_key = (arch, *(os.environ.get(name) for name in _LOOKUP_ENV))\n    libs = _cached_libs.get(cache_key)\n    if libs is None:\n        bc = _locate(arch, build)\n        libs = [str(bc)]\n        params = bc.with_name(f\"nic_{nic_config()}.ll\")\n        if params.is_file():\n            libs.append(str(params))\n        elif _PROVIDER_SYMBOL.encode() in bc.read_bytes():  # names are stored as bytes\n            raise FileNotFoundError(\n                f\"{bc} takes its NIC as a link-time parameter, but {params.name} is \"\n                \"not next to it: copy the whole build directory, not the bitcode alone\"\n            )\n        _cached_libs[cache_key] = libs\n    return list(libs)",
+   "doc": "What a kernel links, in order: the bitcode, then its NIC parameter module.\n\nThe order matters: both frameworks link a library only for symbols already\nreferenced, and the parameters are referenced by the bitcode. A bitcode built\nfor one NIC (before the parameters existed) is linked alone.\n\n*arch* defaults to this machine's GPU. With ``build=False`` only a prebuilt\nbitcode is taken.",
+   "uses": 3
+  },
+  "mori.cco.device.bitcode.get_bitcode_path": {
+   "kind": "def",
+   "src": "mori@c1b10ba · mori/cco/device/bitcode.py:L529",
+   "sig": "get_bitcode_path(cov=None) -> str",
+   "code": "def get_bitcode_path(cov: \"int | None\" = None) -> str:\n    return find_cco_bitcode(cov)",
+   "doc": "Alias for :func:`find_cco_bitcode`.",
+   "uses": 1
+  },
+  "mori.cco.device.bitcode.needs_nic_params": {
+   "kind": "def",
+   "src": "mori@c1b10ba · mori/cco/device/bitcode.py:L124",
+   "sig": "needs_nic_params(symbol) -> bool",
+   "code": "def needs_nic_params(symbol: str) -> bool:\n    return symbol.startswith(NIC_PARAMS_USERS)",
+   "doc": "Whether the wrapper *symbol* reads the NIC parameters.\n\nA kernel that calls none of these is the same for every NIC and links the\nbitcode alone. The bindings link the parameter module only for these, so a\nkernel's link libraries are exactly what it depends on (what a kernel cache\nkeys on). A wrapper wrongly left out fails to link; it is never miscompiled.",
+   "uses": 3
+  },
+  "mori.cco.device.flydsl.buffer": {
+   "kind": "module",
+   "src": "mori@c1b10ba · mori/cco/device/flydsl/buffer.py",
+   "doc": "Buffer load/store with a working cache policy, on FlyDSL 0.2.x through 0.5.x.\n\nflydsl 0.3.0 removed ``flydsl.expr.buffer_ops``. ``mori.ops.dispatch_combine_v2\n.flydsl_compat`` bridges that for EPv2, but there ``cache_modifier`` is\n*accepted and ignored* on 0.3.0 and later. That is fine for a hint and wrong\nwherever the policy is the point -- reading what a **peer** wrote into our memory\nneeds a load that bypasses L2 (a remote store never invalidates our L2), and a\nstore meant for a peer must be visible past L1+L2:\n\n* ``mori.ops.gemm_ar``'s loads of data a peer's copy engine delivered\n  (``kernels_sdma``, ``CM_SC1``), and\n* the cco FlyDSL examples, which load and store through LSA peer pointers.\n\ngemm_ar's barrier and signal slots are atomics instead\n(:mod:`mori.cco.device.flydsl.signals`) and use no ``aux`` bits. …",
+   "uses": 5
+  },
+  "mori.cco.device.flydsl.buffer.buffer_load": {
+   "kind": "def",
+   "src": "mori@c1b10ba · mori/cco/device/flydsl/buffer.py:L198",
+   "sig": "buffer_load(rsrc, offset, vec_width=4, dtype=None, cache_modifier=CM_CACHED)",
+   "code": "def buffer_load(rsrc, offset, vec_width=4, dtype=None, cache_modifier=CM_CACHED):\n    elem = dtype if dtype is not None else _dtype(\"f32\")\n    if hasattr(elem, \"ir_type\"):\n        elem = elem.ir_type\n    res = elem if vec_width == 1 else ir.VectorType.get([vec_width], elem)\n    tail, kw = _aux_args(cache_modifier)\n    return _rocdl.raw_ptr_buffer_load(\n        res, rsrc, _byte_offset(offset, elem), _const(0, 32), *tail, **kw\n    )",
+   "doc": "Load ``vec_width`` x ``dtype`` at ELEMENT ``offset`` of ``rsrc``.\n\nThe byte offset is computed in i32, so it must stay below 2 GiB.",
+   "uses": 1
+  },
+  "mori.cco.device.flydsl.buffer.buffer_store": {
+   "kind": "def",
+   "src": "mori@c1b10ba · mori/cco/device/flydsl/buffer.py:L212",
+   "sig": "buffer_store(data, rsrc, offset, cache_modifier=CM_CACHED)",
+   "code": "def buffer_store(data, rsrc, offset, cache_modifier=CM_CACHED):\n    value = _raw(data)\n    ty = value.type\n    try:  # this binding has no VectorType.isinstance; construction is the probe\n        elem = ir.VectorType(ty).element_type\n    except (ValueError, TypeError):\n        elem = ty\n    tail, kw = _aux_args(cache_modifier)\n    return _rocdl.raw_ptr_buffer_store(\n        value, rsrc, _byte_offset(offset, elem), _const(0, 32), *tail, **kw\n    )",
+   "doc": "Store ``data`` at ELEMENT ``offset`` of ``rsrc``.\n\nThe byte offset is computed in i32, so it must stay below 2 GiB.",
+   "uses": 1
+  },
+  "mori.cco.device.flydsl.buffer.create_buffer_resource_from_addr": {
+   "kind": "def",
+   "src": "mori@c1b10ba · mori/cco/device/flydsl/buffer.py:L147",
+   "sig": "create_buffer_resource_from_addr(addr_i64, *, num_records_bytes=None)",
+   "code": "def create_buffer_resource_from_addr(addr_i64, *, num_records_bytes=None):\n    base = _llvm.IntToPtrOp(ir.Type.parse(\"!llvm.ptr\"), _raw(addr_i64)).result\n    nrec = (\n        _NO_OOB_LIMIT\n        if num_records_bytes is None\n        else max(0, min(int(num_records_bytes), _NO_OOB_LIMIT))\n    )\n    return _rocdl.MakeBufferRsrcOp(\n        ir.Type.parse(\"!llvm.ptr<8>\"),\n        base,\n        _const(0, 16),  # stride: raw (non-structured) buffer\n        _const(nrec, 64),\n        _const(_CDNA_BUFFER_FLAGS, 32),\n    ).result",
+   "doc": "Raw i64 device address -> ``!llvm.ptr<8>`` buffer descriptor (V#).",
+   "uses": 2
+  },
+  "mori.cco.device.flydsl.signals": {
+   "kind": "module",
+   "src": "mori@c1b10ba · mori/cco/device/flydsl/signals.py",
+   "doc": "u32 signal-slot accessors for FlyDSL kernels, on FlyDSL 0.2.x through 0.5.x.\n\nPeer-visible flags (a slot a peer writes and we spin on, or one we publish) and\nrank-private counters, addressed by a raw i64 device address. Shared by\n``mori.ops.gemm_ar`` and the cco examples, so neither depends on the other.\n\nThese are **atomic**, not plain buffer accesses with a cache modifier, for two\nindependent reasons -- both found by reading the emitted ISA:\n\n1. A ``rocdl.raw.ptr.buffer.load`` is side-effect-free, so the spin loop that\n   reloads it was dead-code-eliminated outright: the barrier compiled down to\n   a signal store and nothing else. An atomic is never removed.\n2. The syncscope tells the AMDGPU backend which cache levels to bypass, so we\n   stop hand-encoding ``aux`` bits whose meaning changes between CDNA3 and\n   CDNA4 (see the CM_* note in :mod:`mori.cco.device.flydsl.buffer`).\n\nScopes mirror aiter's start_sync/end_sync: publish at **system** scope (the\nstore must cross xGMI), poll at **agent** scope (we only read our own HBM).",
+   "uses": 1
+  },
+  "mori.cco.device.flydsl.signals.i32_type": {
+   "kind": "def",
+   "src": "mori@c1b10ba · mori/cco/device/flydsl/signals.py:L106",
+   "sig": "i32_type()",
+   "code": "def i32_type():\n    return _dtype(\"i32\")",
+   "uses": 3
+  },
+  "mori.cco.device.flydsl.signals.local_load_u32": {
+   "kind": "def",
+   "src": "mori@c1b10ba · mori/cco/device/flydsl/signals.py:L98",
+   "sig": "local_load_u32(ptr)",
+   "code": "def local_load_u32(ptr):\n    return _llvm_d.load(_dtype(\"i32\"), ptr, alignment=4, volatile_=True)",
+   "op": "llvm.load",
+   "via": "flydsl 0.5.3 · flydsl/_mlir/dialects/_llvm_ops_gen.py:L15265",
+   "doc": "The `load` operation is used to read from memory. A load may be marked as\natomic, volatile, and/or nontemporal, and takes a number of optional\nattributes that specify aliasing information.\n\nAn atomic load only supports a limited set of pointer, integer, and\nfloating point types, and requires an explicit alignment.\n\nExamples:\n```mlir\n// A volatile load of a float variable.\n%0 = llvm.load volatile %ptr : !llvm.ptr -> f32\n\n// A nontemporal load of a float variable.\n%0 = llvm.load %ptr {nontemporal} : !llvm.ptr -> f32\n\n// An atomic load of an integer variable.\n%0 = llvm.load %ptr atomic monotonic {alignment = 8 : i64}\n    : !llvm.ptr -> i64\n```\n\nSee the following link for more details:\nhttps://llvm.org/docs/LangRef.html#load-instruction",
+   "uses": 4
+  },
+  "mori.cco.device.flydsl.signals.local_store_u32": {
+   "kind": "def",
+   "src": "mori@c1b10ba · mori/cco/device/flydsl/signals.py:L102",
+   "sig": "local_store_u32(ptr, value)",
+   "code": "def local_store_u32(ptr, value):\n    _llvm_d.store(fx.Int32(value).ir_value(), ptr, alignment=4, volatile_=True)",
+   "uses": 4
+  },
+  "mori.cco.device.flydsl.signals.signal_ptr": {
+   "kind": "def",
+   "src": "mori@c1b10ba · mori/cco/device/flydsl/signals.py:L63",
+   "sig": "signal_ptr(addr_i64)",
+   "code": "def signal_ptr(addr_i64):\n    return _llvm_d.inttoptr(\n        ir.Type.parse(_LLVM_GLOBAL_PTR), fx.Int64(addr_i64).ir_value()\n    )",
+   "doc": "Raw i64 device address -> ``!llvm.ptr`` over one u32 signal slot.\n\nThe llvm dialect ops below (atomic store/load/cmpxchg) need a lowered\n``!llvm.ptr``, not the ``!fly.ptr`` that ``fly``'s own ``inttoptr`` yields.",
+   "uses": 8
+  },
+  "mori.cco.device.flydsl.signals.signal_store_u32": {
+   "kind": "def",
+   "src": "mori@c1b10ba · mori/cco/device/flydsl/signals.py:L74",
+   "sig": "signal_store_u32(ptr, value)",
+   "code": "def signal_store_u32(ptr, value):\n    _llvm_d.store(\n        fx.Int32(value).ir_value(),\n        ptr,\n        alignment=4,\n        ordering=_llvm_d.AtomicOrdering.monotonic,\n        syncscope=_SYSTEM_SCOPE,\n    )",
+   "uses": 3
+  },
+  "mori.jit": {
+   "kind": "module",
+   "src": "mori@c1b10ba · mori/jit/__init__.py",
+   "doc": "MORI JIT compilation framework.\n\nCompiles device bitcode and host libraries on-demand at runtime.\nResults are cached to ~/.mori/jit/ for subsequent runs.\n\nTo precompile all kernels (avoid first-run latency)::\n\n    MORI_PRECOMPILE=1 python -c \"import mori\"",
+   "uses": 1
+  },
+  "mori.jit.config": {
+   "kind": "module",
+   "src": "mori@c1b10ba · mori/jit/config.py",
+   "doc": "Runtime build configuration: GPU arch detection and compiler tool paths.",
+   "uses": 1
+  },
+  "mori.jit.config.detect_wave_size": {
+   "kind": "def",
+   "src": "mori@c1b10ba · mori/jit/config.py:L122",
+   "sig": "detect_wave_size() -> int",
+   "code": "def detect_wave_size() -> int:\n    v = os.environ.get(\"MORI_WAVE_SIZE\")\n    if v:\n        return int(v)\n    try:\n        return 32 if detect_gpu_arch().startswith(\"gfx12\") else 64\n    except Exception:\n        return 64",
+   "doc": "Return the wavefront width for the current GPU (32 or 64).\n\nOverride with MORI_WAVE_SIZE.  Falls back to 64 when detection fails.",
+   "uses": 2
+  },
+  "mori.tensor_utils": {
+   "kind": "module",
+   "src": "mori@c1b10ba · mori/tensor_utils.py",
+   "doc": "Framework-agnostic GPU tensor utilities.\n\nWraps raw GPU device pointers into tensors for any framework (torch, jax, etc.)\nvia DLPack and __cuda_array_interface__. No C++ torch dependency.\n\nUsage:\n    # Framework-agnostic view (supports DLPack + __cuda_array_interface__)\n    view = gpu_tensor_view(ptr, shape, dtype)\n\n    # Consume with any framework:\n    t = torch.from_dlpack(view)         # PyTorch\n    a = jax.dlpack.from_dlpack(view)    # JAX\n    t = torch.as_tensor(view)           # PyTorch via __cuda_array_interface__\n\n    # Or use the convenience wrapper:\n    t = from_gpu_ptr(ptr, shape, dtype, framework=\"torch\")\n\nDtype int mapping (matches C++ IntToHipDataType in pybind_ops.cpp):\n    0 = float32, 1 = bfloat16, 2 = float8_e4m3fn,\n    3 = float8_e4m3fnuz, 4 = int32",
+   "uses": 1
+  },
+  "mori.tensor_utils.from_gpu_ptr": {
+   "kind": "def",
+   "src": "mori@c1b10ba · mori/tensor_utils.py:L315",
+   "sig": "from_gpu_ptr(ptr, shape, dtype, framework='torch')",
+   "code": "def from_gpu_ptr(ptr, shape, dtype, framework=\"torch\"):\n    if framework == \"torch\":\n        return _torch_from_ptr(ptr, shape, dtype)\n    elif framework == \"jax\":\n        return _jax_from_ptr(ptr, shape, dtype)\n    else:\n        raise ValueError(f\"Unsupported framework: {framework}\")",
+   "doc": "Wrap a raw CUDA/ROCm device pointer into a tensor (zero-copy).\n\nArgs:\n    ptr: int64 device pointer address.\n    shape: tuple/list of dimensions.\n    dtype: torch.dtype.\n    framework: \"torch\" (default, production-ready) or\n               \"jax\" (experimental, requires jax[rocm]).\n\nReturns:\n    A tensor backed by the given device memory.",
+   "uses": 4
+  },
+  "mpi4py": {},
+  "mpi4py.MPI": {},
+  "mpi4py.MPI.COMM_WORLD": {},
+  "mpi4py.MPI.SUM": {},
+  "os": {
+   "kind": "module",
+   "src": "python3.11 · os.py",
+   "doc": "OS routines for NT or Posix depending on what system we're on.\n\nThis exports:\n  - all functions from posix or nt, e.g. unlink, stat, etc.\n  - os.path is either posixpath or ntpath\n  - os.name is either 'posix' or 'nt'\n  - os.curdir is a string representing the current directory (always '.')\n  - os.pardir is a string representing the parent directory (always '..')\n  - os.sep is the (or a most common) pathname separator ('/' or '\\\\')\n  - os.extsep is the extension separator (always '.')\n  - os.altsep is the alternate pathname separator (None or '/')\n  - os.pathsep is the component separator used in $PATH etc\n  - os.linesep is the line separator in text files ('\\r' or '\\n' or '\\r\\n')\n  - os.defpath is the default search path for executables\n  - os.devnull is the file path of the null device ('/dev/null', etc.)\n\nPrograms that import and use 'os' stand a better chance of being\nportable between different platforms.  Of course, they must then\nonly use functions that are defined by all platforms (e.g., unlink\nand opendir), and leave all pathname manipulation to os.path\n(e.g., split and join).",
+   "uses": 5
+  },
+  "os.environ": {
+   "kind": "var",
+   "src": "python3.11 · os.py:L769",
+   "code": "environ = _createenviron()",
+   "doc": "unicode environ",
+   "uses": 1
+  },
+  "os.environ.get": {},
+  "os.path": {
+   "kind": "module",
+   "src": "python3.11 · ntpath.py",
+   "doc": "Common pathname manipulations, WindowsNT/95 version.\n\nInstead of importing this module directly, import os and refer to this\nmodule as os.path.",
+   "uses": 3
+  },
+  "os.path.abspath": {
+   "kind": "def",
+   "src": "python3.11 · ntpath.py:L546",
+   "sig": "_abspath_fallback(path)",
+   "code": "def _abspath_fallback(path):\n\n    path = os.fspath(path)\n    if not isabs(path):\n        if isinstance(path, bytes):\n            cwd = os.getcwdb()\n        else:\n            cwd = os.getcwd()\n        path = join(cwd, path)\n    return normpath(path)",
+   "doc": "Return the absolute version of a path as a fallback function in case\n`nt._getfullpathname` is not available or raises OSError. See bpo-31047 for\nmore.",
+   "uses": 1
+  },
+  "os.path.dirname": {
+   "kind": "def",
+   "src": "python3.11 · ntpath.py:L249",
+   "sig": "dirname(p)",
+   "code": "def dirname(p):\n    return split(p)[0]",
+   "doc": "Returns the directory component of a pathname",
+   "uses": 2
+  },
+  "sys": {},
+  "sys.exit": {},
+  "sys.path": {},
+  "sys.path.insert": {},
+  "torch": {},
+  "torch.arange": {},
+  "torch.cuda": {},
+  "torch.cuda.current_stream": {},
+  "torch.cuda.synchronize": {},
+  "torch.int32": {},
+  "torch.uint8": {}
+ }
+}

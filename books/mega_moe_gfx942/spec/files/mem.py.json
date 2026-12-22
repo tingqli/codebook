@@ -1,0 +1,107 @@
+{
+ "mod_doc": "设备侧内存辅助函数：全局/LDS 指针、V# Buffer 资源读写（运行时计算行偏移，越界 lane 硬件自动读 0 并丢弃写）、i32 buffer 视图。",
+ "func_docs": {
+  "_store": {
+   "summary": "封装 `ptr[idx] = value`：在动态 `if` 内部直接下标赋值会被 FlyDSL AST rewriter 误判为重绑定闭包变量。",
+   "ret": "",
+   "helper": "<code>ptr[idx] = value</code> 的函数版：动态 if 里直接下标赋值闭包变量会被 FlyDSL 的 AST 改写当成重新绑定。"
+  },
+  "_lds_f32_store_masked": {
+   "summary": "带条件掩码的 LDS f32 写入（仅当 ok 为真时写入 lds_f32[idx]）。",
+   "params": {
+    "lds_f32": [
+     "LDS Ptr[f32]",
+     "LDS 的 f32 视图指针"
+    ]
+   },
+   "ret": "None"
+  },
+  "_rsrc": {
+   "summary": "基于 i64 地址 `addr` 构造 V# buffer resource（`nbytes` 为硬件越界检查上限，`None` 默认 4 GiB）。",
+   "params": {
+    "nbytes": [
+     "int | fx.Int64 | None",
+     "越界检查上限（None：4 GB）"
+    ]
+   },
+   "ret": "",
+   "helper": "从 i64 地址建 buffer 描述符（V#），<code>nbytes</code> 是越界检查上限：越界 lane 读 0、写被丢弃——padding 行就靠它。"
+  },
+  "_ld": {
+   "summary": "以 i32 元素偏移 `idx` 读取 1 或 `width` 个 i32（被 mask 时返回 0）。",
+   "params": {
+    "width": [
+     "int",
+     "读几个 i32"
+    ],
+    "mask": [
+     "fx.Boolean | None",
+     "为假的 lane 读 0"
+    ]
+   },
+   "ret": ""
+  },
+  "buffer_rsrc_at": {
+   "summary": "基于裸 i64 地址（如对端 rank 缓冲）构造 `num_bytes` 范围的 V# buffer resource。",
+   "params": {
+    "num_bytes": [
+     "int | fx.Int32",
+     "描述符长度"
+    ]
+   },
+   "ret": "",
+   "helper": "从裸 i64 地址（例如对端 rank 的缓冲）建 buffer 描述符，Producer 写远端行用。"
+  },
+  "_rsrc_of": {
+   "summary": "基于 `fx.Pointer` 构造 `num_records_bytes` 范围的 V# buffer resource。",
+   "params": {
+    "num_records_bytes": [
+     "int | fx.Int32",
+     "描述符长度（越界检查）"
+    ]
+   },
+   "ret": "",
+   "helper": "从 <code>fx.Pointer</code> 参数建 buffer 描述符。"
+  },
+  "raw_load": {
+   "summary": "按字节偏移 `voffset`（每 lane）+ `soffset`（wave-uniform）从 `rsrc` 读取 `ty`；越界 lane 硬件返回 0。",
+   "params": {
+    "ty": [
+     "MLIR type",
+     "读出的类型（T.i32、T.i32x4 …）"
+    ]
+   },
+   "ret": "",
+   "helper": "按字节偏移的原始 buffer load：每 lane 的 voffset + wave-uniform 的 soffset。比 BufferCopy atom 少 SGPR 溢出（large_M 55→60）。"
+  },
+  "raw_store": {
+   "summary": "将 SSA 值 `value` 按字节偏移 `voffset + soffset` 写入 `rsrc`（越界 lane 静默丢弃）；`aux` 为缓存控制位（`sc0=1, nt=2, sc1=16`）。",
+   "params": {
+    "aux": [
+     "int",
+     "Buffer 指令缓存修饰位 (sc0=1, nt=2, sc1=16)"
+    ]
+   },
+   "ret": "",
+   "helper": "按字节偏移的原始 buffer store，带 cache 位 <code>aux</code>（sc0=1, nt=2, sc1=16）：跨卡写穿就靠 sc0|sc1。"
+  },
+  "_load_i32": {
+   "summary": "从 V# buffer 资源 rsrc 的字节偏移 voffset 读取单个 Int32（越界返回 0）。",
+   "ret": "fx.Int32"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 32,
+   "needle": "def _store(",
+   "title": "规避 FlyDSL AST Rewriter 坑",
+   "body": "在动态 <code>if</code> 内直接写 <code>ptr[idx] = val</code> 会被 AST rewriter 误判为重绑定闭包变量；封装成函数调用即可安全绕过。"
+  },
+  {
+   "line": 82,
+   "needle": "def raw_load(",
+   "title": "Raw Buffer 指令（V#）",
+   "body": "直接使用 <code>raw_ptr_buffer_load/store</code> 传入字节级 <code>voffset</code> + wave-uniform <code>soffset</code> + 缓存位 <code>aux</code>，比高级 BufferCopy 省 5 个 SGPR spill。"
+  }
+ ]
+}

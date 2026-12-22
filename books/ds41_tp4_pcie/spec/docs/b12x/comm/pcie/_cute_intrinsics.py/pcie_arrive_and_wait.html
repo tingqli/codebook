@@ -1,0 +1,1 @@
+<p>这是上面算法逐行对应的 PTX：<code>fence.sc.sys</code>、读加写本端计数器、按奇偶算出两个地址、<code>st.relaxed.sys</code> 写对端、<code>ld.relaxed.sys</code> 循环读本端。与 p2pmark 里 <a class="line-jump" data-jump="p2pmark/p2pmark.cu::pcie_ar::multi_gpu_barrier"><code>pcie_ar::multi_gpu_barrier</code></a> 的 C++ 版本一一对应。</p>

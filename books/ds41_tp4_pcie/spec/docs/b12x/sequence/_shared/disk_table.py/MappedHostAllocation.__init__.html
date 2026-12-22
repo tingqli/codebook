@@ -1,0 +1,1 @@
+<p>同一段字节有两个张量别名：<code>host_view</code>（CPU 写入，加载时用）与 <code>device_view</code>（GPU 读，kernel 用）。write-combined 让 CPU 的顺序写很快、CPU 读很慢——这里 CPU 只写、GPU 只读，正合适。GPU 读这类内存不经 CPU 缓存窥探，直接是到内存控制器的 PCIe 读。</p>

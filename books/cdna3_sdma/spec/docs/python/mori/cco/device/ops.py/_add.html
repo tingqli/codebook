@@ -1,0 +1,1 @@
+<p>_add 往 CCO_DEVICE_FUNCTIONS 里登记一项：Python 名、C 符号、参数与返回的标量类型、是否纯函数、family 与 tag。SDMA 部分用循环生成：put / get × 六个 tag（三个 coop，各有 _ns），2D 同样，quiet / commit 各三个，_ptr 与 2d_ptr 各六个，等待与广播各三个。所有只有副作用的包装都返回 int32 0——Triton 的 extern_elementwise 要求一个具体的返回类型。</p><p>参数里 handle 一律 uint64，peer / qid / 跨度 / 宽高 / flags 是 int32，地址与字节数是 uint64；2D 的跨度与宽高进 C++ 后再转成 uint32。</p>

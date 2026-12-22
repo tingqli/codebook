@@ -1,0 +1,6 @@
+<pre class="algo" title="\Call{Fwht}{$\v{q.x}$}：lane ℓ 持有一行里第 ℓ 段的 VEC 个元素">\For{$s = 0$ \textbf{to} $\log_2 \mathrm{VEC} - 1$} 本 lane 内相距 $2^s$ 的一对元素换成（和，差）
+\For{$s = 0$ \textbf{to} $4$}
+\State 伙伴值 $\gets$ \code{shuffle_xor}($\v{q.x}$, $2^s$) \Comment{lane ℓ ⊕ 2^s}
+\State $\v{q.x} \gets$ ℓ 的第 s 位为 1 ？伙伴值 − $\v{q.x}$ ：$\v{q.x}$ + 伙伴值
+\EndFor
+\State $\v{q.x} \gets \v{q.x} / \sqrt{D}$ \Comment{正交：旋转 Q、K 后 QKᵀ 不变}</pre><p>前 log2(VEC) 级的两个操作数在同一个 lane 里；剩下 5 级跨 lane，低位 lane 取和、高位 lane 取差。</p>

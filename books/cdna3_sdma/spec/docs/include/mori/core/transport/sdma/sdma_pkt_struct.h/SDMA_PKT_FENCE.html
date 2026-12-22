@@ -1,0 +1,1 @@
+<p>FENCE（op = 5）在引擎执行到它时把一个 32 位值写到地址。和 ATOMIC 相比它只写定值，不累加，适合一次性的完成标志：<a class="line-jump" data-jump="examples/sdma/sdma_odd_engine.cpp::PostCopy">sdma_odd_engine 的 PostCopy</a> 用 COPY + FENCE，再由主机轮询这个值判断拷贝是否真的执行了。</p>

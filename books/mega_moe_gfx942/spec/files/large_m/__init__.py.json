@@ -1,0 +1,3 @@
+{
+ "mod_doc": "large_M 子模块：A 与 W 均经 LDS staging 的 256-row GEMM 任务，作为 Hybrid 路径的大任务引擎（`hybrid.py`）。"
+}

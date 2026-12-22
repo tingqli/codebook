@@ -1,0 +1,232 @@
+{
+ "mod_doc": "Main 与 Small_M 共用的 GEMM 任务（基于 `kloop._make_core`）：`gemm1` 计算 128 列 gate+up 并执行 `SiLU(gate)*up` 与 per-(row, 128 列) FP8 量化输出 `a2`；`gemm2` 计算 `NO` 输出列乘以路由权重并在 LDS 中产出 BF16 tile 交由调用方 scatter。累加器在每 128-K 组边界按相邻 scale 比值动态重缩放（比值表存放在 LDS `RATIO` 处；零 scale 视作 1）。",
+ "func_docs": {
+  "task_context": {
+   "summary": "打包 GEMM 任务所需的 trace 期常量与 LDS 类型化指针视图。",
+   "params": {
+    "lds_ptr": [
+     "LDS Ptr[i32]",
+     "LDS 起始地址指针"
+    ],
+    "NO": [
+     "int",
+     "GEMM2 单任务输出列数 (256)"
+    ],
+    "ROWV": [
+     "tuple[int, ...]",
+     "行裁剪变体档位元组"
+    ],
+    "LDS_BYTES": [
+     "int",
+     "LDS 分配总字节数 (<= 65536)"
+    ]
+   },
+   "ret": "",
+   "helper": "GEMM 任务的 trace 期常量与 LDS 视图（i32 / f32 指针、ratio 表偏移）打包成一个对象。"
+  },
+  "_ratio_store": {
+   "summary": "将一轮加载的 scale 算出 `ratio[g][r]` 与 `fin[r]` 写入 LDS（在 K-loop 首个 barrier 后可见）。`raw=True` 时仅除数判零（已知有效行 `a2` scale 非零），避免除法前等待 `prv` 拖慢在途的 W 预取。",
+   "params": {
+    "item": [
+     "tuple",
+     "(行, 组, 有效, 本组 scale, 上组 scale) 一趟 load 的结果"
+    ]
+   },
+   "ret": ""
+  },
+  "_ratios": {
+   "summary": "返回构建 `[0, R)` 行 ratio 表的 `(pre_a, post_a)` 钩子。`split=True` 时所有 scale load 放 `pre_a`、store 放 `post_a`（首批 A 读出之后）；否则在 `pre_a` 中逐轮读并写。",
+   "ret": ""
+  },
+  "_ratios.pre_a": {
+   "summary": "pre_a 钩子：并行加载 [0, R) 行所有 128-K 组的当前与前一组 scale（split 时仅 load，否则顺带算 ratio 存 LDS）。",
+   "ret": "None"
+  },
+  "_ratios.post_a": {
+   "summary": "post_a 钩子（split=True 时）：在首批 A load 发出后，将 pre_a 加载的 scale 算出 ratio/fin 写入 LDS。",
+   "ret": "None"
+  },
+  "_group_hook": {
+   "summary": "K-loop 钩子：在每个 128-K 组 `g` 开始前把累加器乘以对应行的 `ratio[g]`。",
+   "params": {
+    "acc_rows": [
+     "Callable",
+     "acc_rows(acc, goff)：累加器乘 ratio 表第 g 组"
+    ]
+   },
+   "ret": ""
+  },
+  "_group_hook.hook": {
+   "summary": "每步 MFMA 前触发的钩子：仅在 kk % 128 == 0（新 128-K 组起点）时调用 acc_rows 乘以 ratio[g]。",
+   "ret": "None"
+  },
+  "_row_scales": {
+   "summary": "返回 `per_token` 模式下加载每行单个 scale 存入 `fin[r]` 的 `(pre_a, post_a)` 钩子（padding 行的 0 转为 1）。",
+   "ret": ""
+  },
+  "_row_scales.pre_a": {
+   "summary": "per_token 模式 pre_a 钩子：并行加载 [0, R) 行的单标量 scale 到寄存器列表 loaded。",
+   "ret": "None"
+  },
+  "_row_scales.post_a": {
+   "summary": "per_token 模式 post_a 钩子：将 loaded 中的每行 scale（0 转为 1）写入 LDS 的 fin[r] 区域。",
+   "ret": "None"
+  },
+  "_x_scales": {
+   "summary": "根据 `per_row` 返回 GEMM1 K-loop 的 `(pre_a, post_a, hook)`：每 128-K 组时启用 ratio 表与重缩放钩子，`per_row` 时仅加载 `fin`。",
+   "params": {
+    "acc_rows": [
+     "Callable",
+     "累加器按行乘比值的函数（交给 _group_hook）"
+    ]
+   },
+   "ret": ""
+  },
+  "task_thread": {
+   "summary": "打包 GEMM 任务的线程视图 `(tx, lane, wave, lane // 16, lane % 16)`。",
+   "ret": ""
+  },
+  "gemm1_task": {
+   "summary": "执行 expert `e` 的 `[row0, row0+n_valid)` 行 × `[nb*NI, (nb+1)*NI)` 中间列的 GEMM1。支持 `wide`（`a2` 按块 64-bit 基址）、`per_row`（单 scale）、等待回调 `wait()`、完成回调 `done()` 与 K-loop 结束回调 `after_k()`。",
+   "params": {
+    "done": [
+     "Callable | None",
+     "任务完成后发布信号的回调"
+    ]
+   },
+   "ret": ""
+  },
+  "gemm1_task.acc_rows": {
+   "summary": "GEMM1 累加器重缩放：TR=True 布局下每 lane 对应单行 mi*16 + L%16，将 4 个输出列乘以该行 ratio[g]。",
+   "ret": "None"
+  },
+  "gemm1_task.epilogue": {
+   "summary": "GEMM1 epilogue：反量化 → `SiLU(gate)*up` → 跨 lane 组与 wave（经 LDS `[row][NW]`）归约行 amax → 按 `(row, 128 列)` 量化为 FP8 `a2` + f32 scale 并写穿。",
+   "ret": ""
+  },
+  "gemm1_task.run_rows": {
+   "summary": "执行行数为 R 的 GEMM1 变体：配置 x scale 钩子 → 调 kloop core → 触发 after_k 预取 → 执行激活/量化 epilogue。",
+   "ret": "None"
+  },
+  "gemm1_task.run_rows.pre_a": {
+   "summary": "GEMM1 的 pre_a 钩子：在 W 预取已在途的情况下执行 wait() 与 scales_pre()，隐藏等待延迟。",
+   "ret": "None"
+  },
+  "gemm2_task": {
+   "summary": "执行 expert `e` 的 `a2` 行 `[row0, row0+n_valid)` × `[nb*NO, (nb+1)*NO)` 输出列的 GEMM2。`before(R)` 在 `pre_a` 最先运行并向 `weights`/`scatter` 传递预取数据，最终在 LDS 中生成 `[R, NO]` BF16 tile 交由 `scatter` 发往源卡。",
+   "params": {
+    "a2s_bytes": [
+     "Callable",
+     "返回 a2_scale 字节大小的回调"
+    ],
+    "before": [
+     "Callable",
+     "GEMM2 pre_a 最先执行的预取回调"
+    ],
+    "weights": [
+     "Callable",
+     "GEMM2 读取本 lane 4 行路由权重的回调"
+    ],
+    "scatter": [
+     "Callable",
+     "GEMM2 将 LDS BF16 tile 发往源卡的回调"
+    ],
+    "lgkm_wait": [
+     "bool",
+     "scatter 前是否 lgkmcnt(0)（small_M）"
+    ],
+    "raw_scales": [
+     "bool",
+     "ratio 表的 raw 模式（a2 scale 有效行不为 0）"
+    ]
+   },
+   "ret": ""
+  },
+  "gemm2_task.ratio4": {
+   "summary": "从 LDS 的 f32 `[BM]` 数组中向量读取本 lane 负责的第 `mi` 个 16 行块内的 4 行 `(L//16)*4 + v`。",
+   "params": {
+    "base_f32": [
+     "fx.Int32",
+     "LDS 中 f32 [BM] 行的起始偏移"
+    ]
+   },
+   "ret": ""
+  },
+  "gemm2_task.acc_rows": {
+   "summary": "GEMM2 累加器重缩放：TR=False 布局下每 lane 对应 4 行，用 ratio4 向量加载 4 个 ratio 分别乘入累加器。",
+   "ret": "None"
+  },
+  "gemm2_task.epilogue": {
+   "summary": "GEMM2 epilogue：`acc * fin * channel_factor * route_weight` → 写入 LDS BF16 `[R, NO]` 转置区 → 调用 `scatter`。",
+   "ret": ""
+  },
+  "gemm2_task.run_rows": {
+   "summary": "执行行数为 R 的 GEMM2 变体：构造 a2 scale ratio 钩子 → 调 kloop core → 触发 after_k → 执行 BF16 epilogue 与 scatter。",
+   "ret": "None"
+  },
+  "gemm2_task.run_rows.pre_a": {
+   "summary": "GEMM2 的 pre_a 钩子：先调 before(R) 预取路由权重/源 ID，再等 GEMM1 完成并加载 a2 ratio。",
+   "ret": "None"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 50,
+   "needle": "def _ratio_store(",
+   "title": "128-K Group Scale 比率表构建",
+   "body": "预计算相邻两组的比值 <code>ratio[g] = s[g-1] / s[g]</code> 和末尾 <code>fin = s[G-1]</code> 存入 LDS 尾部。<code>raw=True</code> 用于 GEMM2（已知 <code>a2</code> scale 非零，省去对 <code>prv</code> 的额外等待）。"
+  },
+  {
+   "line": 105,
+   "needle": "def _group_hook(",
+   "title": "K-loop 动态重缩放钩子",
+   "body": "每进入新的 128-K 组 <code>g</code>，把累加器乘以 <code>ratio[g]</code>。循环结束时累加器自然对齐到最后一组尺度 <code>s[G-1]</code>，无需额外累加器寄存器！"
+  },
+  {
+   "line": 156,
+   "needle": "def gemm1_task(",
+   "title": "GEMM1 核心（TR=True 转置输出布局）",
+   "body": "用 <code>TR=True</code> 让 MFMA 结果的 <code>lane % 16</code> 对应行、<code>lane // 16</code> 对应 4 个连续输出列：方便在同一 lane 内部直接配对 <code>gate</code> 与 <code>up</code> 做 <code>SiLU(gate)*up</code>，再跨 lane/wave 做行 amax 量化为 FP8 写入 <code>a2</code>（<code>CM_SC1</code> 写穿）。"
+  },
+  {
+   "line": 328,
+   "needle": "def gemm2_task(",
+   "title": "GEMM2 核心（TR=False 标准输出布局）",
+   "body": "用 <code>TR=False</code> 让每 lane 持有同一列的 4 行，乘以 <code>route_weight * fin * channel_factor</code> 后写入 LDS <code>[R, NO]</code> BF16 转置区，再交给调用方的 <code>scatter</code> 写回。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    184,
+    202
+   ],
+   "title": "本 wave 的列与每通道指数",
+   "html": "<p>wave w 负责 inter 列 <code>[n·128 + 16w, +16)</code> 的 gate 与 up：<code>cols</code> 两个键 (gu=0/1)，W1 行号 <code>e·2I + gu·I + 列</code>，scale 键 <code>(gu, c/2)</code>\n（两个 16 列块共享一个 scale dword）。<code>exps</code> 预先读本 lane 4 个输出列的 fd2 每通道指数（epilogue 乘因子用，提前发出藏延迟）。</p>"
+  },
+  {
+   "lines": [
+    236,
+    251
+   ],
+   "title": "反量化与 SiLU(gate)·up",
+   "html": "<p>TR=True 时 lane 持有第 <code>mi·16 + L%16</code> 行、4 个列；<code>rsc</code> 是该行最后一个组的 x scale（<code>fin</code>，比值重缩放后累加器以它为单位），<code>fac</code> 是列的通道因子。\ngate 与 up 在同一 lane 的同一位置，逐元素算 <code>SiLU(gate)·up</code>（有 limit 时 clamp）。</p>"
+  },
+  {
+   "lines": [
+    252,
+    261
+   ],
+   "title": "行 amax：lane 内 → lane 组 → LDS",
+   "html": "<p>先在 lane 自己的元素里取 |x| 位模式的最大值（整数比较能传播 NaN），再 <code>shuffle_xor 16, 32</code>：lane L、L^16、L^32、L^48 持有同一行的 4 组列，\n归约后 4 个 lane 值相同。每 wave 写一个值到 LDS <code>[row][wave]</code>。</p>"
+  },
+  {
+   "lines": [
+    262,
+    303
+   ],
+   "title": "合并 wave、求 scale、写穿 FP8 a2",
+   "html": "<p>一个 128 列量化组由 <code>WPG = 8</code> 个 wave 组成（NI=128 时 GPW=1），一次向量读 LDS 合并它们的 amax。<code>scale = max(amax, 2⁻¹¹⁷)/240</code>（全零行为 1），\n<code>v_rcp_f32</code> 求倒数，<code>_fp8x4_pack</code> 打包 4 个 FP8；a2 用 <code>sc1</code> 写穿（别的 XCD 上的 GEMM2 会读），每行每组一个 scale 由 lane_div_16 == 0 且 wave 为组首的 lane 写。</p>"
+  }
+ ]
+}

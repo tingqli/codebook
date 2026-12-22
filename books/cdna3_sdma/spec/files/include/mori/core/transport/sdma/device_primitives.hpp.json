@@ -1,0 +1,95 @@
+{
+ "mod_doc": "建在 anvil 之上的设备原语：单线程与 wave 级的 SDMA put（COPY + ATOMIC），以及等待完成计数的 quiet。",
+ "func_docs": {
+  "mori::core::SdmaPutThread": {
+   "summary": "单线程 SDMA put：在队列 qId 上提交 COPY + ATOMIC（两次预留、一次发布），期望计数加 1。",
+   "params": {
+    "dstBuf": "目的缓冲",
+    "deviceHandles": "这个对端的队列句柄指针数组",
+    "qId": "使用的队列号"
+   }
+  },
+  "mori::core::SdmaPutWarp": {
+   "summary": "一个 wave 的前 queNum 个 lane 各管一条队列，把 copy_size 切成 queNum 段（最后一段拿余数），各自提交 COPY + ATOMIC。",
+   "params": {
+    "dstBuf": "目的缓冲",
+    "deviceHandles": "这个对端的队列句柄指针数组"
+   }
+  },
+  "mori::core::SdmaQueitThread": {
+   "summary": "逐条队列等待计数到达期望值。",
+   "helper": "单线程版的等待：依次等每条队列的计数到达期望值。"
+  },
+  "mori::core::SdmaQueitWarp": {
+   "summary": "lane ℓ 等第 ℓ 条队列的计数到达期望值。"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 47,
+   "needle": "anvil::SdmaQueueDeviceHandle handle = **(deviceHandles + qId);",
+   "title": "句柄拷进寄存器",
+   "body": "两次解引用：指针数组 → 设备内存里的句柄。"
+  },
+  {
+   "line": 55,
+   "needle": "base = handle.ReserveQueueSpace(sizeof(SDMA_PKT_ATOMIC), offset);",
+   "title": "第二次预留",
+   "body": "与 COPY 之间可能插进别的生产者：要求每队列单生产者。"
+  },
+  {
+   "line": 61,
+   "needle": "handle.submitPacket(startBase, pendingWptr);",
+   "title": "一次发布两包",
+   "body": "从第一次预留的起点发布到 ATOMIC 之后。"
+  },
+  {
+   "line": 62,
+   "needle": "expectedSignals[qId]++;",
+   "title": "期望计数",
+   "body": "普通读改写：靠“一个线程独占一条队列”避免冲突。"
+  },
+  {
+   "line": 75,
+   "needle": "if (laneId >= queNum) return;",
+   "title": "前 q 个 lane",
+   "body": "q 不能超过 wave 宽度 64。"
+  },
+  {
+   "line": 77,
+   "needle": "const size_t rand_size = copy_size / queNum;",
+   "title": "每段字节",
+   "body": "copy_size < queNum 时为 0：0 字节 COPY 会变成 1 GiB。"
+  },
+  {
+   "line": 95,
+   "needle": "perq_send_size = copy_size - (queNum - 1) * rand_size;",
+   "title": "余数",
+   "body": "最后一条队列拿余下的字节。"
+  },
+  {
+   "line": 116,
+   "needle": "anvil::waitForSignal(signals + q, *(expectedSignals + q));",
+   "title": "串行等待",
+   "body": "逐条队列等；Warp 版让 lane ℓ 并行等。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    47,
+    62
+   ],
+   "title": "两次预留、一次发布",
+   "html": "<p>COPY 与 ATOMIC 分两次预留，再从第一次的起点一次发布。两次预留之间若有别的生产者插进来，它的包会被一起发布、它自己再也等不到 C，所以要求每条队列同一时刻只有一个生产者。</p>"
+  },
+  {
+   "lines": [
+    76,
+    95
+   ],
+   "title": "切段：lane ℓ 的区间与余数",
+   "html": "<p>每段 ⌊L/q⌋ 字节，lane ℓ 的源与目的各前移 ℓ 段，最后一条队列拿余数。L &lt; q 时前 q − 1 段为 0 字节——0 − 1 截成 30 位，引擎会拷 1 GiB。</p>"
+  }
+ ]
+}

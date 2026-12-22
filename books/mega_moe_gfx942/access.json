@@ -1,0 +1,10566 @@
+{
+ "access_layouts": {
+  "atomic.py:53": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 512,
+    "count": 38,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "atomic.py:53 ← small_m.py:435 ← small_m.py:434 ← tasks.py:440",
+     "atomic.py:53 ← main.py:136 ← main.py:134 ← tasks.py:312",
+     "atomic.py:53 ← main.py:185 ← main.py:183 ← tasks.py:440",
+     "atomic.py:53 ← large_m/tasks.py:138 ← large_m/tasks.py:136 ← large_m/tasks.py:129"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "atomic.py:65": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 512,
+    "count": 38,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "atomic.py:65 ← atomic.py:63 ← small_m.py:435 ← small_m.py:434",
+     "atomic.py:65 ← atomic.py:63 ← main.py:136 ← main.py:134",
+     "atomic.py:65 ← atomic.py:63 ← main.py:185 ← main.py:183",
+     "atomic.py:65 ← atomic.py:63 ← large_m/tasks.py:138 ← large_m/tasks.py:136"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "atomic.py:82": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 512,
+    "count": 61,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "atomic.py:82 ← atomic.py:75 ← small_m.py:632 ← small_m.py:631",
+     "atomic.py:82 ← atomic.py:75 ← small_m.py:400 ← tasks.py:322",
+     "atomic.py:82 ← atomic.py:75 ← small_m.py:538 ← small_m.py:535",
+     "atomic.py:82 ← atomic.py:75 ← small_m.py:540 ← small_m.py:539"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:99": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      4
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 4,
+    "waves": 1,
+    "nt": 1024,
+    "count": 3,
+    "kernels": [
+     "prep",
+     "prep_hybrid",
+     "finish"
+    ],
+    "calls": [
+     "comm.py:99 ← comm.py:99 ← comm.py:375 ← comm.py:371",
+     "comm.py:99 ← comm.py:99 ← comm.py:668 ← comm.py:665"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:164": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      1024
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ],
+     "warp_bases": [
+      [
+       256
+      ],
+      [
+       512
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 4,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "quant"
+    ],
+    "calls": [
+     "comm.py:164 ← comm.py:162"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:170": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      1024
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ],
+     "warp_bases": [
+      [
+       256
+      ],
+      [
+       512
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 4,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "quant"
+    ],
+    "calls": [
+     "comm.py:170 ← comm.py:169 ← comm.py:162"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:175": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 8,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      512
+     ],
+     "reg_bases": [
+      [
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": [
+      [
+       128
+      ],
+      [
+       256
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 4,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "quant"
+    ],
+    "calls": [
+     "comm.py:175 ← comm.py:169 ← comm.py:162"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:176": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "warp_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ]
+     ]
+    },
+    "lane_count": 4,
+    "waves": 4,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "quant"
+    ],
+    "calls": [
+     "comm.py:176 ← comm.py:169 ← comm.py:162"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:265": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 6,
+    "nt": 1024,
+    "count": 16,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:265 ← comm.py:262 ← comm.py:439 ← comm.py:438",
+     "comm.py:265 ← comm.py:262 ← comm.py:451 ← comm.py:449"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "data",
+    "nt": 256,
+    "count": 32,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:265 ← comm.py:262 ← comm.py:577 ← comm.py:576"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:282": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "data",
+    "nt": 1024,
+    "count": 10,
+    "kernels": [
+     "prep",
+     "prep_hybrid",
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:282 ← comm.py:457 ← comm.py:438 ← comm.py:433",
+     "comm.py:282 ← comm.py:588 ← comm.py:576 ← comm.py:572"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:338": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 1,
+    "status": "broadcast",
+    "waves": 16,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:338"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:341": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 6,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:341 ← comm.py:340"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:344": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      1024
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       64
+      ],
+      [
+       128
+      ],
+      [
+       256
+      ],
+      [
+       512
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 16,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:344 ← comm.py:343"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:351": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      1024
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       64
+      ],
+      [
+       128
+      ],
+      [
+       256
+      ],
+      [
+       512
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 16,
+    "nt": 1024,
+    "count": 16,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:351 ← comm.py:348"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:357": [
+   {
+    "op": "atomic",
+    "space": "lds",
+    "bytes": 4,
+    "status": "data",
+    "nt": 1024,
+    "count": 16,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:357 ← comm.py:356 ← comm.py:348"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      1024
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       64
+      ],
+      [
+       128
+      ],
+      [
+       256
+      ],
+      [
+       512
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 16,
+    "nt": 1024,
+    "count": 16,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:357 ← comm.py:356 ← comm.py:348"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:362": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 8,
+    "status": "broadcast",
+    "waves": 16,
+    "nt": 1024,
+    "count": 4,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:362 ← comm.py:361"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:364": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 16,
+    "nt": 1024,
+    "count": 4,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:364 ← comm.py:361"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:366": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      2,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 16,
+    "nt": 1024,
+    "count": 4,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:366 ← comm.py:361"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:373": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 8,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [
+      [
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 4,
+    "waves": 1,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:373 ← comm.py:371"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:374": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:374 ← comm.py:371"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:380": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      1024
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       64
+      ],
+      [
+       128
+      ],
+      [
+       256
+      ],
+      [
+       512
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 16,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:380 ← comm.py:379"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      32,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       16,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 16,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:380 ← comm.py:379"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      512
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       64
+      ],
+      [
+       128
+      ],
+      [
+       256
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:380 ← comm.py:379"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:380 ← comm.py:379"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:387": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 6,
+    "nt": 1024,
+    "count": 8,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:387 ← comm.py:383"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:390": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 6,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:390 ← comm.py:383"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:391": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 6,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:391 ← comm.py:383"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:399": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 6,
+    "nt": 1024,
+    "count": 190,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:399 ← comm.py:394"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:401": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 6,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:401 ← comm.py:394"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:403": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 4,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:403 ← comm.py:402 ← comm.py:394"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:406": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 4,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:406 ← comm.py:402 ← comm.py:394"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:409": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 1,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      1024
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       64
+      ],
+      [
+       128
+      ],
+      [
+       256
+      ],
+      [
+       512
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 16,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:409 ← comm.py:408"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:410": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 1,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      1024
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       64
+      ],
+      [
+       128
+      ],
+      [
+       256
+      ],
+      [
+       512
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 16,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:410 ← comm.py:408"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:413": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 1,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 16,
+    "waves": 1,
+    "nt": 1024,
+    "count": 1,
+    "kernels": [
+     "prep"
+    ],
+    "calls": [
+     "comm.py:413 ← comm.py:412"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 1,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 8,
+    "waves": 1,
+    "nt": 1024,
+    "count": 1,
+    "kernels": [
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:413 ← comm.py:412"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:418": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 6,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:418 ← comm.py:417"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      512
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       64
+      ],
+      [
+       128
+      ],
+      [
+       256
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 6,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:418 ← comm.py:417"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:419": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 6,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:419 ← comm.py:417"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      512
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       64
+      ],
+      [
+       128
+      ],
+      [
+       256
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 6,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:419 ← comm.py:417"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:421": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 6,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:421 ← comm.py:420"
+    ],
+    "conditional": false,
+    "other_waves": 1,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      512
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       64
+      ],
+      [
+       128
+      ],
+      [
+       256
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 6,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:421 ← comm.py:420"
+    ],
+    "conditional": false,
+    "other_waves": 1,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:423": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "nonlinear",
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:423 ← comm.py:422"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:425": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      2,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 36,
+    "waves": 1,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:425 ← comm.py:422"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:426": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 36,
+    "waves": 1,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:426 ← comm.py:422"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:428": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      2,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:428 ← comm.py:427"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:429": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 1,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:429 ← comm.py:427"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:434": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 6,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:434 ← comm.py:433"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:435": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 6,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:435 ← comm.py:433"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:436": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 6,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:436 ← comm.py:433"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:457": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 6,
+    "nt": 1024,
+    "count": 6,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:457 ← comm.py:438 ← comm.py:433"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:458": [
+   {
+    "op": "atomic",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 6,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:458 ← comm.py:438 ← comm.py:433"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:462": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      2,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:462 ← comm.py:461"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:464": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:464 ← comm.py:461"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:466": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:466 ← comm.py:465"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:467": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 1024,
+    "count": 2,
+    "kernels": [
+     "prep",
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:467 ← comm.py:465"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:475": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 2,
+    "nt": 1024,
+    "count": 95,
+    "kernels": [
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:475 ← comm.py:471"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:479": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      2,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 1024,
+    "count": 1,
+    "kernels": [
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:479 ← comm.py:471"
+    ],
+    "conditional": false,
+    "other_waves": 1,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:481": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      2,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 1024,
+    "count": 1,
+    "kernels": [
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:481 ← comm.py:471"
+    ],
+    "conditional": false,
+    "other_waves": 1,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:482": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      2,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 1024,
+    "count": 1,
+    "kernels": [
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:482 ← comm.py:471"
+    ],
+    "conditional": false,
+    "other_waves": 1,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:483": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 1024,
+    "count": 1,
+    "kernels": [
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:483 ← comm.py:471"
+    ],
+    "conditional": false,
+    "other_waves": 1,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:484": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 1024,
+    "count": 1,
+    "kernels": [
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:484 ← comm.py:471"
+    ],
+    "conditional": false,
+    "other_waves": 1,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:487": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 8,
+    "waves": 1,
+    "nt": 1024,
+    "count": 1,
+    "kernels": [
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:487 ← comm.py:486"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:493": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 1024,
+    "count": 7,
+    "kernels": [
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:493 ← comm.py:486"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:496": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 1024,
+    "count": 1,
+    "kernels": [
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:496 ← comm.py:486"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:497": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 1024,
+    "count": 1,
+    "kernels": [
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:497 ← comm.py:486"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:501": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 1024,
+    "count": 1,
+    "kernels": [
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:501 ← comm.py:486"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 8,
+    "waves": 1,
+    "nt": 1024,
+    "count": 1,
+    "kernels": [
+     "prep_hybrid"
+    ],
+    "calls": [
+     "comm.py:501 ← comm.py:486"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:554": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 1,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 4,
+    "nt": 256,
+    "count": 10,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:554 ← comm.py:553"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 1,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      8,
+      128
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       0,
+       32
+      ],
+      [
+       0,
+       64
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 4,
+    "nt": 256,
+    "count": 10,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:554 ← comm.py:553"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 1,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 40,
+    "waves": 1,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:554 ← comm.py:553"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 1,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      2,
+      128
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       0,
+       32
+      ],
+      [
+       0,
+       64
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 40,
+    "waves": 1,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:554 ← comm.py:553"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:559": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 1,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 4,
+    "nt": 256,
+    "count": 12,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:559 ← comm.py:558"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 1,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      8,
+      128
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       0,
+       32
+      ],
+      [
+       0,
+       64
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 4,
+    "nt": 256,
+    "count": 12,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:559 ← comm.py:558"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:561": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      2,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:561 ← comm.py:560"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:573": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 1,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 4,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:573 ← comm.py:572"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:579": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 1,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 4,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:579 ← comm.py:576 ← comm.py:572"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:581": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "data",
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:581 ← comm.py:576 ← comm.py:572"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:582": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "data",
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:582 ← comm.py:576 ← comm.py:572"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:588": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "data",
+    "nt": 256,
+    "count": 24,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:588 ← comm.py:576 ← comm.py:572"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:589": [
+   {
+    "op": "atomic",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 4,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:589 ← comm.py:572"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:596": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      2,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:596 ← comm.py:595"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:599": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:599 ← comm.py:598 ← comm.py:595"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:602": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      2,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:602 ← comm.py:595"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      2,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:602 ← comm.py:595"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:606": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 4,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:606 ← comm.py:605"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:607": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 4,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:607 ← comm.py:605"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:608": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 4,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:608 ← comm.py:605"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:610": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 4,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:610"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:619": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 4,
+    "nt": 256,
+    "count": 14,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:619 ← comm.py:611"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:622": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 4,
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:622 ← comm.py:611"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:625": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:625 ← comm.py:624 ← comm.py:611"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:626": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:626 ← comm.py:624 ← comm.py:611"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:630": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:630 ← comm.py:624 ← comm.py:611"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:631": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 1,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:631 ← comm.py:624 ← comm.py:611"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:632": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 1,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:632 ← comm.py:624 ← comm.py:611"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:638": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:638 ← comm.py:637 ← comm.py:636 ← comm.py:624"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:640": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:640 ← comm.py:636 ← comm.py:624 ← comm.py:611"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:645": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       64
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 2,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:645 ← comm.py:643 ← comm.py:611"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:647": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 1,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       64
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 2,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "plan",
+     "plan_hybrid"
+    ],
+    "calls": [
+     "comm.py:647 ← comm.py:646 ← comm.py:643 ← comm.py:611"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:664": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 64,
+    "count": 1,
+    "kernels": [
+     "finish"
+    ],
+    "calls": [
+     "comm.py:664"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:667": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 8,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [
+      [
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 4,
+    "waves": 1,
+    "nt": 64,
+    "count": 1,
+    "kernels": [
+     "finish"
+    ],
+    "calls": [
+     "comm.py:667 ← comm.py:665"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 64,
+    "count": 1,
+    "kernels": [
+     "finish"
+    ],
+    "calls": [
+     "comm.py:667 ← comm.py:665"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "comm.py:670": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 64,
+    "count": 1,
+    "kernels": [
+     "finish"
+    ],
+    "calls": [
+     "comm.py:670 ← comm.py:669"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "kloop.py:48": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       8
+      ],
+      [
+       4,
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 2,
+    "nt": 512,
+    "count": 80,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "kloop.py:48 ← kloop.py:47 ← kloop.py:197 ← kloop.py:251",
+     "kloop.py:48 ← kloop.py:47 ← kloop.py:197 ← kloop.py:282"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      32,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       8
+      ],
+      [
+       4,
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       8,
+       0
+      ],
+      [
+       16,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 4,
+    "nt": 512,
+    "count": 80,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "kloop.py:48 ← kloop.py:47 ← kloop.py:197 ← kloop.py:251",
+     "kloop.py:48 ← kloop.py:47 ← kloop.py:197 ← kloop.py:282"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       8
+      ],
+      [
+       4,
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       8,
+       0
+      ],
+      [
+       16,
+       0
+      ],
+      [
+       32,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 6,
+    "nt": 512,
+    "count": 72,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "kloop.py:48 ← kloop.py:47 ← kloop.py:197 ← kloop.py:251",
+     "kloop.py:48 ← kloop.py:47 ← kloop.py:197 ← kloop.py:282"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "kloop.py:131": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 608,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "kloop.py:131 ← kloop.py:244 ← tasks.py:315 ← kloop.py:29",
+     "kloop.py:131 ← kloop.py:280 ← kloop.py:313 ← kloop.py:310",
+     "kloop.py:131 ← kloop.py:280 ← kloop.py:317 ← tasks.py:315",
+     "kloop.py:131 ← kloop.py:244 ← tasks.py:315 ← kloop.py:23"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "kloop.py:134": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 440,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "kloop.py:134 ← kloop.py:244 ← tasks.py:315 ← kloop.py:29",
+     "kloop.py:134 ← kloop.py:280 ← kloop.py:313 ← kloop.py:310",
+     "kloop.py:134 ← kloop.py:280 ← kloop.py:317 ← tasks.py:315",
+     "kloop.py:134 ← kloop.py:244 ← tasks.py:315 ← kloop.py:23"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "kloop.py:188": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "affine",
+    "unit": 4,
+    "pitch": 5120,
+    "linear": {
+     "shape": [
+      8,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 512,
+    "count": 184,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "kloop.py:188 ← kloop.py:248 ← tasks.py:315 ← kloop.py:29",
+     "kloop.py:188 ← kloop.py:252 ← tasks.py:315 ← kloop.py:29",
+     "kloop.py:188 ← kloop.py:284 ← kloop.py:313 ← kloop.py:310",
+     "kloop.py:188 ← kloop.py:248 ← tasks.py:315 ← kloop.py:23"
+    ],
+    "conditional": true,
+    "other_waves": 6,
+    "wave_runtime": true
+   },
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "pitch": 2304,
+    "linear": {
+     "shape": [
+      8,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 2,
+    "nt": 512,
+    "count": 248,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "kloop.py:188 ← kloop.py:248 ← tasks.py:443 ← kloop.py:29",
+     "kloop.py:188 ← kloop.py:252 ← tasks.py:443 ← kloop.py:29",
+     "kloop.py:188 ← kloop.py:284 ← kloop.py:313 ← kloop.py:310",
+     "kloop.py:188 ← kloop.py:248 ← tasks.py:443 ← kloop.py:23"
+    ],
+    "conditional": true,
+    "other_waves": 6,
+    "wave_runtime": true
+   },
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "runtime",
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 512,
+    "count": 16,
+    "kernels": [
+     "main"
+    ],
+    "calls": [
+     "kloop.py:188 ← kloop.py:248 ← tasks.py:315 ← kloop.py:29",
+     "kloop.py:188 ← kloop.py:252 ← tasks.py:315 ← kloop.py:29",
+     "kloop.py:188 ← kloop.py:284 ← kloop.py:313 ← kloop.py:310",
+     "kloop.py:188 ← kloop.py:284 ← kloop.py:317 ← tasks.py:315"
+    ],
+    "conditional": true,
+    "other_waves": 3,
+    "wave_runtime": false
+   }
+  ],
+  "kloop.py:195": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       8
+      ],
+      [
+       4,
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       8,
+       0
+      ],
+      [
+       16,
+       0
+      ],
+      [
+       32,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 216,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "kloop.py:195 ← kloop.py:251 ← tasks.py:315 ← kloop.py:29",
+     "kloop.py:195 ← kloop.py:282 ← kloop.py:313 ← kloop.py:310",
+     "kloop.py:195 ← kloop.py:282 ← kloop.py:317 ← tasks.py:315",
+     "kloop.py:195 ← kloop.py:251 ← tasks.py:315 ← kloop.py:23"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "kloop.py:206": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       8
+      ],
+      [
+       4,
+       16
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 2640,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "kloop.py:206 ← kloop.py:275 ← kloop.py:313 ← kloop.py:310",
+     "kloop.py:206 ← kloop.py:294 ← kloop.py:313 ← kloop.py:310",
+     "kloop.py:206 ← kloop.py:275 ← kloop.py:317 ← tasks.py:315",
+     "kloop.py:206 ← kloop.py:294 ← kloop.py:317 ← tasks.py:315"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/down.py:91": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 4,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/down.py:91 ← large_m/tasks.py:182 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/down.py:97": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 8,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/down.py:97 ← large_m/tasks.py:182 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/down.py:179": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 8,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/down.py:179 ← large_m/tasks.py:182 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/down.py:181": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 8,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/down.py:181 ← large_m/tasks.py:182 ← hybrid.py:68 ← hybrid.py:67"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/down.py:187": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 512,
+    "count": 8,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/down.py:187 ← large_m/down.py:199 ← large_m/tasks.py:182 ← mega.py:531"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/down.py:188": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 512,
+    "count": 8,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/down.py:188 ← large_m/down.py:199 ← large_m/tasks.py:182 ← mega.py:531"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/down.py:231": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 8,
+    "status": "affine",
+    "unit": 4,
+    "pitch": 136,
+    "linear": {
+     "shape": [
+      128,
+      8
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ]
+     ],
+     "warp_bases": [
+      [
+       16,
+       0
+      ],
+      [
+       32,
+       0
+      ],
+      [
+       64,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 32,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/down.py:231 ← large_m/tasks.py:182 ← hybrid.py:68 ← hybrid.py:67"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/down.py:241": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "affine",
+    "unit": 4,
+    "pitch": 136,
+    "linear": {
+     "shape": [
+      128,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       16,
+       0
+      ],
+      [
+       32,
+       0
+      ],
+      [
+       64,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 64,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/down.py:241 ← large_m/tasks.py:182 ← hybrid.py:68 ← hybrid.py:67"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/gateup.py:120": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 4,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/gateup.py:120 ← large_m/tasks.py:147 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/gateup.py:121": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 8,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/gateup.py:121 ← large_m/tasks.py:147 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/gateup.py:259": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      4,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       2,
+       0
+      ]
+     ]
+    },
+    "lane_count": 16,
+    "waves": 8,
+    "nt": 512,
+    "count": 8,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/gateup.py:259 ← large_m/gateup.py:257 ← large_m/tasks.py:147 ← hybrid.py:59"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/gateup.py:264": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      4,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       0
+      ],
+      [
+       2,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 8,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/gateup.py:264 ← large_m/tasks.py:147 ← hybrid.py:59 ← hybrid.py:58"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/gateup.py:284": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      32,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       8
+      ],
+      [
+       4,
+       16
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       16,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 16,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/gateup.py:284 ← large_m/tasks.py:147 ← hybrid.py:59 ← hybrid.py:58"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/gateup.py:291": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       8
+      ],
+      [
+       4,
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       8,
+       0
+      ],
+      [
+       16,
+       0
+      ],
+      [
+       32,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 4,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/gateup.py:291 ← large_m/tasks.py:147 ← hybrid.py:59 ← hybrid.py:58"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/gateup.py:300": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      32,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       8,
+       0
+      ],
+      [
+       16,
+       0
+      ],
+      [
+       0,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/gateup.py:300 ← large_m/tasks.py:147 ← hybrid.py:59 ← hybrid.py:58"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/kloop.py:136": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      32,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       8
+      ],
+      [
+       4,
+       16
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       0
+      ],
+      [
+       16,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 64,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/kloop.py:136 ← large_m/kloop.py:307 ← large_m/kloop.py:376 ← large_m/kloop.py:374",
+     "large_m/kloop.py:136 ← large_m/kloop.py:307 ← large_m/kloop.py:377 ← large_m/kloop.py:374"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/kloop.py:140": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       8
+      ],
+      [
+       4,
+       16
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       16,
+       0
+      ],
+      [
+       32,
+       0
+      ],
+      [
+       0,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 32,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/kloop.py:140 ← large_m/kloop.py:195 ← large_m/kloop.py:303 ← large_m/kloop.py:376",
+     "large_m/kloop.py:140 ← large_m/kloop.py:195 ← large_m/kloop.py:303 ← large_m/kloop.py:377"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/kloop.py:143": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "data",
+    "nt": 512,
+    "count": 12,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/kloop.py:143 ← large_m/kloop.py:175 ← large_m/kloop.py:350 ← large_m/gateup.py:147",
+     "large_m/kloop.py:143 ← large_m/kloop.py:175 ← large_m/kloop.py:320 ← large_m/kloop.py:376",
+     "large_m/kloop.py:143 ← large_m/kloop.py:175 ← large_m/kloop.py:320 ← large_m/kloop.py:377"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "pitch": 2304,
+    "linear": {
+     "shape": [
+      8,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 12,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/kloop.py:143 ← large_m/kloop.py:175 ← large_m/kloop.py:350 ← large_m/down.py:134",
+     "large_m/kloop.py:143 ← large_m/kloop.py:175 ← large_m/kloop.py:320 ← large_m/kloop.py:376",
+     "large_m/kloop.py:143 ← large_m/kloop.py:175 ← large_m/kloop.py:320 ← large_m/kloop.py:377"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/kloop.py:155": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 512,
+    "count": 18,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/kloop.py:155 ← large_m/kloop.py:358 ← large_m/gateup.py:147 ← large_m/tasks.py:147",
+     "large_m/kloop.py:155 ← large_m/kloop.py:316 ← large_m/kloop.py:376 ← large_m/kloop.py:374",
+     "large_m/kloop.py:155 ← large_m/kloop.py:319 ← large_m/kloop.py:376 ← large_m/kloop.py:374",
+     "large_m/kloop.py:155 ← large_m/kloop.py:316 ← large_m/kloop.py:377 ← large_m/kloop.py:374"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 18,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/kloop.py:155 ← large_m/kloop.py:358 ← large_m/down.py:134 ← large_m/tasks.py:182",
+     "large_m/kloop.py:155 ← large_m/kloop.py:316 ← large_m/kloop.py:376 ← large_m/kloop.py:374",
+     "large_m/kloop.py:155 ← large_m/kloop.py:319 ← large_m/kloop.py:376 ← large_m/kloop.py:374",
+     "large_m/kloop.py:155 ← large_m/kloop.py:316 ← large_m/kloop.py:377 ← large_m/kloop.py:374"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/kloop.py:182": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       8
+      ],
+      [
+       4,
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       8,
+       0
+      ],
+      [
+       16,
+       0
+      ],
+      [
+       32,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 24,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/kloop.py:182 ← large_m/kloop.py:360 ← large_m/gateup.py:147 ← large_m/tasks.py:147",
+     "large_m/kloop.py:182 ← large_m/kloop.py:295 ← large_m/kloop.py:376 ← large_m/kloop.py:374",
+     "large_m/kloop.py:182 ← large_m/kloop.py:297 ← large_m/kloop.py:376 ← large_m/kloop.py:374",
+     "large_m/kloop.py:182 ← large_m/kloop.py:295 ← large_m/kloop.py:377 ← large_m/kloop.py:374"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/kloop.py:187": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       1,
+       4
+      ],
+      [
+       2,
+       8
+      ],
+      [
+       4,
+       16
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       16
+      ],
+      [
+       16,
+       0
+      ],
+      [
+       32,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 24,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/kloop.py:187 ← large_m/kloop.py:355 ← large_m/gateup.py:147 ← large_m/tasks.py:147",
+     "large_m/kloop.py:187 ← large_m/kloop.py:298 ← large_m/kloop.py:376 ← large_m/kloop.py:374",
+     "large_m/kloop.py:187 ← large_m/kloop.py:300 ← large_m/kloop.py:376 ← large_m/kloop.py:374",
+     "large_m/kloop.py:187 ← large_m/kloop.py:298 ← large_m/kloop.py:377 ← large_m/kloop.py:374"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/tasks.py:69": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 4,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/tasks.py:69 ← large_m/tasks.py:123 ← hybrid.py:59 ← mega.py:531",
+     "large_m/tasks.py:69 ← large_m/tasks.py:176 ← hybrid.py:68 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/tasks.py:103": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "affine",
+    "unit": 4,
+    "pitch": 160,
+    "linear": {
+     "shape": [
+      64,
+      4
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       16,
+       0
+      ],
+      [
+       32,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 5,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/tasks.py:103 ← large_m/tasks.py:145 ← large_m/tasks.py:144 ← hybrid.py:59"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/util.py:64": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 8,
+    "status": "linear",
+    "unit": 4,
+    "pitch": 81920,
+    "linear": {
+     "shape": [
+      4,
+      256
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       0,
+       32
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       64
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       128
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 12,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/util.py:64 ← large_m/kloop.py:146 ← large_m/kloop.py:178 ← large_m/kloop.py:353",
+     "large_m/util.py:64 ← large_m/kloop.py:146 ← large_m/kloop.py:178 ← large_m/kloop.py:322",
+     "large_m/util.py:64 ← large_m/kloop.py:146 ← large_m/kloop.py:178 ← large_m/kloop.py:324"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 8,
+    "status": "linear",
+    "unit": 4,
+    "pitch": 73728,
+    "linear": {
+     "shape": [
+      4,
+      256
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       0,
+       32
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       64
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       128
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 12,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/util.py:64 ← large_m/kloop.py:146 ← large_m/kloop.py:178 ← large_m/kloop.py:353",
+     "large_m/util.py:64 ← large_m/kloop.py:146 ← large_m/kloop.py:178 ← large_m/kloop.py:322",
+     "large_m/util.py:64 ← large_m/kloop.py:146 ← large_m/kloop.py:178 ← large_m/kloop.py:324"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/util.py:66": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "nonlinear",
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 20,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/util.py:66 ← large_m/kloop.py:146 ← large_m/kloop.py:178 ← large_m/kloop.py:353",
+     "large_m/util.py:66 ← large_m/kloop.py:146 ← large_m/kloop.py:178 ← large_m/kloop.py:322",
+     "large_m/util.py:66 ← large_m/kloop.py:146 ← large_m/kloop.py:178 ← large_m/kloop.py:324"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "large_m/util.py:90": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 32,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "large_m/util.py:90 ← large_m/gateup.py:177 ← large_m/tasks.py:147 ← mega.py:531",
+     "large_m/util.py:90 ← large_m/down.py:154 ← large_m/tasks.py:182 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "main.py:101": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 1,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 4,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "main.py:101 ← main.py:120 ← mega.py:511 ← mega.py:510",
+     "main.py:101 ← main.py:174 ← mega.py:513 ← mega.py:510",
+     "main.py:101 ← main.py:120 ← hybrid.py:61 ← hybrid.py:58",
+     "main.py:101 ← main.py:174 ← hybrid.py:70 ← hybrid.py:67"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "main.py:192": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 72,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "main.py:192 ← tasks.py:406 ← tasks.py:448 ← kloop.py:29",
+     "main.py:192 ← tasks.py:406 ← tasks.py:448 ← kloop.py:23"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "main.py:204": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 1,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      2
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       1
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 72,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "main.py:204 ← tasks.py:423 ← tasks.py:448 ← kloop.py:29",
+     "main.py:204 ← tasks.py:423 ← tasks.py:448 ← kloop.py:23"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "main.py:208": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 8,
+    "status": "data",
+    "nt": 512,
+    "count": 72,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "main.py:208 ← tasks.py:423 ← tasks.py:448 ← kloop.py:29",
+     "main.py:208 ← tasks.py:423 ← tasks.py:448 ← kloop.py:23"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "main.py:216": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       4,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       8,
+       0
+      ],
+      [
+       16,
+       0
+      ],
+      [
+       32,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 288,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "main.py:216 ← main.py:214 ← tasks.py:423 ← tasks.py:448"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "main.py:230": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 512,
+    "count": 288,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "main.py:230 ← main.py:214 ← tasks.py:423 ← tasks.py:448"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:122": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 96,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:122"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 32,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:122"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 21,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:122"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "pitch": 2304,
+    "linear": {
+     "shape": [
+      8,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 4,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:122"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:140": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "nonlinear",
+    "lane_count": 63,
+    "waves": 8,
+    "nt": 512,
+    "count": 3,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:140 ← mega.py:150",
+     "mega.py:140 ← mega.py:206 ← mega.py:205 ← mega.py:530",
+     "mega.py:140 ← mega.py:206 ← mega.py:205 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:154": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "main"
+    ],
+    "calls": [
+     "mega.py:154"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:210": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 512,
+    "count": 32,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:210 ← mega.py:205 ← mega.py:187 ← mega.py:538",
+     "mega.py:210 ← mega.py:205 ← mega.py:187 ← mega.py:542",
+     "mega.py:210 ← mega.py:205 ← mega.py:187 ← mega.py:530",
+     "mega.py:210 ← mega.py:205 ← mega.py:187 ← mega.py:534"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:232": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 512,
+    "count": 4,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:232 ← mega.py:187 ← mega.py:538",
+     "mega.py:232 ← mega.py:187 ← mega.py:542 ← mega.py:539",
+     "mega.py:232 ← mega.py:187 ← mega.py:530",
+     "mega.py:232 ← mega.py:187 ← mega.py:534 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:233": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 512,
+    "count": 4,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:233 ← mega.py:187 ← mega.py:538",
+     "mega.py:233 ← mega.py:187 ← mega.py:542 ← mega.py:539",
+     "mega.py:233 ← mega.py:187 ← mega.py:530",
+     "mega.py:233 ← mega.py:187 ← mega.py:534 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:235": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 512,
+    "count": 2,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:235 ← mega.py:187 ← mega.py:530",
+     "mega.py:235 ← mega.py:187 ← mega.py:534 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:236": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 512,
+    "count": 2,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:236 ← mega.py:187 ← mega.py:530",
+     "mega.py:236 ← mega.py:187 ← mega.py:534 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:239": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 4,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:239 ← mega.py:538",
+     "mega.py:239 ← mega.py:542 ← mega.py:539",
+     "mega.py:239 ← mega.py:530",
+     "mega.py:239 ← mega.py:534 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:240": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 4,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:240 ← mega.py:538",
+     "mega.py:240 ← mega.py:542 ← mega.py:539",
+     "mega.py:240 ← mega.py:530",
+     "mega.py:240 ← mega.py:534 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:242": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 2,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:242 ← mega.py:530",
+     "mega.py:242 ← mega.py:534 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:243": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 2,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:243 ← mega.py:530",
+     "mega.py:243 ← mega.py:534 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:266": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 10,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:266 ← mega.py:440 ← mega.py:439 ← mega.py:539",
+     "mega.py:266 ← mega.py:440 ← mega.py:439 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:267": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 10,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:267 ← mega.py:440 ← mega.py:439 ← mega.py:539",
+     "mega.py:267 ← mega.py:440 ← mega.py:439 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:311": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 512,
+    "count": 2,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:311 ← mega.py:310 ← mega.py:440 ← mega.py:439"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:318": [
+   {
+    "op": "atomic",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 4,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:318 ← mega.py:317 ← mega.py:321 ← mega.py:440",
+     "mega.py:318 ← mega.py:317 ← mega.py:324 ← mega.py:322"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:327": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 2,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:327 ← mega.py:322 ← mega.py:440 ← mega.py:539",
+     "mega.py:327 ← mega.py:322 ← mega.py:440 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:328": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 2,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:328 ← mega.py:322 ← mega.py:440 ← mega.py:539",
+     "mega.py:328 ← mega.py:322 ← mega.py:440 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:339": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 80,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:339 ← mega.py:322 ← mega.py:440 ← mega.py:439"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:346": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 16,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:346 ← mega.py:322 ← mega.py:440 ← mega.py:439"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:351": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 16,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:351 ← mega.py:322 ← mega.py:440 ← mega.py:539",
+     "mega.py:351 ← mega.py:322 ← mega.py:440 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:413": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 512,
+    "count": 2,
+    "kernels": [
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:413 ← mega.py:412 ← mega.py:322 ← mega.py:440"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:499": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "hybrid"
+    ],
+    "calls": [
+     "mega.py:499 ← mega.py:490 ← mega.py:439 ← mega.py:531"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mega.py:505": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "main"
+    ],
+    "calls": [
+     "mega.py:505 ← mega.py:490 ← mega.py:439 ← mega.py:539"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "mem.py:41": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "nonlinear",
+    "nt": 512,
+    "count": 266,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mem.py:41 ← mem.py:40 ← tasks.py:64 ← tasks.py:100",
+     "mem.py:41 ← mem.py:40 ← tasks.py:65 ← tasks.py:100",
+     "mem.py:41 ← mem.py:40 ← tasks.py:64 ← tasks.py:96",
+     "mem.py:41 ← mem.py:40 ← tasks.py:65 ← tasks.py:96"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 38,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "mem.py:41 ← mem.py:40 ← tasks.py:65 ← tasks.py:100",
+     "mem.py:41 ← mem.py:40 ← tasks.py:65 ← tasks.py:96"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:180": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:180"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:188": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 512,
+    "count": 2,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:188 ← small_m.py:187 ← small_m.py:633 ← small_m.py:619",
+     "small_m.py:188 ← small_m.py:187 ← small_m.py:541 ← small_m.py:642"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:191": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 2,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:191 ← small_m.py:633 ← small_m.py:619",
+     "small_m.py:191 ← small_m.py:541 ← small_m.py:642"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:200": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "nonlinear",
+    "nt": 512,
+    "count": 2,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:200 ← small_m.py:198 ← small_m.py:610",
+     "small_m.py:200 ← small_m.py:198 ← small_m.py:564 ← small_m.py:563"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:218": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "nonlinear",
+    "nt": 512,
+    "count": 2,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:218 ← small_m.py:216 ← small_m.py:198 ← small_m.py:610",
+     "small_m.py:218 ← small_m.py:216 ← small_m.py:198 ← small_m.py:564"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:232": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      512
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ],
+      [
+       256
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 10,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:232 ← small_m.py:288 ← small_m.py:284 ← small_m.py:517"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:277": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:277 ← small_m.py:517 ← small_m.py:515 ← small_m.py:609"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:278": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:278 ← small_m.py:517 ← small_m.py:515 ← small_m.py:609"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:286": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 6,
+    "waves": 8,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:286 ← small_m.py:284 ← small_m.py:517 ← small_m.py:515"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:287": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 6,
+    "waves": 8,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:287 ← small_m.py:284 ← small_m.py:517 ← small_m.py:515"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:299": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:299 ← small_m.py:298 ← small_m.py:284 ← small_m.py:517"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:313": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 30,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:313 ← small_m.py:308 ← small_m.py:284 ← small_m.py:517"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:316": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 40,
+    "waves": 8,
+    "nt": 512,
+    "count": 6,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:316 ← small_m.py:308 ← small_m.py:284 ← small_m.py:517"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:325": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 6,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:325 ← small_m.py:308 ← small_m.py:284 ← small_m.py:517"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:332": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 6,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:332 ← small_m.py:308 ← small_m.py:284 ← small_m.py:517"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:351": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      1024
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ],
+      [
+       256
+      ],
+      [
+       512
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:351 ← small_m.py:346 ← small_m.py:611"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "nonlinear",
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:351 ← small_m.py:346 ← small_m.py:611"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:362": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      2,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:362 ← small_m.py:361 ← small_m.py:346 ← small_m.py:611"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 1,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:362 ← small_m.py:361 ← small_m.py:346 ← small_m.py:611"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:363": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      2,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:363 ← small_m.py:361 ← small_m.py:346 ← small_m.py:611"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 1,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:363 ← small_m.py:361 ← small_m.py:346 ← small_m.py:611"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:365": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "inactive",
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:365 ← small_m.py:364 ← small_m.py:346 ← small_m.py:611"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:365 ← small_m.py:364 ← small_m.py:346 ← small_m.py:611"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:375": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 190,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:375 ← small_m.py:388 ← small_m.py:510 ← small_m.py:509",
+     "small_m.py:375 ← small_m.py:427 ← small_m.py:512 ← small_m.py:509"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:379": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 2,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:379 ← small_m.py:388 ← small_m.py:510 ← small_m.py:509",
+     "small_m.py:379 ← small_m.py:427 ← small_m.py:512 ← small_m.py:509"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:380": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 2,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:380 ← small_m.py:388 ← small_m.py:510 ← small_m.py:509",
+     "small_m.py:380 ← small_m.py:427 ← small_m.py:512 ← small_m.py:509"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:446": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "runtime",
+    "lane_count": 64,
+    "waves": 2,
+    "nt": 512,
+    "count": 3,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:446 ← tasks.py:439 ← kloop.py:246 ← tasks.py:443"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:451": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 2,
+    "nt": 512,
+    "count": 6,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:451 ← tasks.py:439 ← kloop.py:246 ← tasks.py:443"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:466": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 12,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:466 ← tasks.py:423 ← tasks.py:448 ← kloop.py:29",
+     "small_m.py:466 ← tasks.py:423 ← tasks.py:448 ← kloop.py:23"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:472": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 8,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      32,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       16,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 6,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:472 ← tasks.py:423 ← tasks.py:448 ← kloop.py:29",
+     "small_m.py:472 ← tasks.py:423 ← tasks.py:448 ← kloop.py:23"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:479": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 8,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [
+      [
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 6,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:479 ← tasks.py:423 ← tasks.py:448 ← kloop.py:29",
+     "small_m.py:479 ← tasks.py:423 ← tasks.py:448 ← kloop.py:23"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:525": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:525 ← small_m.py:523 ← small_m.py:522 ← small_m.py:515"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:526": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 8,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [
+      [
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 4,
+    "waves": 1,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:526 ← small_m.py:523 ← small_m.py:522 ← small_m.py:515"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:543": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      512,
+      1
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       16,
+       0
+      ],
+      [
+       32,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       64,
+       0
+      ],
+      [
+       128,
+       0
+      ],
+      [
+       256,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:543 ← small_m.py:542 ← small_m.py:541 ← small_m.py:642"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:545": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 8,
+    "waves": 1,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:545 ← small_m.py:544 ← small_m.py:541 ← small_m.py:642"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:546": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 8,
+    "waves": 1,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:546 ← small_m.py:544 ← small_m.py:541 ← small_m.py:642"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:548": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      1024
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ],
+      [
+       256
+      ],
+      [
+       512
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 1,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:548 ← small_m.py:547 ← small_m.py:541 ← small_m.py:642"
+    ],
+    "conditional": true,
+    "other_waves": 1,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:550": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:550 ← small_m.py:549 ← small_m.py:541 ← small_m.py:642"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:551": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:551 ← small_m.py:549 ← small_m.py:541 ← small_m.py:642"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:556": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:556 ← small_m.py:554 ← small_m.py:541 ← small_m.py:642"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:557": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 8,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [
+      [
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 4,
+    "waves": 1,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:557 ← small_m.py:554 ← small_m.py:541 ← small_m.py:642"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:576": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 12,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:576 ← small_m.py:569 ← small_m.py:563 ← small_m.py:643"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:581": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      2048
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ],
+     "warp_bases": [
+      [
+       256
+      ],
+      [
+       512
+      ],
+      [
+       1024
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 12,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:581 ← small_m.py:569 ← small_m.py:563 ← small_m.py:643"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:592": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      2048
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ],
+     "warp_bases": [
+      [
+       256
+      ],
+      [
+       512
+      ],
+      [
+       1024
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:592 ← small_m.py:569 ← small_m.py:563 ← small_m.py:643"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:598": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      512
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ],
+     "warp_bases": [
+      [
+       256
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 2,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:598 ← small_m.py:569 ← small_m.py:563 ← small_m.py:643"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:608": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 8,
+    "waves": 1,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:608 ← small_m.py:607"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 8,
+    "waves": 1,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:608 ← small_m.py:607"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:612": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:612"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "small_m.py:630": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "inactive",
+    "nt": 512,
+    "count": 1,
+    "kernels": [
+     "small_m"
+    ],
+    "calls": [
+     "small_m.py:630 ← small_m.py:629 ← small_m.py:627 ← small_m.py:619"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "tasks.py:90": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 3,
+    "nt": 512,
+    "count": 152,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "tasks.py:90 ← tasks.py:313 ← kloop.py:246 ← tasks.py:315",
+     "tasks.py:90 ← tasks.py:441 ← kloop.py:246 ← tasks.py:443"
+    ],
+    "conditional": true,
+    "other_waves": 7,
+    "wave_runtime": true
+   }
+  ],
+  "tasks.py:91": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "nonlinear",
+    "nt": 512,
+    "count": 152,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "tasks.py:91 ← tasks.py:313 ← kloop.py:246 ← tasks.py:315",
+     "tasks.py:91 ← tasks.py:441 ← kloop.py:246 ← tasks.py:443"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "tasks.py:195": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 24,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "tasks.py:195 ← small_m.py:402 ← small_m.py:510 ← small_m.py:509",
+     "tasks.py:195 ← main.py:144 ← mega.py:511 ← mega.py:510",
+     "tasks.py:195 ← main.py:144 ← hybrid.py:61 ← hybrid.py:58"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "tasks.py:223": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 1176,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "tasks.py:223 ← tasks.py:113 ← kloop.py:296 ← kloop.py:313",
+     "tasks.py:223 ← tasks.py:113 ← kloop.py:296 ← kloop.py:317"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "tasks.py:240": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 75,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "tasks.py:240 ← tasks.py:318 ← kloop.py:29 ← kloop.py:28",
+     "tasks.py:240 ← tasks.py:318 ← kloop.py:23 ← kloop.py:31"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "tasks.py:260": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      4,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 75,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "tasks.py:260 ← tasks.py:318 ← kloop.py:29 ← kloop.py:28",
+     "tasks.py:260 ← tasks.py:318 ← kloop.py:23 ← kloop.py:31"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "tasks.py:270": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 32,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      4,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 75,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "tasks.py:270 ← tasks.py:318 ← kloop.py:29 ← kloop.py:28",
+     "tasks.py:270 ← tasks.py:318 ← kloop.py:23 ← kloop.py:31"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "tasks.py:290": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "affine",
+    "unit": 4,
+    "pitch": 2304,
+    "linear": {
+     "shape": [
+      16,
+      4
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 75,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "tasks.py:290 ← tasks.py:318 ← kloop.py:29 ← kloop.py:28",
+     "tasks.py:290 ← tasks.py:318 ← kloop.py:23 ← kloop.py:31"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "tasks.py:297": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "nonlinear",
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 75,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "tasks.py:297 ← tasks.py:318 ← kloop.py:29 ← kloop.py:28",
+     "tasks.py:297 ← tasks.py:318 ← kloop.py:23 ← kloop.py:31"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "tasks.py:361": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 6,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "tasks.py:361 ← small_m.py:486 ← small_m.py:512 ← small_m.py:509",
+     "tasks.py:361 ← main.py:237 ← mega.py:513 ← mega.py:510",
+     "tasks.py:361 ← main.py:237 ← hybrid.py:70 ← hybrid.py:67"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "tasks.py:385": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 807,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "tasks.py:385 ← tasks.py:392 ← tasks.py:113 ← kloop.py:296",
+     "tasks.py:385 ← tasks.py:407 ← tasks.py:448 ← kloop.py:29",
+     "tasks.py:385 ← tasks.py:407 ← tasks.py:448 ← kloop.py:23"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "tasks.py:419": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 2,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      64,
+      128
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       16,
+       0
+      ],
+      [
+       32,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       64
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ]
+     ]
+    },
+    "lane_count": 64,
+    "waves": 8,
+    "nt": 512,
+    "count": 600,
+    "kernels": [
+     "small_m",
+     "main",
+     "hybrid"
+    ],
+    "calls": [
+     "tasks.py:419 ← tasks.py:448 ← kloop.py:29 ← kloop.py:28",
+     "tasks.py:419 ← tasks.py:448 ← kloop.py:23 ← kloop.py:31"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ]
+ },
+ "access_kernels": [
+  "small_m",
+  "quant",
+  "prep",
+  "prep_hybrid",
+  "plan",
+  "plan_hybrid",
+  "finish",
+  "main",
+  "hybrid"
+ ]
+}

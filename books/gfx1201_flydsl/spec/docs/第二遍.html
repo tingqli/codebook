@@ -1,0 +1,1 @@
+<p>所有 lane 读同一个尺度，x / scale 夹到 ±448，每 4 个值两次 v_cvt_pk_fp8_f32 拼成一个 dword 写出；VEC = 2 时与 lane xor 1 拼起来，由偶数 lane 写。</p>

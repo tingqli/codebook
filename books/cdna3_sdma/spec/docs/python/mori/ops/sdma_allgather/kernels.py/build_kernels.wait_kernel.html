@@ -1,0 +1,11 @@
+<pre class="algo" title="wait_kernel：线程 $j$ 等对端 $j$ 的块">\State $\v{ep} \gets \mathit{Epoch}[1] + 1$
+\State $\v{Lim} \gets \mathit{spin\_limit} \cdot (1 - \v{Flt})$
+\ForPar{thread $j &lt; \v{Pw}$, $j \ne \v{rk}$}
+\State $v \gets$ \Call{Spin}{$\v{sgs}[j \cdot n + \v{qa}]$ 的低 32 位, $\v{ep}, \v{Lim}$}
+\If{$v - \v{ep} &lt; 0$} \Comment{带回绕的有符号比较：没等到}
+\State $\v{Flt} \gets 1$
+\State $\v{Rdy}[j] \gets \v{ep}$ \Comment{放行我被引擎扣住、发往 j 的 put}
+\EndIf
+\State \Call{QuietQueue}{$j, \v{qa}$} \Comment{我发往 j 的拷贝也执行完}
+\EndFor
+\State \Call{BlockSync}{}；线程 0 写回 $\mathit{Epoch}[1] \gets \v{ep}$</pre><p>两件事都要等：别人写给我的（信号槽追上 e），我写给别人的（quiet_queue）。后者不能省——下一次 start 会重写我的块，而我上一轮的 put 可能还在读它。</p><p>轮询用 <code>_load_u32_system</code>（系统域 monotonic 读）只取计数的低 32 位，和 epoch 都按 u32 回绕比较。超时（约 120 ns 一次，默认上限约 4 分钟）后置 FAULT，并把本机的 Rdy[j] 写成 e：我发往 j 的 put 若正被引擎的 POLL 扣着，这一写就放行它，否则它会永远堵住队列 q——之后的 quiet_queue 也就等不完。</p>

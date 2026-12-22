@@ -1,0 +1,1 @@
+<p>TP2 推送的“发送”。一条 <code>st.relaxed.sys.global.v4.u32</code> 把一行 16 B（两个数据字、两份 epoch）写进对端的接收区，经 BAR1 映射变成发往对端的 posted 写。<code>.relaxed.sys</code> 使它成为对其他卡也有定义的协议访存，但不带 release：接收方判断就绪靠的是同一行里的 epoch，不靠写的先后次序，所以这里不需要 fence。约束里的 <code>~{memory}</code> 防止编译器把它与前后的访存重排或合并。</p><p>每 16 B 输入要写两行：线路上一半字节是 epoch。这就是“省掉屏障”的代价，换来的是接收方在第一笔数据到达时就能开始求和。</p>

@@ -1,0 +1,1 @@
+<p>每个操作数一个 TDM atom，全局视图覆盖整段 K，issue(s, kt) 只换 K tile 号和 LDS 级：wave 0 拷 A，wave 1 拷 B，wave 2 / 3 拷两路 scale（atom 的 num_warps = 1，只有 owner wave 真的发）。cluster 时 atom 写上 <a class="line-jump" data-jump="gemm_a8w8_gfx1250.py::launch_gemm_a8w8.kernel_gemm_a8w8._tdm1">workgroup_mask</a>：A 由同一 M 行的 WG 共享，B 由同一 N 列的 WG 共享。</p>

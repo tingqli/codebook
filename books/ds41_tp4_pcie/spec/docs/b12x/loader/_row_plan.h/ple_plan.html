@@ -1,0 +1,1 @@
+<p>区间外的行在这里直接清零；区间内的每行按平面（权重 / 标度）算出文件偏移、按 4 KiB 边界切片；<a class="line-jump" data-jump="b12x/loader/_row_plan.h::ple_sort"><code>ple_sort</code></a> 原地堆排序（避免 libc qsort 每次分配合并缓冲）；然后把同一文件里同一块或相邻块、且距首块不到 64 KiB 的片段合成一个 4 KiB 对齐的读任务。<code>unique_blocks</code> 与 <code>coalesced_reads</code> 统计去重与合并的效果。</p>

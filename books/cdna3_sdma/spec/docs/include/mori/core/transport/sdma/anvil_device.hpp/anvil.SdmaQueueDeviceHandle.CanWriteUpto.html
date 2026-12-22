@@ -1,0 +1,5 @@
+<pre class="algo" title="\Call{CanWrite}{$\v{u}$}：写到 u 会不会追上引擎">\Input{想写到的下标 $\v{u}$}
+\Output{$\v{u} - \v{rq} &lt; \v{S}$ 是否成立（保守）}
+\If{$\v{u} - \v{rh} &lt; \v{S}$} \Return true \Comment{按缓存的 rptr 已经放得下}
+\State $\v{rh} \gets \v{rq}$ \Comment{系统域读主机内存里的 rptr：只在看似满时付这次 PCIe 读}
+\Return $\v{u} - \v{rh} &lt; \v{S}$ \Comment{严格小于：留一个空位，满与空才可区分}</pre><p>注释说明它与 cco.hpp 的同名函数一致：满的一圈读起来和空一样，所以总留一个空位。</p>

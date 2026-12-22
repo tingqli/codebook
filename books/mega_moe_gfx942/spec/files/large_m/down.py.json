@@ -1,0 +1,91 @@
+{
+ "mod_doc": "large_M 的 Down 任务：256 排序行 `a2` × 256 隐藏列，每行乘以路由权重后通过 `global_atomic_pk_add_bf16` 累加到源卡 `out [Tcap, H]`；每个 wave 通过 LDS 转置结果，使每次原子写覆盖连续 2 行 × 128 字节。",
+ "func_docs": {
+  "down_task_emitter": {
+   "summary": "构建单个 Down 任务发射器 → `SimpleNamespace(n_tiles, emit)`；`emit(...)` 执行起始于 `row0` 的 256 行块的第 `n_tile` 个 N tile。`pOut` 为各卡输出基址表；sorted ID 在 `remote_token_shift` 以上位保存源卡 rank；`wide=True` 时 `pA (a2)` 按块用 64-bit 基址访问。",
+   "params": {
+    "hidden_dim": [
+     "int",
+     "H：Down 的输出列数"
+    ],
+    "remote_token_shift": [
+     "int",
+     "排序 id 中 token 的位数，其上是源 rank"
+    ]
+   },
+   "ret": ""
+  },
+  "down_task_emitter.emit_task": {
+   "summary": "执行单个 256×256 Down tile：构造 A/B/scale 描述符 → 调用 large_m.k_loop → 乘通道因子与路由权重 → 经 LDS 转置发射 BF16x2 原子 Combine。",
+   "params": {
+    "pOut": [
+     "fx.Pointer",
+     "各卡输出基址表 pOutTable"
+    ],
+    "pSortedWeights": [
+     "fx.Pointer",
+     "排序行路由权重指针 (pRecvW)"
+    ]
+   },
+   "ret": "None"
+  },
+  "down_task_emitter.emit_task.weighted_words": {
+   "summary": "计算路由权重乘以本 lane 的 4 个输出列（行 `lane % 16`）并打包为 BF16x2。",
+   "params": {
+    "weight": [
+     "fx.Float32",
+     "该行的路由权重"
+    ]
+   },
+   "ret": ""
+  },
+  "down_task_emitter.emit_task.table_base": {
+   "summary": "从 pOutTable 中加载指定 rank 的 64-bit 输出基址（高 32 位与低 32 位拼接）。",
+   "params": {
+    "table_rsrc": [
+     "BufferRsrc",
+     "out peer 表的描述符"
+    ],
+    "rank_offset": [
+     "fx.Int32",
+     "rank·8 字节偏移（无效行越界读 0）"
+    ]
+   },
+   "ret": "fx.Uint64"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 45,
+   "needle": "def down_task_emitter(",
+   "title": "256×256 Down + LDS 转置 BF16 原子 Combine",
+   "body": "K-loop 结束后乘以通道因子和路由权重，用 <code>pack_bf16x2_rne</code>（最近偶数舍入）写入 LDS 转置区，再按 2 行 × 128B 连续发射 <code>global_atomic_pk_add_bf16</code>（<code>agent</code> scope）回传到源卡 <code>out</code>。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    179,
+    205
+   ],
+   "title": "回传地址：排序 id → (rank, token) → 64 位行地址",
+   "html": "<p>epilogue 要用的行 id 与路由权重在这里重新 load（与 drain 重叠）。每个 M slice 的行：<code>token &gt;&gt; remote_token_shift</code> 是源 rank，从 out 的 peer 表读它的 64 位基址\n（无效行读越界得 0），加上 <code>(token &amp; mask)·H·2</code>。lo/hi 分存，后面用 shuffle 广播给负责该行的 lane；<code>token_offsets</code> 为 -1 的行不发原子。</p>"
+  },
+  {
+   "lines": [
+    213,
+    271
+   ],
+   "title": "LDS 转置 + 8 个 BF16x2 原子",
+   "html": "<p>先 <code>vmcnt(0)</code> 退休所有 load（LLVM 不把 asm 原子计入 vmcnt）。每个 M slice：8 次原子，第 i 次覆盖 slice 的第 2i 行（lane 0-31）与 2i+1 行（lane 32-63）；\n地址用 <code>shuffle_idx</code> 从持有该行的 lane 取。每个 64 列组：lane 把 4 个列的 <code>BF16x2</code> 写进 wave 私有的转置区（行距 34 dword 无冲突），8 次 LDS 读经一个\n不透明 asm 一起取出（一次等待，且 LLVM 不能把读沉进原子的分支），然后 <code>global_atomic_pk_add_bf16 … off</code>（agent scope，out 在 uncached 的 MORI 堆）。</p>"
+  }
+ ],
+ "vars": {
+  "lds": [
+   "fx.StructPtr (LDS)",
+   "64 KiB",
+   "Large_M 共享内存：K-loop 阶段存 A+B，Epilogue 复用为 2 行×128B BF16 转置写回区。",
+   "lds_large"
+  ]
+ }
+}

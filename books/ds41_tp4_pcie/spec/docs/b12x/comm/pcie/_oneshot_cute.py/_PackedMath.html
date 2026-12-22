@@ -1,0 +1,1 @@
+<p>一个 pack = 16 B = 8 个 BF16 / FP16 或 4 个 FP32，用 <code>ld.global.v4.u32</code> 一次读进 4 个 32 位字。BF16/FP16 拆成 FP32 后累加，写出时 round-to-nearest 打包回去。远端 load 也是这一条：16 B 正好是一次向量访存。</p>

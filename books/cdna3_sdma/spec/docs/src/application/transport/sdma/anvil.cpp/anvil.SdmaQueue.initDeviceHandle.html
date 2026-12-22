@@ -1,0 +1,1 @@
+<p>cachedWptr 与 committedWptr 用未缓存的设备内存，初值取当前 wptr（新队列为 0）；cachedHwReadIndex 取当前 rptr。句柄本身经 hipMemcpy 拷进 hipMalloc 的设备内存（源码的 TODO：句柄也该用未缓存内存）。</p>

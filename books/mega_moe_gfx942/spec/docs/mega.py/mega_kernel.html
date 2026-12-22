@@ -1,0 +1,172 @@
+<p><code>mega_kernel</code> 是 main 与 hybrid 共用的持久化调度大核（512 线程 / WG，约每 CU 一个 WG）：WG 从 8 条 per-XCD 队列领 ticket，ticket 决定任务——
+先是 Producer（P2P 发本卡路由），然后是 GEMM1(pair u) 与 GEMM2(pair u − LAG) 交替的单元。</p>
+<div class="diagram-box">
+      <svg class="diagram" viewBox="0 0 850 250" width="850" height="250">
+        <text x="18" y="22" font-size="13" font-weight="700" fill="currentColor">单个 XCD 队列内的 Ticket 编排（queue_producers = 2, pair = 2, LAG = 2）</text>
+        <rect x="18" y="38" width="118" height="58" rx="6" fill="#f85149" fill-opacity="0.16" stroke="#f85149" stroke-width="1.5"/>
+        <text x="77" y="60" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">Tickets 0..1</text>
+        <text x="77" y="78" text-anchor="middle" font-size="10.5" fill="#59636e">Producer (P2P发数据)</text>
+        <rect x="148" y="38" width="165" height="58" rx="6" fill="#1f6feb" fill-opacity="0.16" stroke="#1f6feb" stroke-width="1.5"/>
+        <text x="230" y="60" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">Head (前 LAG=2 组)</text>
+        <text x="230" y="78" text-anchor="middle" font-size="10.5" fill="#59636e">GEMM1(pair 0), GEMM1(pair 1)</text>
+        <rect x="325" y="38" width="335" height="58" rx="6" fill="#2da44e" fill-opacity="0.16" stroke="#2da44e" stroke-width="1.5"/>
+        <text x="492" y="60" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">Mid 稳态流水：GEMM1(u) 紧接 GEMM2(u - 2)</text>
+        <text x="492" y="78" text-anchor="middle" font-size="10.5" fill="#59636e">G1(2)→G2(0)→G1(3)→G2(1)→ ... (边算边回传)</text>
+        <rect x="672" y="38" width="160" height="58" rx="6" fill="#a371f7" fill-opacity="0.16" stroke="#a371f7" stroke-width="1.5"/>
+        <text x="752" y="60" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">Tail (最后 2 组)</text>
+        <text x="752" y="78" text-anchor="middle" font-size="10.5" fill="#59636e">GEMM2(G-2), GEMM2(G-1)</text>
+
+        <text x="18" y="130" font-size="12.5" font-weight="700" fill="currentColor">组内 Pair 交错 (pair = 2)：相邻两块 block 交替执行同一 W tile，最大化 L2 权重命中</text>
+        <rect x="18" y="142" width="110" height="36" rx="5" fill="#58a6ff" fill-opacity="0.18" stroke="#58a6ff"/>
+        <text x="73" y="164" text-anchor="middle" font-family="monospace" font-size="11" fill="currentColor">blk 0 · tile 0</text>
+        <rect x="134" y="142" width="110" height="36" rx="5" fill="#2da44e" fill-opacity="0.18" stroke="#2da44e"/>
+        <text x="189" y="164" text-anchor="middle" font-family="monospace" font-size="11" fill="currentColor">blk 1 · tile 0</text>
+        <rect x="250" y="142" width="110" height="36" rx="5" fill="#58a6ff" fill-opacity="0.18" stroke="#58a6ff"/>
+        <text x="305" y="164" text-anchor="middle" font-family="monospace" font-size="11" fill="currentColor">blk 0 · tile 1</text>
+        <rect x="366" y="142" width="110" height="36" rx="5" fill="#2da44e" fill-opacity="0.18" stroke="#2da44e"/>
+        <text x="421" y="164" text-anchor="middle" font-family="monospace" font-size="11" fill="currentColor">blk 1 · tile 1</text>
+
+        <rect x="18" y="194" width="814" height="44" rx="6" fill="#2da44e" fill-opacity="0.09" stroke="#2da44e" stroke-dasharray="4,3"/>
+        <text x="32" y="213" font-size="12" font-weight="700" fill="#2da44e">✓ 无死锁保证（无需全卡 Co-residency）：</text>
+        <text x="32" y="230" font-size="11.5" fill="currentColor">1) take_ticket 永远优先派发任意队列未领完的 Producer；2) Producer 永不等待；3) GEMM1 只等 Producer；4) GEMM2 只等更低 ticket 的 GEMM1。</text>
+      </svg>
+      <div class="diagram-caption">图 4-1：Persistent Mega Kernel 的队列编排、Pair 交错与无死锁依赖链</div>
+    </div>
+<h4>为什么 8 条 per-XCD 队列</h4>
+<p>MI300X 有 8 个 XCD，各有独立 L2。WG 优先领本 XCD 的队列（<a class="line-jump" data-jump="atomic.py::_home_queue">_home_queue</a>），同一 block 的 GEMM1 → GEMM2 在同一 XCD 上，a2 与 W 都命中这个 L2；
+自己的队列空了再去别的队列。MI308X 只有 4 个 XCD，用奇偶轮的 WG 分别服务每个 XCD 的两条队列。</p>
+<h4>任务循环与无死锁（不需要整卡常驻）</h4>
+<pre class="algo" title="\code{mega_kernel}：每个 WG 的持久任务循环">\Input{8 条队列，每条：$\v{mk.Pq}$ 张 Producer 票，然后是各组（2 个 block）的 GEMM1 / GEMM2 任务}
+\State $\v{mk.q}, \v{mk.tau} \gets$ \Call{TakeTicket}{} \Comment{Producer 绝对优先；本 XCD 的队列优先}
+\While{$\v{mk.tau} \ge 0$}
+\State \Call{Rebind}{}
+\If{$\v{mk.tau} &lt; \v{mk.Pq}$}
+\State \Call{SendRoutes}{$\v{mk.Pq} \v{mk.q} + \v{mk.tau}$}；$\v{mk.tp} \gets -1$ \Comment{从不等待：只读本地、写穿远端，再原子加对端 ARRIVED}
+\Else
+\State $\v{mk.tau} - \v{mk.Pq}$ → (组 $u$，tile，GEMM1 / GEMM2) \Comment{先 $\v{mk.lag}$ 组 GEMM1，再 GEMM1$(u)$ 与 GEMM2$(u - \v{mk.lag})$ 交替，最后补齐 GEMM2}
+\State block $\gets$ 队列首 block + 组内序号；expert $\gets \v{ep.eid}[\text{block}]$（hybrid：查任务表） \Comment{组内 2 个 block 的任务逐 tile 交错：几乎同时读同一个 W tile}
+\If{GEMM1}
+\State $\v{mk.tp} \gets$ \Call{Gemm1}{block, tile, expert} \Comment{只等 Producer（ARRIVED）}
+\Else
+\State $\v{mk.tp} \gets$ \Call{Gemm2}{block, tile, expert} \Comment{只等本队列 ticket 更小的 GEMM1（done）}
+\EndIf
+\EndIf
+\State $\v{mk.q}, \v{mk.tau} \gets$ \Call{TakeTicket}{$\v{mk.tp}$} \Comment{prefetch：票在 epilogue 里已领，原子延迟藏在写回之下}
+\EndWhile</pre>
+<p>依赖只有一个方向：Producer 不等任何人，GEMM1 只等 Producer，GEMM2 只等同一队列里 ticket 更小的 GEMM1；而 <a class="line-jump" data-jump="mega.py::mega_kernel.mega_kernel.take_ticket">take_ticket</a> 只要还有 Producer 票就先发 Producer。所以即使只有少量 WG 上卡，任务也能按 ticket 顺序排干。</p>
+<div class="diagram-box">
+  <svg class="diagram" viewBox="0 0 860 405" width="860" height="405">
+    <defs>
+      <marker id="ts-r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#f85149"/></marker>
+      <marker id="ts-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#1f6feb"/></marker>
+      <marker id="ts-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#2da44e"/></marker>
+      <marker id="ts-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/></marker>
+    </defs>
+
+    <text x="16" y="20" font-size="13" font-weight="700" fill="currentColor">单 XCD (Queue q) 内多 Workgroup 持久化 Task 调度时序图（时间 →）</text>
+    <!-- Time axis -->
+    <line x1="86" y1="34" x2="842" y2="34" stroke="#8b949e" stroke-width="1.2"/>
+    <text x="155" y="30" text-anchor="middle" font-size="10" font-weight="700" fill="#f85149">① Producer 优先</text>
+    <text x="330" y="30" text-anchor="middle" font-size="10" font-weight="700" fill="#1f6feb">② Head (LAG=2 组 G1)</text>
+    <text x="565" y="30" text-anchor="middle" font-size="10" font-weight="700" fill="#2da44e">③ Mid 稳态: G1(u) + G2(u-2) + 预取</text>
+    <text x="775" y="30" text-anchor="middle" font-size="10" font-weight="700" fill="#a371f7">④ Tail + 窃取/退出</text>
+
+    <!-- WG rows -->
+    <text x="14" y="70" font-family="monospace" font-size="11" font-weight="700" fill="currentColor">WG 0</text>
+    <text x="14" y="84" font-size="9.5" fill="#59636e">(XCD q)</text>
+    <rect x="86" y="48" width="160" height="42" rx="5" fill="#f85149" fill-opacity="0.22" stroke="#f85149"/>
+    <text x="166" y="66" text-anchor="middle" font-size="10.5" font-weight="700" fill="currentColor">Ticket 0: Producer</text>
+    <text x="166" y="81" text-anchor="middle" font-size="9.5" fill="#59636e">按 send_key 发路由 → ARRIVED++</text>
+
+    <rect x="254" y="48" width="166" height="42" rx="5" fill="#1f6feb" fill-opacity="0.20" stroke="#1f6feb"/>
+    <text x="337" y="66" text-anchor="middle" font-size="10.5" font-weight="700" fill="currentColor">G1(pair 1, blk2·t0)</text>
+    <text x="337" y="81" text-anchor="middle" font-size="9.5" fill="#59636e">等 ARRIVED[2] → 写a2 → done++</text>
+
+    <rect x="428" y="48" width="174" height="42" rx="5" fill="#2da44e" fill-opacity="0.22" stroke="#2da44e"/>
+    <text x="515" y="66" text-anchor="middle" font-size="10.5" font-weight="700" fill="currentColor">G2(pair 0, blk0·t0)</text>
+    <text x="515" y="81" text-anchor="middle" font-size="9.5" fill="#59636e">等 done[0]==NG → BF16原子加</text>
+    <!-- Prefetch badge -->
+    <rect x="556" y="42" width="46" height="14" rx="3" fill="#d97706"/>
+    <text x="579" y="52" text-anchor="middle" font-size="8.5" font-weight="700" fill="#fff">预取Tkt</text>
+
+    <rect x="610" y="48" width="132" height="42" rx="5" fill="#1f6feb" fill-opacity="0.20" stroke="#1f6feb"/>
+    <text x="676" y="66" text-anchor="middle" font-size="10.5" font-weight="700" fill="currentColor">G1(pair 3, ...)</text>
+    <text x="676" y="81" text-anchor="middle" font-size="9.5" fill="#59636e">零等待接续预取票</text>
+
+    <rect x="750" y="48" width="92" height="42" rx="5" fill="#a371f7" fill-opacity="0.20" stroke="#a371f7"/>
+    <text x="796" y="66" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor">偷 XCD q+1</text>
+    <text x="796" y="81" text-anchor="middle" font-size="9.2" fill="#59636e">home 空→窃取</text>
+
+    <!-- WG 1 -->
+    <text x="14" y="130" font-family="monospace" font-size="11" font-weight="700" fill="currentColor">WG 1</text>
+    <text x="14" y="144" font-size="9.5" fill="#59636e">(XCD q)</text>
+    <rect x="86" y="108" width="142" height="42" rx="5" fill="#f85149" fill-opacity="0.22" stroke="#f85149"/>
+    <text x="157" y="126" text-anchor="middle" font-size="10.5" font-weight="700" fill="currentColor">Ticket 1: Producer</text>
+    <text x="157" y="141" text-anchor="middle" font-size="9.5" fill="#59636e">并发领 CHUNK=8 发送</text>
+
+    <rect x="236" y="108" width="176" height="42" rx="5" fill="#1f6feb" fill-opacity="0.20" stroke="#1f6feb"/>
+    <text x="324" y="126" text-anchor="middle" font-size="10.5" font-weight="700" fill="currentColor">G1(pair 1, blk3·t0)</text>
+    <text x="324" y="141" text-anchor="middle" font-size="9.5" fill="#59636e">★ 同W tile与WG0命中L2!</text>
+
+    <rect x="420" y="108" width="174" height="42" rx="5" fill="#2da44e" fill-opacity="0.22" stroke="#2da44e"/>
+    <text x="507" y="126" text-anchor="middle" font-size="10.5" font-weight="700" fill="currentColor">G2(pair 0, blk1·t0)</text>
+    <text x="507" y="141" text-anchor="middle" font-size="9.5" fill="#59636e">同W2 tile命中L2 → Combine</text>
+
+    <rect x="602" y="108" width="140" height="42" rx="5" fill="#2da44e" fill-opacity="0.22" stroke="#2da44e"/>
+    <text x="672" y="126" text-anchor="middle" font-size="10.5" font-weight="700" fill="currentColor">G2(pair G-1) Tail</text>
+    <text x="672" y="141" text-anchor="middle" font-size="9.5" fill="#59636e">收尾回传</text>
+
+    <rect x="750" y="108" width="92" height="42" rx="5" fill="#8b949e" fill-opacity="0.16" stroke="#8b949e" stroke-dasharray="3,2"/>
+    <text x="796" y="126" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor">open_mask=0</text>
+    <text x="796" y="141" text-anchor="middle" font-size="9.2" fill="#59636e">无原子直接退出</text>
+
+    <!-- WG 2 -->
+    <text x="14" y="190" font-family="monospace" font-size="11" font-weight="700" fill="currentColor">WG 2</text>
+    <text x="14" y="204" font-size="9.5" fill="#59636e">(XCD q)</text>
+    <rect x="86" y="168" width="60" height="42" rx="5" fill="#d97706" fill-opacity="0.14" stroke="#d97706" stroke-dasharray="3,2"/>
+    <text x="116" y="187" text-anchor="middle" font-size="9.5" font-weight="700" fill="#d97706">spin</text>
+    <text x="116" y="201" text-anchor="middle" font-size="8.8" fill="#59636e">ARRIVED</text>
+
+    <rect x="150" y="168" width="176" height="42" rx="5" fill="#1f6feb" fill-opacity="0.24" stroke="#1f6feb" stroke-width="1.5"/>
+    <text x="238" y="186" text-anchor="middle" font-size="10.5" font-weight="700" fill="currentColor">Ticket 2: G1(pair 0, blk0·t0)</text>
+    <text x="238" y="201" text-anchor="middle" font-size="9.5" fill="#59636e">首批到达立刻点火 → done[0]++</text>
+
+    <rect x="334" y="168" width="174" height="42" rx="5" fill="#1f6feb" fill-opacity="0.20" stroke="#1f6feb"/>
+    <text x="421" y="186" text-anchor="middle" font-size="10.5" font-weight="700" fill="currentColor">G1(pair 2, blk4·t0)</text>
+    <text x="421" y="201" text-anchor="middle" font-size="9.5" fill="#59636e">Mid 段: G1 与 G2 并发</text>
+
+    <rect x="516" y="168" width="166" height="42" rx="5" fill="#2da44e" fill-opacity="0.22" stroke="#2da44e"/>
+    <text x="599" y="186" text-anchor="middle" font-size="10.5" font-weight="700" fill="currentColor">G2(pair 1, blk2·t0)</text>
+    <text x="599" y="201" text-anchor="middle" font-size="9.5" fill="#59636e">等 done[2]==NG → Combine</text>
+
+    <!-- Dependency arrows -->
+    <path d="M 122 90 L 116 168" stroke="#f85149" stroke-width="1.4" stroke-dasharray="3,2" marker-end="url(#ts-r)"/>
+    <path d="M 290 168 C 350 156, 420 156, 465 90" stroke="#2da44e" stroke-width="1.4" fill="none" stroke-dasharray="3,2" marker-end="url(#ts-g)"/>
+
+    <!-- Bottom box: Hybrid task_list & Ticket math -->
+    <rect x="16" y="232" width="828" height="158" rx="8" fill="#161b22" fill-opacity="0.06" stroke="#8b949e"/>
+    <text x="30" y="253" font-size="12" font-weight="700" fill="currentColor">Hybrid 路径如何把 256-row (Large_M) 和 128-row (Main) 塞进同一套 Ticket 调度公式？</text>
+
+    <rect x="30" y="266" width="388" height="108" rx="6" fill="#2563eb" fill-opacity="0.09" stroke="#2563eb"/>
+    <text x="44" y="285" font-size="11" font-weight="700" fill="#1f6feb">① 统一 Tile 粒度（核心前提）</text>
+    <text x="44" y="304" font-size="10.5" fill="currentColor">• Main (128r): <code>gate_tiles = I/128</code>, <code>down_tiles = H/256</code></text>
+    <text x="44" y="322" font-size="10.5" fill="currentColor">• Large_M (256r): <code>gate_tiles = I/128</code>, <code>down_tiles = H/256</code></text>
+    <text x="44" y="340" font-size="10.5" fill="#59636e">两者 N 方向切分数与 64 KiB LDS 完全一致！因此一个 task</text>
+    <text x="44" y="357" font-size="10.5" fill="#59636e">无论 128 行还是 256 行，在队列里占用的 ticket 步长完全相同。</text>
+
+    <rect x="434" y="266" width="396" height="108" rx="6" fill="#2da44e" fill-opacity="0.09" stroke="#2da44e"/>
+    <text x="448" y="285" font-size="11" font-weight="700" fill="#2da44e">② sched.task_list 编码与 1-bit 动态分派</text>
+    <text x="448" y="304" font-family="monospace" font-size="10.2" fill="currentColor">entry = (local_expert &lt;&lt; 20) | (first_blk * 2 + is_large)</text>
+    <text x="448" y="323" font-size="10.5" fill="currentColor">• <code>is_large == 1</code>：消费连续 2 个 128r block → 调 <code>large_M</code></text>
+    <text x="448" y="341" font-size="10.5" fill="currentColor">• <code>is_large == 0</code>：消费单个 128r block → 调 <code>main</code> (ROWV)</text>
+    <text x="448" y="359" font-size="10.5" fill="#59636e">• 每 XCD 队列边界由 prep 写入 <code>sched[SCHED_QEND + 0..7]</code></text>
+  </svg>
+  <div class="diagram-caption">图 ★-3：单 XCD 多 WG 持久化 Task 调度时序图与 Hybrid 统一 Ticket 编排原理</div>
+</div>
+<h4>两个微架构技巧</h4>
+<ul>
+<li><b>epilogue 预取 ticket</b>（<a class="line-jump" data-jump="mega.py::mega_kernel.mega_kernel.prefetch_hook">prefetch_hook</a>）：K-loop 结束后任务不再等任何信号，此时提前原子加抢下一张票，原子延迟藏在 epilogue 的写回之下；</li>
+<li><b>对抗 LLVM hoist</b>（<a class="line-jump" data-jump="mega.py::mega_kernel.mega_kernel.rebind">rebind</a>）：每个任务前重读 kernarg 与 tid，否则 LLVM 把所有任务分支的地址计算提到大循环外（large_M：VGPR spill 2→26、SGPR spill 56→252）。</li>
+</ul>
+<p>Host 侧参数：<code>gate / down</code> 是 GEMM1 / GEMM2 任务（main 或 hybrid 提供），<code>gate_tiles / down_tiles</code> 是每 block 的 tile 数（I/128 与 H/256），
+<code>small_chunks</code>、<code>prefetch</code>、<code>tasks</code>（hybrid 的任务表）等是 trace 期开关。</p>

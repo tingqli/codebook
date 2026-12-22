@@ -1,0 +1,7 @@
+<p>运行时解码：一个 fd2 dword（8 个 FP4）→ 8 个 FP8-FNUZ。LUT 是 3 个 u32：<code>lo</code>、<code>hi</code> 两个 4 字节表（E2M1 的 8 个量级对应的 FP8 字节，已减去组的 delta·8）与符号掩码。</p>
+<ul>
+<li><code>even = ((raw &lt;&lt; 4) &amp; 0x80808080) | perm(hi, lo, raw &amp; 0x07070707)</code>：k0..k3 的符号移到 bit 7，量级查表；</li>
+<li><code>odd = (raw &amp; 0x80808080) | perm(hi, lo, (raw &gt;&gt; 4) &amp; 0x07070707)</code>：k4..k7 的符号本就在 bit 7。</li>
+</ul>
+<p>结果按 [k0..k3][k4..k7] 排列——与 A 的 K 顺序一致（preshuffle 的 klane/nlane 字节序让 B 按 <code>read_a2</code> 的同样次序给出 K）。表由 <a class="line-jump" data-jump="cvt.py::_fp8_lut_predelta">_fp8_lut_predelta</a> 生成，
+每 32-K 组一个；通道因子 <a class="line-jump" data-jump="cvt.py::_channel_factor">_channel_factor</a> 在 epilogue 乘。</p>

@@ -1,0 +1,1 @@
+<p>每个 stage 发 B、A 两条 TDM（全部 wave 分担）；LDS 行补 8 个元素。NN 布局的 B 逐元素读，NT 布局每 lane 两次 128 位读拿到 16 个元素（[[tv:wmma_op_bf16|bf16 操作数布局]]）。</p>

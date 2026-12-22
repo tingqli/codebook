@@ -1,0 +1,1 @@
+<p>两半在尾声前会合（LO 在循环后补一次裸屏障，与 HI 循环前多的那次配对）。O 乘 1/d（d = 0 时乘 0）转 bf16，ds_store_b128 进循环结束后空出的两个槽，再一条 TDM tensor_store_from_lds（GQA 用 3-D 描述符，seq ≥ q_len 的行由硬件丢弃）。LSE = (m + log2 d) / log2e，lane 0–15 写，越界的偏移设成 0x7FFFFFFF 让存储被丢弃。</p>

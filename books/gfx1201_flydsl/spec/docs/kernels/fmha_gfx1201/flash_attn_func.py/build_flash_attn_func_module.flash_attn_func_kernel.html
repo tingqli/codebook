@@ -1,0 +1,1 @@
+<p>从 block_idx 拆出 head（最快）、Q tile、batch；causal 时 Q tile 倒序。wave 的 Q 行是 q_start + 16·wave + lane%16，lane/16（klane）决定它在 WMMA 片段里管 K 维或行的哪一半。LDS 由 SharedAllocator 分一个 16 字节对齐的元素数组，K 在前、V 在后。</p>

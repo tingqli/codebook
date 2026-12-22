@@ -1,0 +1,3 @@
+<p>把 <code>load_row</code> 的块量化成 FP8：每 1024 列块里，8 个 lane × 16 列 = 一个 128 列组，<code>_quant_fp8(vals, 8)</code> 在 8 个 lane 内归约 amax，
+scale = <code>max(amax, 2⁻¹¹⁷) / 240</code>。之后把 <code>H/128</code> 个组的 scale 收拢：lane g（g &lt; H/128）用 <code>_bcast_lane</code> 从第 <code>(g%8)·8</code> 个 lane 取第 <code>g/8</code> 块的 scale，
+这样 scale 写回时每个 lane 写一个 4 B 即可（与 <code>mega_quant_kernel</code> 数值一致）。</p>

@@ -1,0 +1,1 @@
+<p>容量按 max_num_batched_tokens × hidden 规划（每种 dtype 取最大，另含 FP32）。DMA 是“CE 拷贝的 ring reduce-scatter + all-gather”，不占 SM；它在 B12X 的 <code>pcie_dma.py</code> 里，未收入本书。</p>

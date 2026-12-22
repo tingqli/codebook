@@ -1,0 +1,979 @@
+{
+ "mod_doc": "DeepSeek V4.1 原生实现里的 Engram：每层计划与容量、GPU 上的 n-gram 哈希、按 TP 切片的表（RAM 模式在映射主机内存）、disk 暂存、以及 forward 里的合并、投影与 mHC 混合。",
+ "func_docs": {
+  "_token_map": {
+   "summary": "加载 tokenizer 并构建压缩词表映射：把每个 token 解码后做 NFKC、去重音、小写、合并空白等规范化，同形的 token 映射到同一个压缩 id。lru_cache 缓存最多 2 份，避免重复加载。",
+   "params": {
+    "path": [
+     "str",
+     "tokenizer 路径"
+    ],
+    "revision": [
+     "str | None",
+     "模型版本"
+    ],
+    "trust_remote_code": [
+     "bool",
+     "是否允许远程代码"
+    ]
+   },
+   "ret": "tuple[list[int], int]：原始 id → 压缩 id 的列表，以及压缩词表大小",
+   "helper": true
+  },
+  "EngramLayout": {
+   "summary": "全模型共用的 Engram 布局。从 HF 配置取 Engram 层号（第 1 层、第 14 层）与 n-gram 几何，生成 24 个素数子表并核对 checkpoint 行数；读取 EngramConfig 的 table_memory、disk_resident_scales、projection_tp；为每个 Engram 层建 Caps（容量、TP 大小与 rank）、哈希计划和查表计划。所有校验都在构造时完成，失败即报错。",
+   "params": {
+    "config": [
+     "HF text config",
+     "DeepSeek-V4.1 的模型配置"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "EngramLayout.__init__": {
+   "summary": "构造布局：要求最长 4-gram、每阶 8 头、每行 256 维；用 engram_vocab_size 起找素数生成几何，必须与 checkpoint 的 engram_num_embeddings 完全相等；disk 模式要求 PP=1；压缩词表大小必须与配置一致。每层一个 Caps，容量取调度器的 max_num_batched_tokens 与 max_num_seqs，分片按 TP 组（tp_size、tp_rank）；查表计划在 disk 模式下用紧凑行。",
+   "params": {
+    "config": [
+     "HF text config",
+     "DeepSeek-V4.1 的模型配置"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "EngramLayout.from_config": {
+   "summary": "配置里有非空 engram_layer_ids 才构造布局，否则返回 None（模型无 Engram）。",
+   "ret": "EngramLayout | None",
+   "helper": true
+  },
+  "_prepare_metadata": {
+   "summary": "Triton 内核：把本步带填充的输入抄进 NgramHashState 的固定地址缓冲，使后面的哈希能录进 CUDA graph。越过真实 token 数的位置置 0 / False，多余序列的起点设成真实 token 数（长度 0），请求槽取批内序号；每个请求最近 3 个已接受 token 过滤无效 id（含 129264）后压缩，无效写 -1；程序 0 写回序列数与 token 数。",
+   "params": {
+    "ids": [
+     "int64 指针 [tokens]",
+     "本步 token id（含填充）"
+    ],
+    "mask": [
+     "bool 指针 [tokens]",
+     "有效 token 标志"
+    ],
+    "starts": [
+     "int32 指针 [seqs+1]",
+     "query_start_loc，starts[seqs] 是真实 token 数"
+    ],
+    "history": [
+     "int64 指针 [requests, stride]",
+     "每个请求最近 3 个已接受 token 的原始 id"
+    ],
+    "token_map": [
+     "张量指针 [vocab]",
+     "原始 id → 压缩 id"
+    ],
+    "ids_out": [
+     "int64 指针 [max_tokens]",
+     "固定缓冲：token id"
+    ],
+    "mask_out": [
+     "bool 指针 [max_tokens]",
+     "固定缓冲：有效标志"
+    ],
+    "starts_out": [
+     "int32 指针 [max_seqs+1]",
+     "固定缓冲：序列起点"
+    ],
+    "history_out": [
+     "int64 指针 [max_seqs, 3]",
+     "固定缓冲：压缩后的历史"
+    ],
+    "slots": [
+     "int32 指针 [max_seqs]",
+     "请求槽（= 批内序号）"
+    ],
+    "num_seqs_out": [
+     "int32 指针 [1]",
+     "写回序列数"
+    ],
+    "num_tokens_out": [
+     "int32 指针 [1]",
+     "写回真实 token 数"
+    ],
+    "tokens": [
+     "int",
+     "输入张量长度（含填充），不参与特化"
+    ],
+    "seqs": [
+     "int",
+     "本批序列数，不参与特化"
+    ],
+    "max_tokens": "token 容量",
+    "max_seqs": "序列容量",
+    "history_stride": "history 的行步长",
+    "vocab": "词表大小，越界 id 视为无效",
+    "BLOCK": "每个程序处理的下标数（256）"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "NgramHashState": {
+   "summary": "运行时的 n-gram 哈希状态。持有一组固定地址的 GPU 缓冲（ids、mask、starts、history、slots、num_seqs、num_tokens），每步先用 _prepare_metadata 把输入抄进去，再对每个 Engram 层跑 b12x 哈希，得到每个 token 每层 24 个全局行号（2/3/4 阶 × 8 头）。缓冲地址不变，所以整个过程可以录进 CUDA graph；跨 chunk 的 n-gram 从已接受历史里取。",
+   "params": {
+    "vllm_config": [
+     "VllmConfig",
+     "vLLM 配置（未使用）"
+    ],
+    "layout": [
+     "EngramLayout",
+     "Engram 布局"
+    ],
+    "swa_cache_module": [
+     "nn.Module",
+     "滑窗缓存模块（未使用，接口兼容）"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "NgramHashState.__init__": {
+   "summary": "按第一层的 Caps 分配固定缓冲并注册为非持久 buffer，记录回看深度 3、不使用 KV 槽缓存，并把自己登记为 b12x 准备期提供者。每层的 hashes_i 只是空占位，真正的行号缓冲在 _ensure_bindings 里分配。",
+   "params": {
+    "swa_cache_module": [
+     "nn.Module",
+     "未使用"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "NgramHashState._ensure_bindings": {
+   "summary": "只执行一次：对每层已准备好的哈希计划取出 token_map，按 scratch 规格分配暂存区和 [max_tokens, 24] 行号缓冲，并绑定到共享的固定输入缓冲。计划未准备时 require_prepared 报错。",
+   "ret": "None",
+   "helper": true
+  },
+  "NgramHashState.get_b12x_preparation_units": {
+   "summary": "向 b12x 准备期登记哈希内核的预热：负载 max_tokens 超过容量时不登记；否则返回一个 stage 为 weights 的单元 EngramHash，每层一个请求。",
+   "params": {
+    "workload": "本次准备的负载规模（看 max_tokens）"
+   },
+   "ret": "tuple[B12xPreparationUnit, ...]：空元组或一个 EngramHash 单元",
+   "helper": true
+  },
+  "NgramHashState.get_b12x_preparation_units.make_call": {
+   "summary": "为一个哈希计划构造预热调用：输入是 1 个序列、1 个 token（全部 id 为 2），但历史用的是运行时真实的 history 缓冲。produce 先把 history 第 0 行填成 -1，restore 再拷回原值，因此预热不污染运行状态。",
+   "params": {
+    "state": [
+     "_State",
+     "已准备的哈希计划状态"
+    ]
+   },
+   "ret": "PreparedCall：run / produce / restore 与所有者",
+   "helper": true
+  },
+  "NgramHashState.ensure_cache": {
+   "summary": "恒返回 True：哈希历史由 runner 持有，不占 KV 缓存的槽池。",
+   "ret": "bool：True",
+   "helper": true
+  },
+  "NgramHashState.run_native": {
+   "summary": "每步的哈希入口：登记为 CUDA graph 捕获资源、懒绑定、检查容量与历史形状，发一个 _prepare_metadata 网格把输入抄进固定缓冲，再逐层运行 b12x 哈希，把 [tokens, 24] 行号抄进 out 的对应层。",
+   "params": {
+    "ids": [
+     "torch.Tensor int64 [tokens]",
+     "本步 token id"
+    ],
+    "mask": [
+     "torch.Tensor bool [tokens]",
+     "有效 token 标志"
+    ],
+    "starts": [
+     "torch.Tensor int32 [seqs+1]",
+     "query_start_loc"
+    ],
+    "history": [
+     "torch.Tensor int64 [requests, 3]",
+     "按时间顺序的已接受历史"
+    ],
+    "out": [
+     "torch.Tensor int64 [tokens, layers, 24]",
+     "输出行号"
+    ]
+   },
+   "ret": "None；容量不足或历史形状不对时抛 ValueError",
+   "helper": true
+  },
+  "NgramHashState.forward": {
+   "summary": "分配 [tokens, Engram 层数, 24] 的行号输出，把 dead_mask 取反作为有效标志后调用 run_native。positions、lookback_dead_mask、slot_mapping、block_table 只为接口兼容，未使用。",
+   "params": {
+    "input_ids": [
+     "torch.Tensor int64 [tokens]",
+     "本步 token id"
+    ],
+    "positions": [
+     "torch.Tensor",
+     "位置（未使用）"
+    ],
+    "query_start_loc": [
+     "torch.Tensor int32 [seqs+1]",
+     "每个序列的起点"
+    ],
+    "dead_mask": [
+     "torch.Tensor bool [tokens]",
+     "无效 token 标志"
+    ],
+    "lookback_token_ids": [
+     "torch.Tensor int64 [requests, 3]",
+     "已接受历史"
+    ],
+    "lookback_dead_mask": [
+     "torch.Tensor | None",
+     "未使用"
+    ],
+    "slot_mapping": [
+     "torch.Tensor | None",
+     "未使用"
+    ],
+    "block_table": [
+     "torch.Tensor | None",
+     "未使用"
+    ]
+   },
+   "ret": "torch.Tensor int64 [tokens, 层数(2), 24]：每层 24 个全局行号"
+  },
+  "_read_table_rows": {
+   "summary": "从 checkpoint 文件里只读本 rank 的分片，直接写进最终的 CPU 存储（RAM 模式即映射的锁页主机内存的 host 视图）：无 Python 缓冲的 readinto，每次最多 8 MiB，不产生与表等大的中间分配，也避开 Linux 单次 read 的上限。读不满即报错。",
+   "params": {
+    "destination": [
+     "torch.Tensor（CPU，连续）[count, width]",
+     "目标存储，宽 256（权重）或 8（标度）"
+    ],
+    "source": [
+     "文件张量来源",
+     "含 path 与张量在文件中的 offset"
+    ],
+    "start": [
+     "int",
+     "本分片首行的全局行号"
+    ]
+   },
+   "ret": "None；目标不在 CPU 或不连续时抛 ValueError，读不满抛 OSError",
+   "helper": true
+  },
+  "_load_table": {
+   "summary": "表参数的 weight_loader：核对 checkpoint 是未填充的全局表和正确 dtype，算出本分片里真实存在的行数，尾部填充行置零，再从文件（_read_table_rows）或内存张量（copy_weight）装入 load_view。每个 TP rank 只装 ceil(rows/TP) 行。",
+   "params": {
+    "param": [
+     "nn.Parameter",
+     "表参数，带 global_rows、shard_start 与可选 load_view 属性"
+    ],
+    "loaded_weight": [
+     "torch.Tensor",
+     "checkpoint 中的整张表（可能是文件张量）"
+    ]
+   },
+   "ret": "None；形状或 dtype 不符时报错"
+  },
+  "ParallelEngramEmbedding": {
+   "summary": "一个 Engram 层在本 rank 上的表分片与查表入口。按 ceil(table_rows/TP) 行连续分片（TP4 下每层约 9600 万行）；由于 24 个头的素数子表首尾相接、各约 1600 万行，rank r 基本只持有头 6r 到 6r+5。表存放三选一：ram 模式用映射的锁页主机内存，内核经 device_view 隔着 PCIe 读主机内存；device 模式放显存；disk 模式只登记文件来源，用 DiskTable 经 io_uring 暂存。生命周期内持有这些分配，close 时释放。",
+   "params": {
+    "plan": [
+     "Plan",
+     "本层的 b12x 查表计划"
+    ],
+    "caps": [
+     "Caps",
+     "容量、设备、层号与 TP rank"
+    ],
+    "geometry": [
+     "Geometry",
+     "哈希几何（取本层表行数）"
+    ],
+    "table_memory": [
+     "str",
+     "device / ram / disk"
+    ],
+    "resident_scales": [
+     "bool",
+     "disk 模式下标度常驻主机内存"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "ParallelEngramEmbedding.__init__": {
+   "summary": "算出分片范围并按存放方式分配表：ram 模式分配两块 MappedHostAllocation（权重 [shard_rows, 256] E4M3、标度 [shard_rows, 8]，TP4 下每层每 rank 约 23.60 GiB），参数取 device_view，加载用 host_view，分配失败直接报错、不回退；device 模式在显存上分配；disk 模式参数为 None。非 disk 模式给参数挂上 _load_table 与分片属性；另分配固定的行号缓冲与 token 数。",
+   "params": {
+    "plan": [
+     "Plan",
+     "本层查表计划"
+    ],
+    "caps": [
+     "Caps",
+     "容量与 TP 信息"
+    ],
+    "geometry": [
+     "Geometry",
+     "哈希几何"
+    ],
+    "table_memory": [
+     "str",
+     "device / ram / disk，默认 device"
+    ],
+    "resident_scales": [
+     "bool",
+     "disk 模式标度常驻（关键字参数）"
+    ]
+   },
+   "ret": "None；ram 分配失败抛 RuntimeError"
+  },
+  "ParallelEngramEmbedding.close": {
+   "summary": "释放 disk 表和映射主机内存分配。必须在引用它们的 CUDA graph 销毁之后调用：图里录的是这些内存的设备指针。",
+   "ret": "None",
+   "helper": true
+  },
+  "ParallelEngramEmbedding.load_weights": {
+   "summary": "接收 weight 与 weight_scale_inv 两个表张量：非 disk 模式立即用 _load_table 装入本分片；disk 模式不读数据，只核对文件来源、形状（未填充全局表）和 dtype，记下 (path, offset, 是否标度) 供之后建 DiskTable。",
+   "params": {
+    "weights": [
+     "Iterable[tuple[str, torch.Tensor]]",
+     "参数名与 checkpoint 张量"
+    ]
+   },
+   "ret": "set[str]：已加载的参数名",
+   "helper": true
+  },
+  "ParallelEngramEmbedding._ensure_disk_table": {
+   "summary": "disk 模式下首次需要时建 DiskTable：取已准备的查表状态，把登记的权重与标度文件作为全局源（索引 0）加入，并检查本分片覆盖完整。",
+   "ret": "None",
+   "helper": true
+  },
+  "ParallelEngramEmbedding.prepare_disk": {
+   "summary": "同步完成一次 disk 查表：绑定后立即运行（读 NVMe 行进主机暂存区，再由 GPU 解码到 out），不清尾，并记下已写的行数。",
+   "params": {
+    "out": [
+     "torch.Tensor bf16 [max_tokens, 6144]",
+     "输出（staged_rows）"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "ParallelEngramEmbedding.stage_disk": {
+   "summary": "为一次 disk 查表做绑定，但不运行（由调用者跑，便于两张表的读并发）。必须在 compile 与 CUDA graph 捕获之外调用；out 改变时重新绑定并整块清零；本次行数少于上次时把多出的旧行清零。",
+   "params": {
+    "out": [
+     "torch.Tensor bf16 [max_tokens, 6144]",
+     "输出（staged_rows）"
+    ]
+   },
+   "ret": "LookupBinding：disk 查表绑定"
+  },
+  "ParallelEngramEmbedding.lookup_native": {
+   "summary": "ram / device 模式的查表：把行号抄进固定缓冲、绑定并运行 b12x 查表内核，把本 rank 分片内的行解码成 BF16 写进 out，其余位置写 0。绑定和（ram 模式下的）模块本身登记为 CUDA graph 捕获资源，保证图存活期间主机内存不被释放。",
+   "params": {
+    "indices": [
+     "torch.Tensor int64 [n, 24]",
+     "本层每 token 24 个全局行号"
+    ],
+    "out": [
+     "torch.Tensor bf16 [max_tokens, 6144]",
+     "输出（staged_rows）"
+    ]
+   },
+   "ret": "None；计划未准备时抛 PreparationResourceUnavailableError"
+  },
+  "ParallelEngramEmbedding.lookup": {
+   "summary": "lookup_native 的别名。",
+   "params": {
+    "indices": [
+     "torch.Tensor int64 [n, 24]",
+     "行号"
+    ],
+    "out": [
+     "torch.Tensor bf16 [max_tokens, 6144]",
+     "输出"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "Engram": {
+   "summary": "一个 Engram 层（第 1 层或第 14 层）。持有表分片 embed_tokens、[max_tokens, 6144] BF16 的暂存行 staged_rows、WKV 投影和两个 engram_mix 计划。查表在 forward 之前写进 staged_rows；forward 用一次 TP all-reduce 把四个 rank 各自的部分行拼起来（每 token 12 KiB），投影到 hidden×(hc_mult+1)，再用 hyper-connection 混入 hc_mult 路残差。",
+   "params": {
+    "config": [
+     "HF text config",
+     "模型配置"
+    ],
+    "quant_config": [
+     "QuantizationConfig | None",
+     "WKV 的量化配置"
+    ],
+    "layout": [
+     "EngramLayout",
+     "共享布局"
+    ],
+    "layer_hash_index": [
+     "int",
+     "本层在 Engram 层中的序号（0 或 1）"
+    ],
+    "use_sequence_parallel": [
+     "bool",
+     "必须为 False"
+    ],
+    "prefix": [
+     "str",
+     "参数名前缀"
+    ]
+   },
+   "ret": "—"
+  },
+  "Engram.__init__": {
+   "summary": "建立表分片、WKV 投影（默认 ReplicatedLinear，每个 rank 算完整投影；projection_tp 时改为 ColumnParallelLinear 并 gather）、q/k 权重、归一化权重缓冲、staged_rows，以及带与不带 token_mask 的两个 engram_mix 计划，并登记为 b12x 准备期提供者。序列并行直接报错：Engram 消费的是复制的 token 行。",
+   "params": {
+    "quant_config": [
+     "QuantizationConfig | None",
+     "量化配置"
+    ],
+    "layout": [
+     "EngramLayout",
+     "共享布局"
+    ],
+    "layer_hash_index": [
+     "int",
+     "Engram 层序号"
+    ],
+    "use_sequence_parallel": [
+     "bool",
+     "是否序列并行（必须 False）"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "Engram.get_b12x_preparation_units": {
+   "summary": "向 b12x 准备期登记两个单元：EngramLookup（查表内核，用本分片内的真实行预热）和 EngramMix（带/不带掩码的 engram_mix 内核），都在 weights 阶段、CUDA graph 捕获前编译和预热。负载 max_tokens 超过容量时不登记。",
+   "params": {
+    "workload": "本次准备的负载规模"
+   },
+   "ret": "tuple[B12xPreparationUnit, ...]：空元组或两个单元",
+   "helper": true
+  },
+  "Engram.get_b12x_preparation_units.make_call": {
+   "summary": "构造查表预热调用：行号全为 -1，只有第 0 个 token 的第 0 个头指向本分片里的一个真实行，所以预热会真读一次表。disk 模式另建临时 DiskTable 并在事务里先读行再解码，标为不可录进图，restore 时关闭；ram / device 模式可录进图。",
+   "params": {
+    "state": [
+     "_State",
+     "已准备的查表计划状态"
+    ]
+   },
+   "ret": "PreparedCall",
+   "helper": true
+  },
+  "Engram.get_b12x_preparation_units.make_call.run": {
+   "summary": "执行一次预热查表：无 disk 表时直接运行 1 个 token 并清尾；disk 模式在行缓存事务里先读第 0 个 token 的 24 个行号，再解码。",
+   "ret": "torch.Tensor bf16 [max_tokens, 6144]：预热输出",
+   "helper": true
+  },
+  "Engram.get_b12x_preparation_units.make_mix_call": {
+   "summary": "构造 engram_mix 预热调用：分配 [rows, hc_mult×hidden] 的残差、[rows, (hc_mult+1)×hidden] 的投影和输出，带掩码的计划把偶数行屏蔽，用真实的 norm_weights 运行混合内核。",
+   "params": {
+    "state": [
+     "Plan 状态",
+     "已准备的 engram_mix 计划状态"
+    ]
+   },
+   "ret": "PreparedCall",
+   "helper": true
+  },
+  "Engram.get_b12x_preparation_units.make_mix_call.produce": {
+   "summary": "预热前填入确定的输入：残差全 0.125，投影全 0.25。",
+   "ret": "None",
+   "helper": true
+  },
+  "Engram.process_weights_after_loading": {
+   "summary": "加载后把 q_weight 与 k_weight 逐元素相乘、展平成 fp32，存进 norm_weights 供混合内核使用。",
+   "ret": "None",
+   "helper": true
+  },
+  "Engram.prepare_embeddings": {
+   "summary": "ram / device 模式下在 forward 之前做查表，把结果写进 staged_rows。",
+   "ret": "None",
+   "helper": true
+  },
+  "Engram.invalidate_disk_output": {
+   "summary": "把 disk 输出标为未准备；clear 时同时把 staged_rows 整块清零。",
+   "params": {
+    "clear": [
+     "bool",
+     "是否清零 staged_rows（关键字参数）"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "Engram.prepare_disk": {
+   "summary": "同步完成本层的 disk 查表并标为已准备；任何异常都先清零 staged_rows 再抛出，保证不会把半成品送进 all-reduce。",
+   "ret": "None",
+   "helper": true
+  },
+  "Engram.stage_disk": {
+   "summary": "把本层标为未准备并返回 disk 查表绑定，由批量准备（prepare_disks）统一运行，读完后再调用 finish_disk。",
+   "ret": "LookupBinding",
+   "helper": true
+  },
+  "Engram.finish_disk": {
+   "summary": "记下已写入的行数并把本层标为已准备，forward 据此放行。",
+   "params": {
+    "num_tokens": [
+     "int",
+     "已准备的 token 数"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "Engram.prepare_dummy_output": {
+   "summary": "不读盘：清零 staged_rows 并直接标为已准备，供 dummy / profile 运行使用。",
+   "params": {
+    "num_tokens": [
+     "int",
+     "dummy 批的 token 数"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "Engram.forward": {
+   "summary": "disk 模式先确认已准备够行数；然后对 staged_rows 前 n 行做 TP all-reduce：每个 (token, 头) 的 256 维只在拥有该行的 rank 上非 0，求和即拼接，结果精确；每 token 12 KiB，8 token 正好 96 KiB。再经 wkv 投影到 hidden×(hc_mult+1)，由 run_engram_mix 混入 hc_mult 路残差。",
+   "params": {
+    "hidden_states": [
+     "torch.Tensor bf16 [n, hc_mult, hidden]",
+     "多路残差状态"
+    ],
+    "hash_ids": [
+     "torch.Tensor int64 [n, 24]",
+     "本层行号（这里只用其行数）"
+    ],
+    "token_mask": [
+     "torch.Tensor bool [n] | None",
+     "可选的 token 掩码，决定用哪个 mix 计划"
+    ]
+   },
+   "ret": "torch.Tensor：与 hidden_states 同形状的混合后残差"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 59,
+   "needle": "!= (4, 8, 256)",
+   "title": "几何固定",
+   "body": "最长 4-gram、每阶 8 头、每行 256 维；哈希按 2/3/4 阶 × 8 头 = 24 个头生成行号。"
+  },
+  {
+   "line": 63,
+   "needle": "if self.geometry.num_embeddings != self.num_embeddings",
+   "title": "行数核对",
+   "body": "每头一个素数大小的子表、首尾相接；以 16,000,000 起找素数（build_geometry 的默认起点）复算正好得到 384,006,168 与 384,016,682 行。"
+  },
+  {
+   "line": 98,
+   "needle": "tp_size=get_tensor_model_parallel_world_size()",
+   "title": "按 TP 分片",
+   "body": "分片组就是 TP 组；EngramConfig 的 embedding_across_dp 在这条路径上没有被读取。"
+  },
+  {
+   "line": 114,
+   "needle": "\"compact_rows\": self.table_memory == \"disk\"",
+   "title": "disk 紧凑行",
+   "body": "disk 模式下内核不按全局行号寻址，而按 t×24+head 读暂存区里的紧凑行。"
+  },
+  {
+   "line": 160,
+   "needle": "raw != 129264",
+   "title": "排除 token",
+   "body": "历史中 id 为 129264 的 token 与越界 id 一样视为无效（压缩成 -1），哈希遇到它就改用填充值。"
+  },
+  {
+   "line": 172,
+   "needle": "self.lookback_depth = 3",
+   "title": "回看 3 个",
+   "body": "4-gram 最多需要当前 token 之前 3 个 token；跨 chunk 时从已接受历史里取。"
+  },
+  {
+   "line": 211,
+   "needle": "hash_ids = torch.empty(",
+   "title": "24 个行号",
+   "body": "每 token 每层 24 个 int64 全局行号：头 0–7 为 2-gram、8–15 为 3-gram、16–23 为 4-gram。"
+  },
+  {
+   "line": 278,
+   "needle": "produce=lambda: self.history[0].fill_(DEAD_ID)",
+   "title": "借用真历史",
+   "body": "预热用运行时的 history 缓冲：先把第 0 行填成 -1，跑完由 restore 拷回原值。"
+  },
+  {
+   "line": 337,
+   "needle": "native.run(binding, token_count=ids.numel())",
+   "title": "每层一次哈希",
+   "body": "两个 Engram 层的素数与乘子不同，分别算出 [tokens, 24] 行号。"
+  },
+  {
+   "line": 369,
+   "needle": "checkpoint.seek(source.offset + start * row_bytes)",
+   "title": "只读本分片",
+   "body": "跳到张量在文件里的偏移 + 本 rank 首行 × 行宽，只读 ceil(rows/TP) 行。"
+  },
+  {
+   "line": 372,
+   "needle": "(8 << 20)",
+   "title": "8 MiB 一次",
+   "body": "每次系统调用最多 8 MiB，直接写进最终存储，不需要与表等大的中间缓冲。"
+  },
+  {
+   "line": 396,
+   "needle": "count = max(0, min(param.shape[0], param.global_rows - start))",
+   "title": "末片短一截",
+   "body": "最后一个 rank 的分片可能超出全局行数：TP4 下第 14 层表在 rank 3 多出 2 行，由 L398 置零。"
+  },
+  {
+   "line": 419,
+   "needle": "self.shard_rows = (self.table_rows + caps.tp_size - 1) // caps.tp_size",
+   "title": "ceil 分片",
+   "body": "TP4：第 1 层 96,001,542 行，第 14 层 96,004,171 行，按行号连续切 4 段；rank r 基本只持有头 6r 到 6r+5 的子表。"
+  },
+  {
+   "line": 447,
+   "needle": "self._weight_allocation = MappedHostAllocation(",
+   "title": "锁页映射内存",
+   "body": "cudaHostAlloc（Mapped + WriteCombined）的 [shard_rows, 256] E4M3；TP4 下每层每 rank 约 22.89 GiB。"
+  },
+  {
+   "line": 459,
+   "needle": "no disk or device fallback is permitted",
+   "title": "不回退",
+   "body": "标度块分配失败时先释放已拿到的权重块，再报错；绝不改用 disk 或显存。"
+  },
+  {
+   "line": 465,
+   "needle": "self._weight_allocation.device_view",
+   "title": "GPU 读主机内存",
+   "body": "参数就是主机内存的设备指针：查表内核的每次 load 都是一次跨 PCIe 的 non-posted 读。"
+  },
+  {
+   "line": 470,
+   "needle": "set_weight_attrs(self.weight, {\"load_view\"",
+   "title": "加载走 CPU 视图",
+   "body": "_load_table 写 host_view，GPU 用 device_view 读同一块内存。"
+  },
+  {
+   "line": 559,
+   "needle": "table.add_shard(0, path, offset, scale=scale)",
+   "title": "整表一个源",
+   "body": "索引 0：整张全局表作为一个源分片登记；读取范围由本 rank 的 [shard_start, shard_end) 决定。"
+  },
+  {
+   "line": 573,
+   "needle": "if torch.compiler.is_compiling() or torch.cuda.is_current_stream_capturing():",
+   "title": "图外执行",
+   "body": "disk 读是主机侧同步 io_uring I/O，录不进 CUDA graph，必须在 compile / 捕获之外调用。"
+  },
+  {
+   "line": 592,
+   "needle": "out[indices.shape[0] : self._disk_prepared_rows].zero_()",
+   "title": "清掉旧行",
+   "body": "本次行数少于上次时把多出的旧结果清零，避免上一步的嵌入混进 all-reduce。"
+  },
+  {
+   "line": 611,
+   "needle": "if self.mapped_host_nbytes:",
+   "title": "图持有内存",
+   "body": "图里录的是主机内存的设备指针，所以模块本身也登记为捕获资源，图在时不能释放。"
+  },
+  {
+   "line": 613,
+   "needle": "native.run_lookup(binding)",
+   "title": "整网格查表",
+   "body": "未传 token_count：网格按 max_tokens × 24 展开，num_tokens 之后的行与非本分片的头都写 0。"
+  },
+  {
+   "line": 651,
+   "needle": "self.dim * (self.hc_mult + 1)",
+   "title": "WKV 投影",
+   "body": "6144 → hidden×(hc_mult+1)；默认 ReplicatedLinear，每个 rank 都算完整投影。"
+  },
+  {
+   "line": 716,
+   "needle": "prime_row = min(embed.shard_start + 1, embed.shard_end - 1)",
+   "title": "预热行",
+   "body": "取本分片内的一个真实行，预热时真读一次表（RAM 模式即一次跨 PCIe 读主机内存）。"
+  },
+  {
+   "line": 878,
+   "needle": "rows = tensor_model_parallel_all_reduce(",
+   "title": "求和即拼接",
+   "body": "每个 (token, 头) 的 256 维只在一个 rank 上非 0，和就是拼接，数值精确；8 token × 12 KiB = 96 KiB，正好等于 one-shot 上限。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    148,
+    165
+   ],
+   "title": "把带填充的输入抄进固定缓冲",
+   "html": "<p>CUDA graph 里的输入带填充，真实 token 数在 <code>starts[seqs]</code>。每个程序处理 256 个下标 <code>i</code>，同时当作 token、序列和历史三种下标：超出真实长度的 token 置 0 / False，多出的序列起点都设为 <code>live_tokens</code>（长度 0），请求槽取 <code>i</code> 本身；历史按 <code>(i//3, i%3)</code> 读，过滤越界 id 与 129264 后用 <code>token_map</code> 压缩，无效写 -1。程序 0 写回 <code>num_seqs</code> 与 <code>num_tokens</code>。</p>"
+  },
+  {
+   "lines": [
+    303,
+    338
+   ],
+   "title": "每步哈希",
+   "html": "<p>先登记为捕获资源并懒绑定，检查容量与历史形状，再发一个 <code>_prepare_metadata</code> 网格把本步输入抄进固定缓冲。之后逐层运行 b12x 哈希：头 <code>h</code> 的阶数为 <code>h//8+2</code>，把最近 2/3/4 个压缩 token 各乘本层的奇数乘子后异或，对该头的素数取模再加子表偏移，得到 [tokens, 24] 个全局行号，抄进 <code>out[:, i]</code>。</p>"
+  },
+  {
+   "lines": [
+    381,
+    406
+   ],
+   "title": "只装本 rank 的分片",
+   "html": "<p>checkpoint 里是未填充的全局表，先核对形状与 dtype（权重 E4M3；标度 uint8 或 E8M0）。<code>count</code> 是本分片里真实存在的行数，超出全局行数的尾部置零。拿得到文件来源时直接从文件读进 <code>load_view</code>（RAM 模式即映射主机内存的 CPU 视图），否则从内存张量按字节拷贝。注意 <code>_read_table_rows</code> 只接受 CPU 目标。</p>"
+  },
+  {
+   "lines": [
+    433,
+    473
+   ],
+   "title": "RAM 模式：表在主机内存，GPU 隔着 PCIe 读",
+   "html": "<p>每层每 rank 两块 <code>MappedHostAllocation</code>（cudaHostAlloc，Mapped + WriteCombined）：权重 [shard_rows, 256] E4M3 与标度 [shard_rows, 8]。TP4 下每层约 23.60 GiB，两层每 rank 约 47.21 GiB，四个 rank 合计 188.83 GiB。</p><p>参数用 <code>device_view</code>（同一块内存的设备指针），所以查表内核的每次 load 都是 GPU 发出的 non-posted 读，经交换机上行口到 CPU 内存；加载时用 <code>host_view</code> 从 CPU 一侧写入。分配失败直接报错，没有回退。</p>"
+  },
+  {
+   "lines": [
+    568,
+    593
+   ],
+   "title": "disk 查表的绑定",
+   "html": "<p>disk 读是主机侧的同步 io_uring I/O，录不进图，所以先拒绝 compile / 捕获。行号与 token 数抄进固定缓冲；<code>out</code> 换了（或首次）就重新绑定并整块清零；本次行数少于上次时把多出的旧行清零，<code>staged_rows</code> 里不残留上一步的结果。读取与解码由调用者运行：<code>prepare_disk</code> 逐层，或批量的 <code>run_lookups</code> 让两张表的读并发。</p>"
+  },
+  {
+   "lines": [
+    595,
+    613
+   ],
+   "title": "ram / device 查表",
+   "html": "<p>每次调用都把行号抄进固定的 <code>hashes</code> 并重新绑定；绑定和（ram 模式下的）模块本身都登记为 CUDA graph 捕获资源。查表内核每个程序处理一个 (token, 头)：行号落在 [shard_start, shard_end) 才读 256 B 权重和 8 B 标度并解码成 BF16，否则写 0。所以 <code>out</code> 里只有本 rank 拥有的头非 0，TP4 下约为 24 个头中的 6 个。</p>"
+  },
+  {
+   "lines": [
+    706,
+    756
+   ],
+   "title": "查表预热",
+   "html": "<p>行号全填 -1，只把第 0 个 token 的第 0 个头设为本分片内的真实行 <code>prime_row</code>，预热就会真读一次表。disk 模式另建临时 <code>DiskTable</code>，在行缓存事务里先读行再解码，<code>capture_safe</code> 为 False，结束后由 <code>restore</code> 关闭；ram / device 模式的预热可以录进图。</p>"
+  },
+  {
+   "lines": [
+    868,
+    891
+   ],
+   "title": "forward：all-reduce、投影、混合",
+   "html": "<p>查表在 forward 之前已完成（<code>prepare_embeddings</code> 或 disk 准备），这里只消费 <code>staged_rows</code>；disk 模式先确认已准备够行数。</p><p><code>tensor_model_parallel_all_reduce</code> 把 4 个 rank 的部分结果相加：每个 (token, 头) 的 256 维只在拥有该行的 rank 上非 0，求和就是拼接，数值精确。每 token 12 KiB，8 token 正好 96 KiB。随后 <code>wkv</code> 投影到 hidden×(hc_mult+1)，<code>run_engram_mix</code> 把它混入 hc_mult 路残差。</p>"
+  }
+ ],
+ "vars": {
+  "DEAD_ID": [
+   "int",
+   "—",
+   "无效 token / 行号标记 -1"
+  ],
+  "layer_ids": [
+   "tuple[int, ...]",
+   "—",
+   "Engram 所在的模型层号（第 1 层、第 14 层）"
+  ],
+  "max_ngram_size": [
+   "int",
+   "—",
+   "最长 n-gram 阶数，必须为 4"
+  ],
+  "n_heads": [
+   "int",
+   "—",
+   "每阶的头数，必须为 8（3 阶共 24 头）"
+  ],
+  "head_dim": [
+   "int",
+   "维",
+   "每行维度 256（一行 256 B E4M3）"
+  ],
+  "num_embeddings": [
+   "tuple[int, ...]",
+   "行",
+   "每个 Engram 层的全局表行数：384,006,168 与 384,016,682"
+  ],
+  "geometry": [
+   "Geometry",
+   "—",
+   "每层 24 个素数子表的大小、偏移与 4 个乘子；各层素数互不重复"
+  ],
+  "caps": [
+   "Caps / tuple[Caps, ...]",
+   "每层一个",
+   "容量（max_tokens = max_num_batched_tokens、max_seqs）、设备、层号、tp_size、tp_rank"
+  ],
+  "hash_plans": [
+   "tuple[Plan, ...]",
+   "每层一个",
+   "b12x 哈希计划"
+  ],
+  "lookup_plans": [
+   "tuple[Plan, ...]",
+   "每层一个",
+   "b12x 查表计划（disk 模式为紧凑行）"
+  ],
+  "token_map": [
+   "list[int] / 张量",
+   "[vocab]",
+   "原始 token id → 压缩 id"
+  ],
+  "live_tokens": [
+   "tl 标量",
+   "token",
+   "starts[seqs]，本步真实 token 数（输入带填充）"
+  ],
+  "lookback_depth": [
+   "int",
+   "token",
+   "哈希需要的已接受历史长度：3"
+  ],
+  "history": [
+   "torch.Tensor int64",
+   "[max_requests, 3]",
+   "固定地址的已接受历史（已压缩），n-gram 跨 chunk 时读取"
+  ],
+  "starts": [
+   "torch.Tensor int32",
+   "[max_seqs+1]",
+   "固定地址的 query_start_loc，填充序列长度为 0"
+  ],
+  "slots": [
+   "torch.Tensor int32",
+   "[max_seqs]",
+   "请求槽 = 批内序号"
+  ],
+  "work": [
+   "int",
+   "下标",
+   "_prepare_metadata 网格要覆盖的最大下标数"
+  ],
+  "row_bytes": [
+   "int",
+   "B",
+   "每行字节数：权重 256、标度 8"
+  ],
+  "data": [
+   "memoryview",
+   "B",
+   "目标存储的字节视图（RAM 模式即映射主机内存）"
+  ],
+  "table_rows": [
+   "int",
+   "行",
+   "本层全局表行数"
+  ],
+  "shard_rows": [
+   "int",
+   "行",
+   "每 rank 分片行数 ceil(table_rows/TP)：TP4 下 96,001,542 / 96,004,171"
+  ],
+  "shard_start": [
+   "int",
+   "行号",
+   "本 rank 分片首行 = tp_rank × shard_rows"
+  ],
+  "shard_end": [
+   "int",
+   "行号",
+   "分片末行（不含）；最后一个 rank 可超出 table_rows"
+  ],
+  "weight_shape": [
+   "tuple",
+   "[shard_rows, 256]",
+   "E4M3 权重分片形状"
+  ],
+  "scale_shape": [
+   "tuple",
+   "[shard_rows, 8]",
+   "E8M0 标度分片形状（每 32 维一个字节）"
+  ],
+  "mapped_host_nbytes": [
+   "int",
+   "B",
+   "RAM 模式下本层本 rank 锁住的主机内存（TP4 约 23.60 GiB）；非 0 表示表在主机内存里"
+  ],
+  "_weight_allocation": [
+   "MappedHostAllocation",
+   "[shard_rows, 256] E4M3",
+   "RAM 模式的权重块，有 host_view / device_view 两个别名"
+  ],
+  "weight": [
+   "nn.Parameter float8_e4m3fn",
+   "[shard_rows, 256]",
+   "查表内核读的权重：RAM 模式为主机内存的 device_view，device 模式在显存，disk 模式为 None"
+  ],
+  "weight_scale_inv": [
+   "nn.Parameter uint8",
+   "[shard_rows, 8]",
+   "E8M0 标度字节，存放位置同 weight"
+  ],
+  "hashes": [
+   "torch.Tensor int64",
+   "[max_tokens, 24]",
+   "查表用的固定地址行号副本"
+  ],
+  "_disk_sources": [
+   "list[tuple]",
+   "(path, offset, scale)",
+   "disk 模式登记的 checkpoint 文件来源"
+  ],
+  "disk_table": [
+   "DiskTable | None",
+   "—",
+   "disk 模式的 io_uring 行暂存表，首次准备时建立"
+  ],
+  "_disk_prepared_rows": [
+   "int",
+   "行",
+   "上次 disk 查表写入 out 的行数，用于清掉多余旧行"
+  ],
+  "staged_rows": [
+   "torch.Tensor bf16",
+   "[max_tokens, 6144]",
+   "24 头 × 256 的查表结果（本 rank 只填自己分片的行），forward 里 all-reduce"
+  ],
+  "wkv": [
+   "ReplicatedLinear | ColumnParallelLinear",
+   "6144 → hidden×(hc_mult+1)",
+   "Engram 输出投影"
+  ],
+  "hc_mult": [
+   "int",
+   "路",
+   "hyper-connection 残差流条数（V4.1 为 4）"
+  ],
+  "norm_weights": [
+   "torch.Tensor fp32",
+   "[hc_mult × hidden]",
+   "q_weight 与 k_weight 逐元素乘积，混合内核的归一化权重"
+  ],
+  "mix_plans": [
+   "dict[bool, Plan]",
+   "—",
+   "带 / 不带 token_mask 的 engram_mix 计划"
+  ],
+  "prime_row": [
+   "int",
+   "行号",
+   "预热查表用的本分片内真实行"
+  ]
+ }
+}

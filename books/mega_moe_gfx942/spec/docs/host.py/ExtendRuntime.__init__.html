@@ -1,0 +1,10 @@
+<pre class="algo" title="\code{ExtendRuntime.__init__}：控制区与 5 个内核">\Input{layer、kind（main / hybrid）、与另一条路径共享的行缓冲 rows}
+\State $\v{ep.S} \gets$ \Call{CheckCapacity}{layer}；$\v{ep.nblk} \gets \v{ep.S}/128$
+\State wide $\gets \v{ep.S} &gt; 2^{19} \vee \v{ep.S}\cdot\max(H, I) \ge$ OOB \Comment{超出一个描述符的 i32 偏移：内核按 block 取 64 位基址}
+\State $\v{ep.ws} \gets$ symmetric(i32[\Call{Layout}{$E_{\mathrm{loc}}$, world} + $\v{ep.nblk}$])；\Call{BarrierAll}{} \Comment{集体分配；控制区各段的偏移由 layout 给出}
+\State 为 recv 缓冲、$\v{ep.ws}$、$\v{ep.out}$ 建 peer 表；args $\gets$ 所有内核共用的参数 \Comment{\Call{LaunchNamed}{fn, args} 按名字取值；含 sched：ticket、期望行数、GEMM1 完成数（hybrid 加任务表）}
+\State 编译 quant、prep、plan、finish 与大核：\Call{Launcher}{builder, device, key} \Comment{按 (builder, device, key) 缓存}
+\If{main $\vee$ hybrid 且 CU 数 $\in$ HYBRID_CACHE_W} 另编缓存 W 的大核（bcm1 = 0，bcm2 = 1） \Comment{$\v{T} \ge 128 E_{\mathrm{loc}}/8$ 时用：一个 expert 跨多个 block}
+\State grid $\gets \min(\text{CU 数},$ \Call{MegaGrid}{…}$)$ \Comment{持久核：约每 CU 一个 WG}</pre>
+<p>模块常量里记录了几个实测决定：<a class="line-jump" data-jump="host.py::22">PRODUCERS, LAG = 16, 2</a>、<a class="line-jump" data-jump="host.py::37">HYBRID_TAIL_MIN</a>（尾块多大才值得一个 large_M 任务）、
+<a class="line-jump" data-jump="host.py::45">HYBRID_CACHE_W</a>（MI300X 上 hybrid 的 main 任务也缓存 W）。</p>

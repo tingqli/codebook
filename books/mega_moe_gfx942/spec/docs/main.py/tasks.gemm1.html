@@ -1,0 +1,11 @@
+<pre class="algo" title="\code{gemm1}：等 ARRIVED → GEMM1 → done++">\Input{block $\v{gm.b}$（expert $\v{gm.e}$，$\v{gm.nv}$ 行）的 inter 列块 $\v{gm.n}$}
+\Output{预取的下一张票}
+\State A $\gets \v{gm.rA}$ 中 block 的行；x scale $\gets \v{gm.rS}$ 中这些行 \Comment{padding 行指到末尾之外：读到 0}
+\State \Call{Gemm1Task}{$\v{gm.e}, \v{gm.b}, \v{gm.n}$；wait, done, after_k} \Comment{K-loop 一结束，after_k 就预取下一张票}
+\Function{wait}{} \Comment{W 预取已经发出、读 A 之前}
+\If{wave $= 0$} 自旋到 $\v{ep.arr}[\v{gm.b}] \ge \v{gm.nv}$ \Comment{system scope：这些行是别的卡写的}
+\State barrier
+\EndFunction
+\Function{done}{} \Comment{$\v{gm.a2}$ 写穿、vmcnt $= 0$ 之后，wave 0}
+\State $\v{gm.done}[\v{gm.b}] \mathrel{+}= 1$
+\EndFunction</pre>

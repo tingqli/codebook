@@ -1,0 +1,1 @@
+<p>COPY 的 count 字段在 gfx94x 上是 30 位（ROCr 的 count_ext 形式），一个包最多 1 GiB。超过 <code>M = 0x3fffffe0</code>（1 GiB 向下取整到 32 B，块边界保持单元对齐）就切成多次 DispatchPut：前面的块不带信号，最后一块带。队列按序执行，所以最后一块的信号仍然意味着整段到了，expected 依旧每次调用加 1。</p><p>对照第 2 章：anvil 的 CreateCopyPacket 直接把 size − 1 写进 count，超过 1 GiB 的拷贝会被截断。</p>

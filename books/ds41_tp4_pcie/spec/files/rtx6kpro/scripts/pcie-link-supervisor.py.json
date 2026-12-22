@@ -1,0 +1,447 @@
+{
+ "mod_doc": "守护进程：周期巡检每张 NVIDIA GPU 的 PCIe 链路，只把已验证在最高速率/宽度的链路用 Hardware Autonomous Speed/Width Disable 锁住，低速链路先解锁、等待或空闲时重训练。",
+ "func_docs": {
+  "sh": {
+   "summary": "运行一条外部命令（lspci、setpci、nvidia-smi），15 秒超时；成功时返回去掉首尾空白的 stdout，否则返回 None。调用方把 None 当作“没有信息”，所以 setpci 写失败不会被发现。",
+   "params": {
+    "cmd": [
+     "list[str]",
+     "argv 形式的命令"
+    ]
+   },
+   "ret": "str | None：命令输出；非零退出、找不到程序或超时为 None",
+   "helper": true
+  },
+  "read": {
+   "summary": "读 sysfs 里某个 PCI 设备的一个属性文件（如 current_link_speed），读不到返回空串。",
+   "params": {
+    "slot": [
+     "str",
+     "PCI 地址 DDDD:BB:DD.F"
+    ],
+    "name": [
+     "str",
+     "/sys/bus/pci/devices/<slot>/ 下的属性文件名"
+    ]
+   },
+   "ret": "str：文件内容；出错为空串",
+   "helper": true
+  },
+  "speed": {
+   "summary": "从 sysfs 的速率文本（如 “32.0 GT/s PCIe”）取出开头的数字。",
+   "params": {
+    "txt": [
+     "str",
+     "sysfs 速率字符串，可为空"
+    ]
+   },
+   "ret": "float：GT/s；解析不出为 0.0",
+   "helper": true
+  },
+  "gen": {
+   "summary": "把 GT/s 换成 PCIe 代数（32 → 5），只用于日志输出。",
+   "params": {
+    "value": [
+     "float",
+     "链路速率 GT/s"
+    ]
+   },
+   "ret": "int | str：代数；不在表中为 “?”",
+   "helper": true
+  },
+  "gpus": {
+   "summary": "用 lspci -Dn 找出所有 NVIDIA 设备的 function 0（跳过同一张卡的音频等其他功能），再沿 sysfs 真实路径取其父设备，即 GPU 上游的交换机下游端口。返回的是每条 GPU 链路的两端。",
+   "ret": "list[tuple[str, str]]：[(GPU 地址, 父端口地址), ...]"
+  },
+  "link": {
+   "summary": "读一个设备的当前与最大链路速率、宽度（sysfs 的 current_/max_link_speed、current_/max_link_width）。",
+   "params": {
+    "slot": [
+     "str",
+     "PCI 地址（GPU 或交换机端口）"
+    ]
+   },
+   "ret": "tuple：(当前 GT/s, 当前 lane 数, 最大 GT/s, 最大 lane 数)；读不到的项为 0",
+   "helper": true
+  },
+  "effective_max": {
+   "summary": "求链路真正能达到的上限：两端能力的较小者。端点的 max_link_width 报的是卡的能力而非插槽布线，x16 卡插在 x4 槽里若只看卡就会被当成永久降级，修复循环会无休止地解锁、重训练它；一端读到 0 时用另一端。",
+   "ret": "tuple[float, int]：(有效最大速率 GT/s, 有效最大宽度)"
+  },
+  "busy": {
+   "summary": "用 nvidia-smi 按 bus id 查这张卡的 utilization.gpu，超过 20% 视为忙。忙时不强制重训练，因为负载下重训练链路比低速运行更糟；查不到（命令失败、找不到 bus id、解析失败）一律当作空闲。",
+   "params": {
+    "slot": [
+     "str",
+     "GPU 的 PCI 地址"
+    ]
+   },
+   "ret": "bool：True 表示卡在忙"
+  },
+  "setpci": {
+   "summary": "用 setpci 的 reg=value:mask 语法写寄存器，只改 mask 覆盖的位，其余位保持；结果不检查。",
+   "params": {
+    "slot": [
+     "str",
+     "PCI 地址"
+    ],
+    "reg": [
+     "str",
+     "setpci 寄存器名，如 CAP_EXP+30.w"
+    ],
+    "value": [
+     "int",
+     "要写的位值"
+    ],
+    "mask": [
+     "int",
+     "参与写入的位"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "get_reg": {
+   "summary": "用 setpci 读一个寄存器并按十六进制解析。",
+   "params": {
+    "slot": [
+     "str",
+     "PCI 地址"
+    ],
+    "reg": [
+     "str",
+     "setpci 寄存器名"
+    ]
+   },
+   "ret": "int | None：寄存器值；读取或解析失败为 None",
+   "helper": true
+  },
+  "is_locked": {
+   "summary": "看 GPU 一端 Link Control 2 的 bit 5（Hardware Autonomous Speed Disable）是否置位，作为“已锁定”的判据；不读交换机端口一端。",
+   "ret": "bool：bit 5 已置位",
+   "helper": true
+  },
+  "lock": {
+   "summary": "锁定链路：在两端（GPU 与它的交换机下游端口）同时置 Link Control 2 bit 5（Hardware Autonomous Speed Disable）和 Link Control bit 9（Hardware Autonomous Width Disable），两端都不再自主改速率和宽度，空闲时的速率抖动就此停止。两端各有一份控制位、都可能发起自主变速，所以两端都写；它只在链路已验证处于最大值时被调用。",
+   "ret": "str：“locked” 或 “dry-run”"
+  },
+  "unlock": {
+   "summary": "解锁：两端 Link Control 2 的 bits 5:0 写成 0x05——清 bit 5、清 bit 4（Enter Compliance），目标速率设为 5（32 GT/s）；Link Control bit 9 清零，允许重新协商宽度。让一条被锁在低速的链路有机会自己爬回最大值。",
+   "ret": "str：“unlocked” 或 “dry-run”",
+   "helper": true
+  },
+  "retrain": {
+   "summary": "在交换机下游端口的 Link Control 写 bit 5（Retrain Link），触发链路重新训练。这一位只对下游端口/根端口有意义，所以只写 parent；它读回恒为 0。",
+   "params": {
+    "dry": [
+     "bool",
+     "为真时什么也不做"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "pass_once": {
+   "summary": "一次巡检：对每张 GPU 比较当前速率/宽度与 effective_max。在最大值且未锁 → 锁；低于最大值 → 先解锁，最多等 20 秒看能否自己恢复，恢复即锁；仍低且卡空闲 → 强制重训练后再看一次，速率达标才锁；仍低且卡忙 → 保持解锁，下一轮再试。保持的不变式是“只锁经过验证处于最大值的链路”。",
+   "params": {
+    "dry": [
+     "bool",
+     "只报告不改寄存器"
+    ],
+    "verbose": [
+     "bool",
+     "也报告已锁定且正常的链路"
+    ]
+   },
+   "ret": "int：本轮采取动作（锁定或解锁）的 GPU 数"
+  },
+  "main": {
+   "summary": "命令行入口：--interval（默认 60 秒，0 表示只跑一轮）、--dry-run、--verbose；非 root 且非 dry-run 直接退出（setpci 需要 root）。循环调用 pass_once，单轮异常只记日志不退出，作为守护进程持续运行。",
+   "ret": "None"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 52,
+   "needle": "CAP_EXP+10.w",
+   "title": "Link Control",
+   "body": "PCIe 能力结构偏移 0x10 的 16 位寄存器；脚本用其 bit 9（自主宽度禁止）和 bit 5（Retrain Link）。"
+  },
+  {
+   "line": 53,
+   "needle": "CAP_EXP+30.w",
+   "title": "Link Control 2",
+   "body": "偏移 0x30；bit 5 = Hardware Autonomous Speed Disable，bits 3:0 = 目标链路速率（5 = 32 GT/s）。"
+  },
+  {
+   "line": 54,
+   "needle": "SPEED_DIS = 0x0020",
+   "title": "速率锁定位",
+   "body": "置位后该端不再自主改速率，升降两个方向都锁住，所以只能在确认处于最大值后才置。"
+  },
+  {
+   "line": 55,
+   "needle": "WIDTH_DIS = 0x0200",
+   "title": "宽度锁定位",
+   "body": "Link Control bit 9，禁止硬件为省电自主缩窄链路宽度。"
+  },
+  {
+   "line": 56,
+   "needle": "RETRAIN = 0x0020",
+   "title": "重训练位",
+   "body": "写 1 触发链路重新训练，读回恒为 0；只在下游端口（这里是交换机端口）有效。"
+  },
+  {
+   "line": 57,
+   "needle": "TARGET_MASK = 0x003F",
+   "title": "解锁掩码",
+   "body": "覆盖 bits 5:0：一次写同时清 bit 5、清 bit 4（Enter Compliance）并设目标速率。"
+  },
+  {
+   "line": 61,
+   "needle": "BUSY_UTIL_PCT = 20",
+   "title": "忙闲阈值",
+   "body": "utilization.gpu 超过 20% 算忙，忙时不强制重训练。"
+  },
+  {
+   "line": 98,
+   "needle": "if not slot.endswith(\".0\"):",
+   "title": "只取功能 0",
+   "body": "同一张卡的音频等其他 PCI 功能共用这条链路，只处理 .0。"
+  },
+  {
+   "line": 101,
+   "needle": "os.path.basename(os.path.dirname(real))",
+   "title": "父端口",
+   "body": "sysfs 真实路径按拓扑嵌套，GPU 目录的上一级就是交换机下游端口。"
+  },
+  {
+   "line": 119,
+   "needle": "eff_s = min(own_s, par_s)",
+   "title": "两端取小",
+   "body": "链路速率只能是两端都支持的最高值；一端为 0 时用另一端。"
+  },
+  {
+   "line": 133,
+   "needle": "except ValueError:",
+   "title": "失败当空闲",
+   "body": "解析失败或 nvidia-smi 没有输出都返回 False，这时仍可能对一张忙卡重训练。"
+  },
+  {
+   "line": 139,
+   "needle": "{reg}={value:04x}:{mask:04x}",
+   "title": "掩码写",
+   "body": "setpci 的 reg=value:mask 只改 mask 内的位，相当于读-改-写；返回值不检查。"
+  },
+  {
+   "line": 158,
+   "needle": "for d in (slot, parent):",
+   "title": "两端都写",
+   "body": "GPU 和交换机下游端口各有一份控制位，链路两头都可能发起自主变速、变宽，只锁一端挡不住另一端。"
+  },
+  {
+   "line": 168,
+   "needle": "setpci(d, LNKCTL2, TARGET_GEN5, TARGET_MASK)",
+   "title": "解锁并定目标",
+   "body": "清 bit 5 让硬件可以重新协商，同时把目标速率写回 Gen5。"
+  },
+  {
+   "line": 175,
+   "needle": "setpci(parent, LNKCTL, RETRAIN, RETRAIN)",
+   "title": "只在端口触发",
+   "body": "Retrain Link 只对下游端口有效，因此只写 parent，不写 GPU。"
+  },
+  {
+   "line": 185,
+   "needle": "at_max = cur_s >= max_s - 0.01",
+   "title": "最大值判定",
+   "body": "速率留 0.01 GT/s 浮点余量；宽度已知时也必须达到两端较小者。"
+  },
+  {
+   "line": 224,
+   "needle": "if cur_s >= max_s - 0.01:",
+   "title": "只看速率",
+   "body": "重训练后的复查不检查宽度，和 L185 的判定不一致：宽度不足的链路也会被锁。"
+  },
+  {
+   "line": 252,
+   "needle": "except Exception as exc:",
+   "title": "单轮出错不退出",
+   "body": "任何异常只记日志，守护进程继续按间隔巡检。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    51,
+    62
+   ],
+   "title": "寄存器与位",
+   "html": "<p><code>LNKCTL</code> 是 PCIe 能力结构 +0x10 的 Link Control：bit 9 <b>Hardware Autonomous Width Disable</b>（<code>WIDTH_DIS</code>），bit 5 <b>Retrain Link</b>（<code>RETRAIN</code>，只在下游端口有效）。<code>LNKCTL2</code> 是 +0x30 的 Link Control 2：bit 5 <b>Hardware Autonomous Speed Disable</b>（<code>SPEED_DIS</code>），bits 3:0 目标链路速率。</p><p>锁定只置位这两个禁止位；解锁用 <code>TARGET_MASK</code> 一次改写 bits 5:0，清掉禁止位并把目标速率写回 <code>TARGET_GEN5</code>。</p>"
+  },
+  {
+   "lines": [
+    117,
+    121
+   ],
+   "title": "取两端较小者",
+   "html": "<p>GPU 的 <code>max_link_width</code> 只说明卡能做 x16，不代表插槽布了 16 条线；交换机端口一侧反映端口配置。取较小者才是链路真实的上限，否则 x16 卡插在 x4 槽里会被当成永久降级，<code>pass_once</code> 每轮都去解锁、重训练它。</p>"
+  },
+  {
+   "lines": [
+    183,
+    195
+   ],
+   "title": "在最大值才锁",
+   "html": "<p>速率达标（留 0.01 GT/s 余量）且宽度达标才算在最大值。未锁就立即 <code>lock</code>，两端同时写；已锁的只在 verbose 时报告。这是不变式的正面：锁只发生在当场验证过的最大值上。</p>"
+  },
+  {
+   "lines": [
+    197,
+    213
+   ],
+   "title": "低于最大值：解锁再等",
+   "html": "<p>不在最大值时，不论之前是否锁过都先 <code>unlock</code>：被锁在低速的链路自己永远升不回去（手册：一张卡在 Gen2 停了几个小时）。之后每 2 秒复查一次，最多 <code>RECOVER_WAIT</code> 秒，一恢复就 <code>lock</code> 并 <code>break</code>。dry-run 只报告不等待。</p>"
+  },
+  {
+   "lines": [
+    214,
+    229
+   ],
+   "title": "仍低：忙则等，闲则重训练",
+   "html": "<p><code>while</code> 的 <code>else</code> 只在超时未恢复时执行。卡忙（<code>busy</code>）就保持解锁、下一轮再看：Gen2 运行比抖动差，但负载下强制重训练更糟。空闲则对交换机端口写 Retrain Link，3 秒后复查，速率达标才锁；这里不比较宽度，和 L185、L210 不同。</p>"
+  }
+ ],
+ "vars": {
+  "LOG": [
+   "str",
+   "—",
+   "日志前缀"
+  ],
+  "SYS": [
+   "str",
+   "路径",
+   "sysfs 的 PCI 设备目录"
+  ],
+  "NVIDIA_VENDOR": [
+   "str",
+   "—",
+   "lspci -n 输出中的 NVIDIA 厂商号 10de"
+  ],
+  "LNKCTL": [
+   "str",
+   "16 位寄存器",
+   "Link Control（PCIe 能力结构 +0x10）：bit 9 自主宽度禁止，bit 5 Retrain Link"
+  ],
+  "LNKCTL2": [
+   "str",
+   "16 位寄存器",
+   "Link Control 2（+0x30）：bit 5 自主速率禁止，bits 3:0 目标链路速率"
+  ],
+  "SPEED_DIS": [
+   "int",
+   "位掩码",
+   "Link Control 2 bit 5，Hardware Autonomous Speed Disable"
+  ],
+  "WIDTH_DIS": [
+   "int",
+   "位掩码",
+   "Link Control bit 9，Hardware Autonomous Width Disable"
+  ],
+  "RETRAIN": [
+   "int",
+   "位掩码",
+   "Link Control bit 5，Retrain Link（读回恒 0）"
+  ],
+  "TARGET_MASK": [
+   "int",
+   "位掩码",
+   "解锁时一次改写的 bits 5:0"
+  ],
+  "TARGET_GEN5": [
+   "int",
+   "编码",
+   "目标链路速率 5 = 32 GT/s"
+  ],
+  "RECOVER_WAIT": [
+   "float",
+   "s",
+   "解锁后等待链路自行恢复的时长 20 秒"
+  ],
+  "BUSY_UTIL_PCT": [
+   "int",
+   "%",
+   "utilization.gpu 超过此值算忙"
+  ],
+  "GEN_OF": [
+   "dict[float, int]",
+   "GT/s → 代",
+   "速率到 PCIe 代数的映射"
+  ],
+  "slot": [
+   "str",
+   "DDDD:BB:DD.F",
+   "GPU function 0 的 PCI 地址"
+  ],
+  "parent": [
+   "str",
+   "DDDD:BB:DD.F",
+   "GPU 上游的交换机下游端口"
+  ],
+  "cur_s": [
+   "float",
+   "GT/s",
+   "当前链路速率"
+  ],
+  "cur_w": [
+   "int",
+   "lane",
+   "当前链路宽度"
+  ],
+  "max_s": [
+   "float",
+   "GT/s",
+   "两端较小的最大速率"
+  ],
+  "max_w": [
+   "int",
+   "lane",
+   "两端较小的最大宽度"
+  ],
+  "at_max": [
+   "bool",
+   "—",
+   "当前速率与宽度都已达到上限"
+  ],
+  "locked": [
+   "bool",
+   "—",
+   "GPU 端 Link Control 2 bit 5 已置位"
+  ],
+  "deadline": [
+   "float",
+   "s（time.time）",
+   "等待自行恢复的截止时刻"
+  ],
+  "acted": [
+   "int",
+   "个",
+   "本轮锁定或解锁的 GPU 数"
+  ],
+  "eff_s": [
+   "float",
+   "GT/s",
+   "effective_max 算出的速率上限"
+  ],
+  "eff_w": [
+   "int",
+   "lane",
+   "effective_max 算出的宽度上限"
+  ],
+  "bus": [
+   "str",
+   "BB:DD.F",
+   "与 nvidia-smi pci.bus_id 尾部比对的总线号"
+  ]
+ }
+}

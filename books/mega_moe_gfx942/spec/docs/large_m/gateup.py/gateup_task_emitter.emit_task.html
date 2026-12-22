@@ -1,0 +1,13 @@
+<p>256 行 × (128 gate + 128 up) 列：B packet 依次是 gate0、gate1、up0、up1（各 64 行），使每个 wave 的 gate 列与 up 列都连续，SiLU(gate)·up 在寄存器里配对。</p>
+<pre class="algo" title="GateUp \code{emit_task}：256 × (128 + 128) tile">\Input{block 行 $\mathrm{row}_0$ 起 256 行；expert $e$ 的 tile $n$}
+\Output{$\v{gm.a2}$ 的 256 行 × 128 列（FP8）；scale 写到转置的 $[I/128, \text{rows}]$}
+\State A 的 4 个 packet 行：排序行 id → token；8 个 M slice 的 A scale 偏移 \Comment{padding 行：越界偏移，读到 0}
+\State W 与 W scale 的描述符：按 expert 与 tile 偏移 \Comment{B packet 依次是 gate0、gate1、up0、up1}
+\State $\v{lm.acc}, \mathrm{finish} \gets$ \Call{KLoopL}{…}
+\State 读通道因子 $\v{gm.phi}$ \Comment{K-loop 之后寄存器最空}
+\State epilog_hook() \Comment{预取下一张票}
+\State finish()；$y \gets \mathrm{SiLU}(g) \cdot u$ \Comment{per_token：行 scale 与通道因子一起乘，单乘因子可能超出 FP32 范围}
+\State 行 amax $m_r$：lane 内取最大，再与 lane $l \oplus 16$、$l \oplus 32$ 交换，经 LDS 跨 wave 归约 \Comment{lane $l, l \oplus 16, l \oplus 32, l \oplus 48$ 持有同一行的其它列}
+\State LDS $\gets \mathrm{fp8}(y \cdot 240 / \max(m_r, 2^{-117}))$（$m_r = 0$：0），swizzle 布局；barrier
+\State 每次 8 整行 × 128 B（dwordx4）写穿 $\v{gm.a2}$
+\State scale $\max(m_r, 2^{-117}) / 240$（$m_r = 0$：0）写到转置的位置 \Comment{padding 行也写：FP8 0，scale 0}</pre>

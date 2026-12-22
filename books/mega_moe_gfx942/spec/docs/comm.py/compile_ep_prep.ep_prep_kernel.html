@@ -1,0 +1,7 @@
+<p>见各段的段落注释（左侧 ┏ 行，悬浮展开）。几个关键约束：</p>
+<ul>
+<li><b>ARRIVED 在 CFLAG 之前清零</b>：任何源卡都要先看到本卡的 CFLAG 才会进大核往本卡 ARRIVED 加，所以 prep 一开始就清，<code>vmcnt(0)</code> 后才发 CFLAG；</li>
+<li><b>行布局</b>：目标卡上 expert g 的行从 <code>base_g</code> 起，源卡 s 的第 i 条路由放在 <a class="line-jump" data-jump="comm.py::_mega_row_fn._mega_row">_mega_row</a> 给出的位置（源卡轮转交错），各卡算出的行号互不冲突；</li>
+<li><b>发送 key</b>：本卡发往 expert g 的路由 <code>idx = 0..C[me][g]-1</code> 的行号随 idx 递增，所以每个 block 对应一段连续的 idx；按段（而不是逐条）统计每个 key 的路由数，
+段的边界在「整齐交错区」直接算，在压缩区二分查找。</li>
+</ul>

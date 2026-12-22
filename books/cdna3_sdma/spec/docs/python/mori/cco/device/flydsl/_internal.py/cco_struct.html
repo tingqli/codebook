@@ -1,0 +1,1 @@
+<p><code>fx.struct</code> 按字段注解重建一个纯数据类，方法会丢掉。cco_struct 先收集类里的方法和 property，调用 fx.struct，再把它们挂回去。因为结构实现了 <code>__construct_from_ir_values__</code>，scf.if / scf.for 重建出来的值还是这个带方法的类，句柄跨控制流仍然能用。</p>

@@ -1,0 +1,9 @@
+<p>large_M 的 K-loop：256 排序行 × 256 W 行，2×4 wave 网格，每个 128-K block：A（FP8）与 B（fd2 解码成 FP8，32-K 组 scale 已折叠）各经一个 32 KiB LDS tile。</p>
+<ul>
+<li><b>B 常驻（held）</b>：stage 0 把整个 K block 的 B 从 LDS 读进寄存器 <code>held</code>；<b>A 流式</b>：每个 stage 一个 64 行 packet；</li>
+<li><b>两层累加</b>：每对 (M slice, 2 个 N slice) 的 4 步 MFMA 先进 <code>partial</code>，下一对的 MFMA 之间插入上一对的退休 <code>fma(partial, scale_a, accum)</code>——
+A scale 按行乘，2 个 MFMA 的 XDL 延迟掩盖 FMA 依赖（<a class="line-jump" data-jump="large_m/kloop.py::k_loop.issue_pairs">issue_pairs</a>）；</li>
+<li><b>跳过空 stage</b>：<code>rows ≤ stage·64</code> 时整个 stage 不发 MFMA，<a class="line-jump" data-jump="large_m/kloop.py::k_loop.retire_tail">retire_tail</a> 用无分支 select 退休最后一个有效 stage（分支只差目标的写法会变成动态 accum 下标，落进 scratch）；</li>
+<li><b>错拍</b>：Group 1（wave 4-7）在序言后多等一个 barrier，其访存阶段与 Group 0 的高优先级（<code>s_setprio 3</code>）MFMA 阶段交错。</li>
+</ul>
+<p>累加器 <code>accum[4, 32]</code>（128 VGPR）：列 <code>m·4 + n</code> 是 M slice m × N slice n 的 4 个 f32。per_token 时 MFMA 直接累加进 accum，不乘 A scale。</p>

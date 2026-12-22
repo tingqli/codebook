@@ -1,0 +1,12 @@
+<p>expert e 的 a2 行 × 输出列 <code>[n·256, (n+1)·256)</code>（W2 的第 <code>e·H + 列</code> 行）。每 wave 32 列（2 个 16 列块），TR=False：lane 持有 4 行 × 1 列，
+所以每 lane 的 4 个路由权重用一次 16 B LDS 读拿到（<code>ratio4</code>）。</p>
+<pre class="algo" title="\code{gemm2_task}：down GEMM → ×权重 → bf16 tile">\Input{expert $\v{gm.e}$ 的 $\v{gm.a2}$ 行 $[\mathrm{row}_0, \mathrm{row}_0 + \v{gm.nv})$，输出列块 $\v{gm.n}$；调用方的 before、wait、weights、scatter}
+\State $\v{gm.R} \gets$ 行变体；每 wave 32 列：W2 的第 $H\v{gm.e} + \text{列}$ 行；读通道指数 \Comment{TR = False：lane 持有 4 行 × 1 列}
+\State 发出 W 预取；data $\gets$ before$(\v{gm.R})$；wait() \Comment{small_M 在 before 里预读权重与源 id}
+\State $\v{gm.gamma}, \v{gm.fin} \gets$ \Call{Ratios}{$\v{gm.a2s}$}
+\State $\v{acc} \gets$ \Call{Run}{$\v{gm.R}$}，每个 128-K 组 $g$ 开头 $\v{acc} \gets \v{acc} \cdot \v{gm.gamma}_g$
+\State after_k()
+\State $v \gets \v{acc} \cdot (\omega \cdot \v{gm.fin}) \cdot \v{gm.phi}$，$\omega \gets$ weights() \Comment{本 lane 4 行的 $\v{gm.fin}$：一次 16 B LDS 读}
+\State barrier \Comment{比值表 / A 区域不再用：腾给 staging tile}
+\State LDS tile $[\v{gm.R}, 256] \gets \mathrm{bf16}(v)$；barrier
+\State scatter$(\v{gm.R}, \mathrm{data})$ \Comment{main：BF16 原子加回源卡 out}</pre>

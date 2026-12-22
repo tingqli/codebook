@@ -1,0 +1,2 @@
+<p>⑤ finish（1 WG，64 线程）：本卡大核退出时，它发出的所有远端 BF16 原子都已完成。lane r 向 rank r 的 <code>FFLAG[me]</code> 写 epoch 并等本卡 <code>FFLAG[r] == epoch</code>，
+lane 0 再写 <code>calls[0] = epoch</code>——下一次调用的 epoch 由它推出。各卡的 out 此后可以交给下一层。</p>

@@ -1,0 +1,8 @@
+<p>构建 small_M 的单一大核：grid = <code>NUM_CU × WPC</code>（整卡），512 线程 / WG（8 wave）。trace 期常量决定了核里的一切布局：</p>
+<ul>
+<li><code>BM</code> m-tile 行数（16/32/64），<code>ROWV</code> 是 ≤ BM 的行变体（16/32/48/64）：一个单元按实际行数挑最小的变体；</li>
+<li><code>NG = I/128</code>、<code>ND = H/256</code>：每个 m-tile 的 GEMM1 / GEMM2 单元数；<code>MAXT</code> = 最多能收到的 m-tile 数（<a class="line-jump" data-jump="protocol.py::small_max_tiles">small_max_tiles</a>）；</li>
+<li>LDS：GEMM 用的 <code>LDS_GEMM</code>（A 双缓冲 + ratio 表，或 bf16 输出 tile）之后放 <code>L_CNT[E_LOCAL]</code>（每 expert 行数）、<code>L_TB[E_LOCAL+1]</code>（每 expert 的首个 m-tile 与总数）、
+<code>L_BC[4]</code>（wave 0 向全 WG 广播的字）、<code>L_PEER</code>（各 rank 堆基址）；</li>
+<li><code>DONE_UNIT = 64</code>：每个源卡的 16 个 Producer 各加 4，所以第 k 次调用时 <code>done[s]</code> 应等于 <code>k·64</code>——等待目标是 <code>epoch·DONE_UNIT</code>，计数器永不清零。</li>
+</ul>

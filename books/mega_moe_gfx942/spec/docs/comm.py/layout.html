@@ -1,0 +1,46 @@
+<p>跨内核共享的两块控制区（i32）的偏移表，prep / plan / 大核 / finish 都从这里取偏移：</p>
+<div class="diagram-box">
+      <svg class="diagram" viewBox="0 0 850 225" width="850" height="225">
+        <text x="18" y="22" font-size="13" font-weight="700" fill="currentColor">ws (MORI 对称堆，int32，跨卡 P2P 读写)</text>
+        <rect x="18" y="34" width="260" height="48" rx="5" fill="#1f6feb" fill-opacity="0.15" stroke="#1f6feb"/>
+        <text x="148" y="55" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">counts [NPES][E_GLOBAL]</text>
+        <text x="148" y="72" text-anchor="middle" font-size="10.5" fill="#59636e">prep 互相写入各卡发往各 expert 的行数</text>
+        <rect x="284" y="34" width="150" height="48" rx="5" fill="#d29922" fill-opacity="0.16" stroke="#d29922"/>
+        <text x="359" y="55" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">CFLAG [NPES]</text>
+        <text x="359" y="72" text-anchor="middle" font-size="10.5" fill="#59636e">prep 计数写完标志</text>
+        <rect x="440" y="34" width="150" height="48" rx="5" fill="#a371f7" fill-opacity="0.16" stroke="#a371f7"/>
+        <text x="515" y="55" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">FFLAG [NPES]</text>
+        <text x="515" y="72" text-anchor="middle" font-size="10.5" fill="#59636e">finish 全卡完成标志</text>
+        <rect x="596" y="34" width="236" height="48" rx="5" fill="#2da44e" fill-opacity="0.16" stroke="#2da44e"/>
+        <text x="714" y="55" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">ARRIVED [num_blocks]</text>
+        <text x="714" y="72" text-anchor="middle" font-size="10.5" fill="#59636e">Producer 远端 atomic_add 到达行数</text>
+
+        <text x="18" y="116" font-size="13" font-weight="700" fill="currentColor">sched (本卡显存，int32，Mega Kernel 内跨 XCD 调度)</text>
+        <rect x="18" y="128" width="130" height="54" rx="5" fill="#f85149" fill-opacity="0.14" stroke="#f85149"/>
+        <text x="83" y="149" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">tickets [8]</text>
+        <text x="83" y="167" text-anchor="middle" font-size="10" fill="#59636e">偏移 0..7 (每 XCD 1 个)</text>
+        <rect x="154" y="128" width="136" height="54" rx="5" fill="#d29922" fill-opacity="0.14" stroke="#d29922"/>
+        <text x="222" y="149" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">qend [8] (hybrid)</text>
+        <text x="222" y="167" text-anchor="middle" font-size="10" fill="#59636e">偏移 8..15 (队列任务尾)</text>
+        <rect x="296" y="128" width="130" height="54" rx="5" fill="#1f6feb" fill-opacity="0.14" stroke="#1f6feb"/>
+        <text x="361" y="149" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">expected [B]</text>
+        <text x="361" y="167" text-anchor="middle" font-size="10" fill="#59636e">每 block 预期有效行数</text>
+        <rect x="432" y="128" width="125" height="54" rx="5" fill="#2da44e" fill-opacity="0.14" stroke="#2da44e"/>
+        <text x="494" y="149" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">done [B]</text>
+        <text x="494" y="167" text-anchor="middle" font-size="10" fill="#59636e">GEMM1 完成 tile 数</text>
+        <rect x="563" y="128" width="125" height="54" rx="5" fill="#a371f7" fill-opacity="0.14" stroke="#a371f7"/>
+        <text x="625" y="149" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">scaled [B]</text>
+        <text x="625" y="167" text-anchor="middle" font-size="10" fill="#59636e">large_M scale 转置完</text>
+        <rect x="694" y="128" width="138" height="54" rx="5" fill="#58a6ff" fill-opacity="0.16" stroke="#58a6ff"/>
+        <text x="763" y="149" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">task_list [B]</text>
+        <text x="763" y="167" text-anchor="middle" font-size="10" fill="#59636e">hybrid: (e&lt;&lt;20)|(b*2+lg)</text>
+        <text x="18" y="208" font-size="11.5" fill="#59636e">注：CFLAG / FFLAG 写入单调递增 epoch = calls[0] + 1，无需每轮清零，仅在 finish 推进 calls[0]。</text>
+      </svg>
+      <div class="diagram-caption">图 3-1：ws 与 sched 控制区的精确内存布局</div>
+    </div>
+<ul>
+<li><code>ws</code>（MORI 对称堆，跨卡读写）：<code>counts[NPES][E_GLOBAL]</code>、<code>CFLAG[NPES]</code>、<code>FFLAG[NPES]</code>、<code>ARRIVED[blocks]</code>（<a class="line-jump" data-jump="protocol.py::ws_layout">ws_layout</a>）；</li>
+<li><code>plan</code>（本卡）：<code>PLAN_TOTAL / MIN / BASE</code>（每个全局 expert 的总行数、单源最少行数、在目标卡的起始行）、<code>PLAN_QSTART[NPES][9]</code>（每个目标卡 8 条队列的起始 block）、
+<code>PLAN_KEY_BASE / CURSOR[64]</code>（每个发送 key 的起点与游标）；hybrid 再加每本地 expert 的首个任务与 large_M 任务数；</li>
+<li><code>P_*</code> / <code>L_*</code>：prep 与 plan 各自的 LDS 布局。</li>
+</ul>

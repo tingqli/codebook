@@ -1,0 +1,75 @@
+{
+ "mod_doc": "large_M 任务封装（Hybrid 路径的大任务）：在 Mega Kernel 中驱动 256 行块的 GateUp 与 Down tile。`GateUp(b, 0)` 等待 `arrived[b]` 到齐后，顺手将本块 A scale 转置写入 `recv_scale_t [K/128, rows]`（每 16 行占一条 cache line）并置 `scaled[b]` 唤醒同块其余 tile（`per_token` 模式下无需转置，所有 tile 直接等 `arrived[b]`）。所有跨 XCD 等待仅失效 L1，依赖本地显存 MTYPE_RW 的硬件 L2 一致性。",
+ "func_docs": {
+  "tasks": {
+   "summary": "构建 large_M GEMM 任务集合 → `SimpleNamespace(gateup, down, gate_tiles, down_tiles)` 供 `mega_kernel` 使用。`block_m` 指定外层块大小：256（纯 large_M）或 128（Hybrid 中一个 large_M 任务跨 2 个 128-row block，`block` 为首块号）；`a2s` 指定转置 a2 scale 的参数名。",
+   "params": {
+    "a2s": [
+     "str",
+     "转置 a2 scale 的参数名（hybrid：pA2ScaleT）"
+    ],
+    "shape": [
+     "**kwargs",
+     "mega_kernel 的层参数"
+    ]
+   },
+   "ret": ""
+  },
+  "tasks.task_rows": {
+   "summary": "读取当前任务所跨各子块的预期有效行数列表及其总和。",
+   "ret": ""
+  },
+  "tasks.transpose_block_scales": {
+   "summary": "由 `GateUp tile 0` 执行：将起始于 `row0` 的本块 A scales `[rows, KB]` 转置写入 `pRecvScaleT [KB, rows]`（padding 填 0），完成后递增 `flag`；线程 `t` 负责第 `t % 256` 行的前半或后半。",
+   "params": {
+    "expected": [
+     "fx.Int32",
+     "当前块预期到达的有效路由行数"
+    ],
+    "flag": [
+     "fx.Int64",
+     "同步标志位地址 (如 sched.scaled[b])"
+    ]
+   },
+   "ret": ""
+  },
+  "tasks.gateup_task": {
+   "summary": "Large_M GateUp 任务入口：等待 arrived 或 scaled → (tile 0 顺手转置 A scale) → 调 emit_gateup → 递增 sched.done[block]。",
+   "ret": "fx.Int32 (预取 ticket)"
+  },
+  "tasks.down_task": {
+   "summary": "Large_M Down 任务入口：等待 sched.done[block] >= NG → 调 emit_down 完成计算与跨卡 BF16 Combine。",
+   "ret": "fx.Int32 (预取 ticket)"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 75,
+   "needle": "def transpose_block_scales(",
+   "title": "GateUp(tile=0) 顺手转置 A Scale",
+   "body": "把 256 行的 A scale 从行优先 <code>[rows, KB]</code> 转置为列优先 <code>[KB, rows]</code> 写入 <code>pRecvScaleT</code>，使 K-loop 里每 16 个连续行的 scale 恰好落入 1 条 64B cache line。内嵌 <code>s_mov_b32</code> 防止 LLVM 合并乘积产生 waterfall loop。"
+  },
+  {
+   "line": 120,
+   "needle": "def gateup_task(",
+   "title": "Large_M GateUp 协作同步",
+   "body": "<code>per_1x128</code> 模式下：只有 <code>tile == 0</code> 等待 <code>arrived[b, b+1]</code> 并做 scale 转置、置 <code>scaled[b]=1</code>；其余 tile 只需等 <code>scaled[b] &gt;= 1</code> 即可开算。"
+  },
+  {
+   "line": 173,
+   "needle": "def down_task(",
+   "title": "Large_M Down 任务包装",
+   "body": "等待 <code>done[b] &gt;= NG</code> 后调用 <code>emit_down</code>，直接消费 <code>pA2</code> 与转置后的 <code>pA2ScaleT</code>。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    123,
+    145
+   ],
+   "title": "等待：tile 0 等 ARRIVED，其它 tile 等 scaled",
+   "html": "<p>只等本任务两个 block 的期望行数。per 1×128：tile 0 等 <code>ARRIVED</code> 齐了再转置 A scale 并置 <code>scaled[b]</code>，其它 tile 只等 <code>scaled[b] ≥ 1</code>\n（agent scope，本卡另一个 XCD 写的）——转置只做一次。per_token：没有转置，每个 tile 都等 ARRIVED。</p>"
+  }
+ ]
+}

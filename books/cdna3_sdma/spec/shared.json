@@ -1,0 +1,2216 @@
+{
+ "var_meta": {
+  "queueBuf": [
+   "uint32_t*",
+   "[65536] dword",
+   "环形队列（HBM，未缓存，256 KiB）：包按 dword 排放，引擎从 rptr 执行到 wptr"
+  ],
+  "rptr": [
+   "HSAuint64*",
+   "",
+   "读指针：引擎执行到的字节下标，由引擎写回（libhsakmt 在主机内存里分配）"
+  ],
+  "wptr": [
+   "HSAuint64*",
+   "",
+   "写指针影子（主机内存）：与门铃写同一值，调度器重新映射队列时从这里读回"
+  ],
+  "doorbell": [
+   "HSAuint64*",
+   "",
+   "门铃（MMIO，8 B）：写入新的 wptr 字节下标唤醒引擎；页内偏移决定 kernel 写能否敲到本引擎"
+  ],
+  "cachedWptr": [
+   "uint64_t*",
+   "",
+   "已预留到的字节下标 W（未缓存设备内存）：anvil 对它 CAS，cco 对它 fetch_add"
+  ],
+  "committedWptr": [
+   "uint64_t*",
+   "",
+   "已发布到的字节下标 C（未缓存设备内存）：前驱发布完才推进；cco 用最高位 RINGING 标记门铃所有权"
+  ],
+  "cachedHwReadIndex": [
+   "uint64_t",
+   "",
+   "本份句柄拷贝缓存的 rptr：只要求不超过真实值，看似满时重读"
+  ],
+  "cachedWptr_": [
+   "uint64_t*",
+   "",
+   "W 的存储（hipExtMallocWithFlags 未缓存）"
+  ],
+  "committedWptr_": [
+   "uint64_t*",
+   "",
+   "C 的存储（hipExtMallocWithFlags 未缓存）"
+  ],
+  "queueBuffer_": [
+   "void*",
+   "",
+   "环的存储（hsaKmtAllocMemory，显存、主机可见）"
+  ],
+  "queue_": [
+   "HsaQueueResource",
+   "",
+   "KFD 返回的队列资源：QueueId、rptr / wptr 地址、门铃地址"
+  ],
+  "deviceHandle_": [
+   "SdmaQueueDeviceHandle*",
+   "",
+   "设备内存里的句柄，kernel 读它"
+  ],
+  "engineId_": [
+   "uint32_t",
+   "",
+   "队列所在引擎"
+  ],
+  "SDMA_QUEUE_SIZE": [
+   "constexpr uint32_t",
+   "",
+   "环的字节数 256 KiB（KFD 的 RB_SIZE = 16）"
+  ],
+  "MAX_RETRIES": [
+   "constexpr long long",
+   "",
+   "所有自旋的上限 2^34 次，之后 __builtin_trap"
+  ],
+  "queue_size_in_bytes": [
+   "const uint64_t",
+   "",
+   "环的字节数（= SDMA_QUEUE_SIZE）"
+  ],
+  "cur_index": [
+   "uint64_t",
+   "",
+   "读到的 W：本次预留的起点"
+  ],
+  "new_index": [
+   "uint64_t",
+   "",
+   "预留后的 W = 起点 + 补齐 + 包长"
+  ],
+  "retries": [
+   "long long",
+   "",
+   "自旋次数"
+  ],
+  "base": [
+   "uint64_t",
+   "",
+   "本次预留的起点：发布时等 C 追到它（anvil 在回绕补齐之前；cco 的单元对齐起点）"
+  ],
+  "startBase": [
+   "uint64_t",
+   "",
+   "两次预留中第一次的起点：一次发布两包时等 C 追到它"
+  ],
+  "pendingWptr": [
+   "uint64_t",
+   "",
+   "写包游标：从起点开始，写完即本次发布的终点"
+  ],
+  "offset": [
+   "uint64_t",
+   "",
+   "回绕补齐的字节数（anvil）或缓冲 / 窗口内偏移，视上下文"
+  ],
+  "slot_offset": [
+   "uint64_t",
+   "",
+   "回绕补齐的字节数"
+  ],
+  "numOffsetDwords": [
+   "const uint32_t",
+   "",
+   "补齐的 dword 数"
+  ],
+  "numDwords": [
+   "const uint32_t",
+   "",
+   "包的 dword 数"
+  ],
+  "base_index_in_dwords": [
+   "uint64_t",
+   "",
+   "写入位置在环内的 dword 下标"
+  ],
+  "packetPtr": [
+   "uint32_t*",
+   "",
+   "把包当 dword 数组读"
+  ],
+  "val": [
+   "uint64_t",
+   "",
+   "读到的 C（submitPacket）"
+  ],
+  "copy_packet": [
+   "SDMA_PKT_COPY_LINEAR",
+   "",
+   "要提交的 COPY_LINEAR 包"
+  ],
+  "signal_packet": [
+   "SDMA_PKT_ATOMIC",
+   "",
+   "拷贝后给计数加 1 的 ATOMIC 包"
+  ],
+  "packet_d": [
+   "SDMA_PKT_COPY_LINEAR",
+   "",
+   "数据包：COPY_LINEAR"
+  ],
+  "packet_s": [
+   "SDMA_PKT_ATOMIC",
+   "",
+   "信号包：ATOMIC ADD64"
+  ],
+  "HEADER_UNION": [
+   "union",
+   "1 dword",
+   "包头：低 8 位 op、次 8 位 sub_op，其余位因包而异"
+  ],
+  "COUNT_UNION": [
+   "union",
+   "1 dword",
+   "COPY 的 count：30 位，字节数 − 1"
+  ],
+  "PARAMETER_UNION": [
+   "union",
+   "1 dword",
+   "COPY 的参数 dword（字节序交换等），mori 全 0"
+  ],
+  "DW_0_DATA": [
+   "unsigned int",
+   "",
+   "第 0 个 dword 的整体值"
+  ],
+  "DW_1_DATA": [
+   "unsigned int",
+   "",
+   "第 1 个 dword 的整体值"
+  ],
+  "op": [
+   "unsigned int : 8",
+   "",
+   "操作码（NOP 0、COPY 1、FENCE 5、POLL_REGMEM 8、ATOMIC 10 …）"
+  ],
+  "sub_op": [
+   "unsigned int : 8",
+   "",
+   "子操作（COPY：0 LINEAR、36 LARGE_SUB_WINDOW）"
+  ],
+  "count": [
+   "unsigned int",
+   "",
+   "长度字段：COPY 为字节数 − 1（30 位），NOP 为后随 dword 数"
+  ],
+  "broadcast": [
+   "unsigned int : 1",
+   "",
+   "COPY 的广播位：一个源、两个目的"
+  ],
+  "operation": [
+   "unsigned int : 7",
+   "",
+   "ATOMIC 的操作号：47 = ADD64"
+  ],
+  "mem_poll": [
+   "unsigned int : 1",
+   "",
+   "POLL_REGMEM：1 轮询内存，0 轮询寄存器"
+  ],
+  "func": [
+   "unsigned int : 3",
+   "",
+   "POLL_REGMEM 的比较：0 恒真、1 <、2 ≤、3 =、4 ≠、5 ≥、6 >"
+  ],
+  "retry_count": [
+   "unsigned int : 12",
+   "",
+   "POLL_REGMEM 的重试次数，0xFFF 为无限"
+  ],
+  "SDMA_OP_COPY": [
+   "const unsigned int",
+   "",
+   "操作码 1：COPY"
+  ],
+  "SDMA_OP_ATOMIC": [
+   "const unsigned int",
+   "",
+   "操作码 10：ATOMIC"
+  ],
+  "SDMA_OP_FENCE": [
+   "const unsigned int",
+   "",
+   "操作码 5：FENCE"
+  ],
+  "SDMA_OP_POLL_REGMEM": [
+   "const unsigned int",
+   "",
+   "操作码 8：POLL_REGMEM"
+  ],
+  "SDMA_SUBOP_COPY_LINEAR": [
+   "const unsigned int",
+   "",
+   "COPY 的子操作 0：线性拷贝"
+  ],
+  "SDMA_SUBOP_COPY_LINEAR_LARGE_SUB_WINDOW": [
+   "const unsigned int",
+   "",
+   "COPY 的子操作 36：2D 子窗口（SDMA 4.4.x）"
+  ],
+  "SDMA_ATOMIC_ADD64": [
+   "const unsigned int",
+   "",
+   "ATOMIC 的 operation 47：64 位加"
+  ],
+  "SDMA_PKT_COPY_LINEAR": [
+   "struct",
+   "28 B",
+   "COPY_LINEAR 包"
+  ],
+  "SDMA_PKT_ATOMIC": [
+   "struct",
+   "32 B",
+   "ATOMIC 包"
+  ],
+  "SDMA_PKT_FENCE": [
+   "struct",
+   "16 B",
+   "FENCE 包"
+  ],
+  "SDMA_PKT_COPY_BROADCAST": [
+   "struct",
+   "36 B",
+   "广播 COPY 包"
+  ],
+  "SDMA_PKT_POLL_REGMEM": [
+   "struct",
+   "24 B",
+   "POLL_REGMEM 包"
+  ],
+  "SDMA_PKT_COPY_LARGE_SUB_WINDOW": [
+   "struct",
+   "80 B",
+   "2D 拷贝包"
+  ],
+  "laneId": [
+   "const int",
+   "",
+   "lane 号 threadIdx.x mod warpSize"
+  ],
+  "warpId": [
+   "const int",
+   "",
+   "wave 号 threadIdx.x / warpSize"
+  ],
+  "nWarps": [
+   "const int",
+   "",
+   "每个 workgroup 的 wave 数"
+  ],
+  "queueId": [
+   "int",
+   "",
+   "队列号（anvil 的 warp put 里 = laneId；cco 里是调用方给的队列号）"
+  ],
+  "rand_size": [
+   "const size_t",
+   "",
+   "每条队列的字节数 ⌊copy_size / queNum⌋；copy_size < queNum 时为 0"
+  ],
+  "perq_send_size": [
+   "size_t",
+   "",
+   "本 lane 拷贝的字节数：rand_size，最后一条队列拿余数"
+  ],
+  "srcPtr": [
+   "char* / uint8_t*",
+   "",
+   "本次拷贝的源地址"
+  ],
+  "dstPtr": [
+   "char* / uint8_t*",
+   "",
+   "本次拷贝的目的地址（对端时是 peerPtrs[pe] + 偏移）"
+  ],
+  "devicehandles": [
+   "SdmaQueueDeviceHandle**",
+   "",
+   "发往这个 PE 的队列句柄（sdmaNumQueue 个）"
+  ],
+  "signalAddr": [
+   "HSAuint64*",
+   "",
+   "发往这个 PE 的各队列的完成计数"
+  ],
+  "peSlot": [
+   "int",
+   "",
+   "按全局 PE 号索引的槽位"
+  ],
+  "intraNodePe": [
+   "int",
+   "",
+   "按全局 PE 号索引的槽位（名字沿用节点内 PE）"
+  ],
+  "heapObj": [
+   "SymmMemObj*",
+   "",
+   "对称堆的对象：peerPtrs、队列句柄、计数数组"
+  ],
+  "globalGpuStates": [
+   "GpuStates*",
+   "",
+   "设备侧全局状态：对称堆基址与对象"
+  ],
+  "destAddr": [
+   "uintptr_t",
+   "",
+   "目的的地址值"
+  ],
+  "peerPtrs": [
+   "uintptr_t*",
+   "[npes]",
+   "各 PE 上那一份的地址（已映射给本卡）"
+  ],
+  "deviceHandles_d": [
+   "SdmaQueueDeviceHandle**",
+   "[npes · sdmaNumQueue]",
+   "按全局 PE 分段的队列句柄指针"
+  ],
+  "signalPtrs": [
+   "HSAuint64*",
+   "[npes · sdmaNumQueue]",
+   "按全局 PE 分段的完成计数（本卡）"
+  ],
+  "expectSignalsPtr": [
+   "HSAuint64*",
+   "[npes · sdmaNumQueue]",
+   "按全局 PE 分段的期望计数"
+  ],
+  "sdmaNumQueue": [
+   "int",
+   "",
+   "每个对端的 SDMA 队列数"
+  ],
+  "heapBaseAddr": [
+   "uintptr_t",
+   "",
+   "本卡对称堆的基址"
+  ],
+  "localPtr": [
+   "void*",
+   "",
+   "对称对象在本卡的地址"
+  ],
+  "threadLinearId": [
+   "const size_t",
+   "",
+   "全局线程号 blockIdx · blockDim + threadIdx"
+  ],
+  "numQueues": [
+   "const int",
+   "",
+   "每个对端的队列数"
+  ],
+  "qId": [
+   "int",
+   "",
+   "队列号（shmem：threadLinearId mod numQueues；cco：调用方给的队列号）"
+  ],
+  "targetPe": [
+   "int",
+   "",
+   "目的 PE"
+  ],
+  "bytesPerPeer": [
+   "const size_t",
+   "",
+   "发往每个 PE 的字节数"
+  ],
+  "sendBytesBase": [
+   "const size_t",
+   "",
+   "每条队列的字节数 ⌊bytesPerPeer / numQueues⌋"
+  ],
+  "srcByteOffset": [
+   "size_t",
+   "",
+   "输入里第 targetPe 段第 qId 份的偏移"
+  ],
+  "destByteOffset": [
+   "size_t",
+   "",
+   "PE targetPe 的输出里第 myPe 段第 qId 份的偏移"
+  ],
+  "sendBytes": [
+   "size_t",
+   "",
+   "这一份的字节数（最后一份拿余数）"
+  ],
+  "flags": [
+   "uint64_t*",
+   "[npes]",
+   "到达标志（all-to-all）；cco 的包装里是 SdmaFlags 位字"
+  ],
+  "flag_val": [
+   "int",
+   "",
+   "AMO_ADD 的加数 1"
+  ],
+  "spinCount": [
+   "int",
+   "",
+   "等待标志的自旋次数，超过 10^7 打印超时并放弃"
+  ],
+  "sender": [
+   "int",
+   "",
+   "正在等的发送方 PE"
+  ],
+  "stageData": [
+   "T*",
+   "",
+   "输出中转缓冲的本卡地址"
+  ],
+  "inputData": [
+   "T*",
+   "",
+   "输入"
+  ],
+  "wall_clock64": [
+   "long long ()",
+   "",
+   "恒定频率的墙钟计数（MI300 上 100 MHz；以 hipDeviceAttributeWallClockRate 为准）"
+  ],
+  "signalIdx": [
+   "const int",
+   "",
+   "使用的计数格"
+  ],
+  "packetGlobalIndex": [
+   "const int",
+   "",
+   "全局包号：时间戳数组的下标"
+  ],
+  "warpGlobalIndex": [
+   "const int",
+   "",
+   "全局 wave 号：每轮时间戳的下标"
+  ],
+  "total_size": [
+   "const size_t",
+   "",
+   "每个 wave 拷贝的总字节数 copy_size · numCopyCommands"
+  ],
+  "queueSelector": [
+   "const int",
+   "",
+   "目的组内第几条队列"
+  ],
+  "queueIdx": [
+   "const int",
+   "",
+   "使用的队列 = 目的号 · numOfQueues + queueSelector"
+  ],
+  "blockIdWithInDst": [
+   "const int",
+   "",
+   "workgroup 在目的组内的序号"
+  ],
+  "numOfWGPerDst": [
+   "const int",
+   "",
+   "每个目的组的 workgroup 数"
+  ],
+  "dstIdx": [
+   "const int",
+   "",
+   "目的号 blockIdx mod numOfDestinations"
+  ],
+  "kCopyBytes": [
+   "constexpr size_t",
+   "",
+   "探针每次拷贝 4 KiB"
+  ],
+  "kWaitMs": [
+   "constexpr double",
+   "",
+   "等 FENCE 的时限 200 ms"
+  ],
+  "kConnectChannels": [
+   "constexpr int",
+   "",
+   "探针让 connect 建的通道数"
+  ],
+  "ringable": [
+   "const bool",
+   "",
+   "判据认为 kernel 能否敲响这个门铃"
+  ],
+  "ran": [
+   "const bool",
+   "",
+   "设备侧提交后 FENCE 是否在时限内写到"
+  ],
+  "afterHost": [
+   "const char*",
+   "",
+   "主机补敲门铃后的结果：COMPLETES / still stuck"
+  ],
+  "fixOn": [
+   "const bool",
+   "",
+   "是否设了 MORI_SDMA_ALIGN_DEVICE_DOORBELL"
+  ],
+  "failures": [
+   "int",
+   "",
+   "失败计数，非 0 时退出码为 1"
+  ],
+  "engines": [
+   "std::vector<uint32_t>",
+   "",
+   "候选引擎号，通道按 c mod 个数轮流落在上面"
+  ],
+  "mask": [
+   "uint32_t",
+   "",
+   "引擎掩码（主机侧）；POLL_REGMEM 里是比较前与上的掩码；cco 的 wave 原语里是 lane 掩码"
+  ],
+  "channels": [
+   "SdmaQueueVector&",
+   "",
+   "链路 (srcNode, dstNode) 的通道（进程级共享）"
+  ],
+  "parked": [
+   "SdmaQueueVector",
+   "",
+   "暂扣的队列：链路通道建齐后释放"
+  ],
+  "numEngines": [
+   "const int",
+   "",
+   "候选引擎个数"
+  ],
+  "mi308x": [
+   "const bool",
+   "",
+   "源卡是否 MI308X"
+  ],
+  "blockRouted": [
+   "const bool",
+   "",
+   "kernel 写门铃是否按 32 B 块路由（gfx942 / gfx950）"
+  ],
+  "balance": [
+   "const bool",
+   "",
+   "是否走 MI308X 的链路均衡"
+  ],
+  "evenEngines": [
+   "std::vector<uint32_t>",
+   "",
+   "折叠到偶数号并去重后的引擎"
+  ],
+  "backing": [
+   "uint32_t",
+   "",
+   "奇数号背后的偶数引擎 e & ~1"
+  ],
+  "seen": [
+   "uint32_t",
+   "",
+   "已收的偶数引擎（奇数引擎探针，位掩码）；cco 的 drain / commit 里是上次读到的 rptr 或 CAS 读回的 C"
+  ],
+  "hsakmtNode": [
+   "const uint32_t",
+   "",
+   "libhsakmt 的节点号"
+  ],
+  "sdma_channels_": [
+   "unordered_map<pair, SdmaQueueVector>",
+   "",
+   "所有链路的通道，按 (源, 目的) 节点号"
+  ],
+  "channels_mutex_": [
+   "std::mutex",
+   "",
+   "保护通道表、MI308X 状态与队列池"
+  ],
+  "mi300xOamMap": [
+   "std::array<std::array<int, 8>, 8>",
+   "8×8",
+   "静态 OAM 表：引擎号 = 2·T[src][dst]"
+  ],
+  "mi308x_engine_use_": [
+   "unordered_map<int, Mi308xEngineUse>",
+   "",
+   "每张 MI308X 卡各引擎承载的链路数、队列数"
+  ],
+  "mi308x_link_engine_": [
+   "unordered_map<pair, uint32_t>",
+   "",
+   "每条 MI308X 链路粘住的引擎"
+  ],
+  "queue_pools_": [
+   "unordered_map<int, QueuePool>",
+   "",
+   "每卡一个的队列池（gfx1250）"
+  ],
+  "kMi308xXgmiEngines": [
+   "constexpr std::array<uint32_t, 3>",
+   "",
+   "MI308X 的 xGMI 引擎 2、4、6"
+  ],
+  "kMi308xQueuesPerEngine": [
+   "constexpr int",
+   "",
+   "gfx942 上每引擎的用户队列槽数 8"
+  ],
+  "kMaxSdmaChannelsPerPair": [
+   "constexpr int",
+   "",
+   "每条链路通道数的上限 8"
+  ],
+  "kSdmaDoorbellFirst": [
+   "constexpr uint32_t",
+   "",
+   "门铃页里 SDMA 区的起点 0x800"
+  ],
+  "kSdmaDoorbellStride": [
+   "constexpr uint32_t",
+   "",
+   "每引擎门铃区宽 0x50 B（10 个门铃）"
+  ],
+  "kSdmaDoorbellEngines": [
+   "constexpr uint32_t",
+   "",
+   "布局覆盖的引擎数 16"
+  ],
+  "recSdmaEngIdMask": [
+   "uint32_t",
+   "",
+   "KFD 推荐的引擎掩码（sysfs recommended_sdma_engine_id_mask）"
+  ],
+  "nodeTo": [
+   "int",
+   "",
+   "链路的目的节点（sysfs 号）"
+  ],
+  "memFlags": [
+   "HsaMemFlags",
+   "",
+   "环的分配属性：NonPaged、HostAccess、4 KiB 页、NoNUMABind、ExecuteAccess、Uncached"
+  ],
+  "buffer": [
+   "void*",
+   "",
+   "环"
+  ],
+  "handle": [
+   "SdmaQueueDeviceHandle",
+   "",
+   "队列句柄（寄存器里的拷贝或待上传的主机副本）"
+  ],
+  "lastDoorbell": [
+   "uintptr_t",
+   "",
+   "最后建的队列的门铃地址（用于日志）"
+  ],
+  "outcome": [
+   "TakeOutcome",
+   "",
+   "要队列的结果：拿到 / 被拒 / 无槽 / 未知布局"
+  ],
+  "off": [
+   "const uint32_t",
+   "",
+   "门铃的页内偏移（地址 & 0xfff）"
+  ],
+  "engine": [
+   "int",
+   "",
+   "门铃所在区间的引擎号，或选中的引擎"
+  ],
+  "use": [
+   "Mi308xEngineUse&",
+   "",
+   "这张卡的各引擎负载"
+  ],
+  "best": [
+   "uint32_t",
+   "",
+   "目前最空的 xGMI 引擎"
+  ],
+  "pool": [
+   "QueuePool&",
+   "",
+   "这张卡的队列池"
+  ],
+  "slots": [
+   "const int",
+   "",
+   "KFD 报告的每引擎队列槽数"
+  ],
+  "perEngine": [
+   "const int",
+   "",
+   "每引擎最多放的池队列数（留一个空槽）"
+  ],
+  "srcOamId": [
+   "int",
+   "",
+   "源卡的 OAM 号"
+  ],
+  "dstOamId": [
+   "int",
+   "",
+   "目的卡的 OAM 号"
+  ],
+  "xgmi_physical_id": [
+   "int",
+   "",
+   "卡在 xGMI hive 里的槽位号（OAM 号）"
+  ],
+  "locId": [
+   "uint32_t",
+   "",
+   "KFD 的 location_id：bus << 8 | dev << 3 | func"
+  ],
+  "gpuId": [
+   "const uint64_t",
+   "",
+   "KFD 节点的 gpu_id"
+  ],
+  "instance": [
+   "static AnvilLib*",
+   "",
+   "单例指针，首次调用时 new，从不释放"
+  ],
+  "anvil": [
+   "AnvilLib&",
+   "",
+   "全局单例的引用"
+  ],
+  "init_flag": [
+   "std::once_flag",
+   "",
+   "init 只执行一次"
+  ],
+  "hsaKmtCreateQueueExt": [
+   "HSAKMT API",
+   "",
+   "请 KFD 建队列；HSA_QUEUE_SDMA_BY_ENG_ID 时按给定引擎号建 SDMA 队列，返回 rptr、wptr 与门铃地址"
+  ],
+  "hsaKmtAllocMemory": [
+   "HSAKMT API",
+   "",
+   "分配内存：GPU 节点 + NonPaged 走显存，否则主机内存"
+  ],
+  "hsaKmtMapMemoryToGPU": [
+   "HSAKMT API",
+   "",
+   "把分配映射进 GPU 页表"
+  ],
+  "hsaKmtUnmapMemoryToGPU": [
+   "HSAKMT API",
+   "",
+   "解除 GPU 映射"
+  ],
+  "hsaKmtFreeMemory": [
+   "HSAKMT API",
+   "",
+   "释放内存"
+  ],
+  "hsaKmtDestroyQueue": [
+   "HSAKMT API",
+   "",
+   "销毁 KFD 队列，槽位还给引擎"
+  ],
+  "hsaKmtOpenKFD": [
+   "HSAKMT API",
+   "",
+   "打开 /dev/kfd"
+  ],
+  "hsaKmtCloseKFD": [
+   "HSAKMT API",
+   "",
+   "关闭 KFD"
+  ],
+  "hsaKmtAcquireSystemProperties": [
+   "HSAKMT API",
+   "",
+   "读拓扑：节点数等"
+  ],
+  "hsaKmtGetNodeProperties": [
+   "HSAKMT API",
+   "",
+   "读一个 libhsakmt 节点的属性（含 KFDGpuID）"
+  ],
+  "HSA_QUEUE_SDMA_BY_ENG_ID": [
+   "HSA_QUEUE_TYPE",
+   "",
+   "按引擎号建 SDMA 队列（KFD_IOC_QUEUE_TYPE_SDMA_BY_ENG_ID）"
+  ],
+  "HSA_QUEUE_PRIORITY_MAXIMUM": [
+   "HSA_QUEUE_PRIORITY",
+   "",
+   "最高队列优先级（映射到 KFD 的 15）"
+  ],
+  "HsaQueueResource": [
+   "struct",
+   "",
+   "KFD 队列资源：QueueId、Queue_read_ptr、Queue_write_ptr、Queue_DoorBell"
+  ],
+  "Queue_read_ptr_aql": [
+   "HSAuint64*",
+   "",
+   "rptr 的地址（libhsakmt 的 struct queue 里，主机内存）"
+  ],
+  "Queue_write_ptr_aql": [
+   "HSAuint64*",
+   "",
+   "wptr 的地址（同上）"
+  ],
+  "Queue_DoorBell_aql": [
+   "HSAuint64*",
+   "",
+   "门铃地址：进程门铃页 + KFD 给的偏移"
+  ],
+  "HSAuint64": [
+   "typedef",
+   "",
+   "64 位无符号整数（hsakmttypes.h）"
+  ],
+  "HSAKMT_STATUS": [
+   "enum",
+   "",
+   "libhsakmt 的返回码"
+  ],
+  "HSAKMT_STATUS_SUCCESS": [
+   "HSAKMT_STATUS",
+   "",
+   "成功"
+  ],
+  "hipExtMallocWithFlags": [
+   "HIP API",
+   "",
+   "带标志分配设备内存；hipDeviceMallocUncached 为未缓存"
+  ],
+  "hipDeviceMallocUncached": [
+   "flag",
+   "",
+   "未缓存的设备内存：原子读写直达显存"
+  ],
+  "hipHostMallocCoherent": [
+   "flag",
+   "",
+   "一致的主机内存：设备写主机立即可见"
+  ],
+  "__hip_atomic_load": [
+   "HIP builtin",
+   "",
+   "原子读，带内存序与作用域（agent / system）"
+  ],
+  "__hip_atomic_store": [
+   "HIP builtin",
+   "",
+   "原子写，带内存序与作用域"
+  ],
+  "__hip_atomic_compare_exchange_strong": [
+   "HIP builtin",
+   "",
+   "原子比较交换；失败时把当前值写回 expected"
+  ],
+  "__HIP_MEMORY_SCOPE_AGENT": [
+   "scope",
+   "",
+   "设备域：同一 GPU 内可见"
+  ],
+  "__HIP_MEMORY_SCOPE_SYSTEM": [
+   "scope",
+   "",
+   "系统域：对主机和其他设备（含 SDMA 引擎）可见，绕过可能滞留的缓存"
+  ],
+  "__ATOMIC_RELAXED": [
+   "memory order",
+   "",
+   "只保证原子性，不建立顺序"
+  ],
+  "__ATOMIC_SEQ_CST": [
+   "memory order",
+   "",
+   "顺序一致"
+  ],
+  "__atomic_signal_fence": [
+   "builtin",
+   "",
+   "编译器屏障：不生成指令，只禁止编译器跨它重排"
+  ],
+  "__builtin_amdgcn_s_waitcnt": [
+   "AMDGPU builtin",
+   "",
+   "s_waitcnt：等计数器归零；参数 0 等全部访存完成"
+  ],
+  "__builtin_amdgcn_wave_barrier": [
+   "AMDGPU builtin",
+   "",
+   "wave 内的编译器屏障（不生成同步指令）"
+  ],
+  "__builtin_amdgcn_s_sleep": [
+   "AMDGPU builtin",
+   "",
+   "s_sleep n：让 wave 睡约 64·n 个时钟"
+  ],
+  "__builtin_amdgcn_fence": [
+   "AMDGPU builtin",
+   "",
+   "带作用域的内存栅栏"
+  ],
+  "__builtin_trap": [
+   "builtin",
+   "",
+   "触发 trap：kernel 以错误退出，主机端可见"
+  ],
+  "hsa_init": [
+   "HSA API",
+   "",
+   "初始化 HSA 运行时"
+  ],
+  "hsa_iterate_agents": [
+   "HSA API",
+   "",
+   "遍历 agent，对每个调用回调"
+  ],
+  "hsa_shut_down": [
+   "HSA API",
+   "",
+   "关闭 HSA 运行时"
+  ],
+  "hsa_agent_t": [
+   "struct",
+   "",
+   "HSA agent 句柄"
+  ],
+  "signalBuf": [
+   "uint64_t*",
+   "[lsaSize·n]",
+   "信号池：signalBuf[s·n + q] 计 rank s 在队列 q 上带信号的拷贝次数（引擎 ATOMIC 写，只增不减）"
+  ],
+  "peerSignalPtrs": [
+   "uint64_t**",
+   "[lsaSize]",
+   "各对端 signalBuf 在本机平坦 VA 里的地址：remote 信号打到这里"
+  ],
+  "queueKey": [
+   "uint32_t",
+   "",
+   "队列键 peer·n + q：线程级 put 按它把 lane 分组"
+  ],
+  "keyBits": [
+   "uint32_t",
+   "",
+   "队列键的位数 ⌈log2(lsaSize·n)⌉：waveMatchAny 每位一次 ballot"
+  ],
+  "myLsaRank": [
+   "uint32_t",
+   "",
+   "本 rank 的 LSA 号：信号槽的行"
+  ],
+  "lsaSize": [
+   "int",
+   "",
+   "本机 LSA 团队的 rank 数"
+  ],
+  "kRing": [
+   "constexpr bool",
+   "",
+   "是否敲门铃：没有 Aggregate 选项时为真"
+  ],
+  "kPerCopy": [
+   "constexpr bool",
+   "",
+   "SignalPerCopy：每个拷贝各带信号"
+  ],
+  "kStride": [
+   "constexpr uint64_t",
+   "",
+   "相邻 lane 的槽间距：一个 COPY 单元，SignalPerCopy 时加信号单元"
+  ],
+  "runBytes": [
+   "uint64_t",
+   "",
+   "一组要预留的字节数"
+  ],
+  "rem": [
+   "uint64_t",
+   "",
+   "还没发出的 lane（ballot 结果，全 wave 一致）"
+  ],
+  "group": [
+   "uint64_t",
+   "",
+   "本轮的组：剩余 lane 里队列键与探测 lane 相同的"
+  ],
+  "probe": [
+   "int",
+   "",
+   "探测 lane：剩余 lane 中最低的，也是本组组长"
+  ],
+  "myIdx": [
+   "unsigned",
+   "",
+   "本 lane 在组里的序号"
+  ],
+  "cnt": [
+   "unsigned",
+   "",
+   "组里的 lane 数"
+  ],
+  "leaderLane": [
+   "int",
+   "",
+   "组长 lane（= probe）"
+  ],
+  "active": [
+   "uint64_t",
+   "",
+   "进入时的活动 lane"
+  ],
+  "nActive": [
+   "unsigned",
+   "",
+   "活动 lane 数"
+  ],
+  "mine": [
+   "uint64_t",
+   "",
+   "与本 lane 同队列的 lane"
+  ],
+  "localTarget": [
+   "HSAuint64*",
+   "",
+   "本地信号的目标：自己的 signalBuf[r·n + q]（不带时为空）"
+  ],
+  "remoteTarget": [
+   "HSAuint64*",
+   "",
+   "远端信号的目标：对端的 signalBuf[r·n + q]（不带时为空）"
+  ],
+  "pending": [
+   "uint64_t",
+   "",
+   "W 的快照：commit 要敲到的位置"
+  ],
+  "since": [
+   "uint64_t",
+   "",
+   "rptr 上次前进时的稳定计数器读数（100 MHz）"
+  ],
+  "straddles": [
+   "bool",
+   "",
+   "广播的起点是否在环的最后一个单元（两单元会跨环尾）"
+  ],
+  "CCO_SDMA_UNIT": [
+   "constexpr uint64_t",
+   "",
+   "32 B：cco 环的单元，一个单元一个包"
+  ],
+  "CCO_SDMA_RINGING": [
+   "constexpr uint64_t",
+   "",
+   "2^63：committedWptr 的最高位，置位表示有人持有门铃"
+  ],
+  "CCO_SDMA_MAX_COPY_BYTES": [
+   "constexpr size_t",
+   "",
+   "0x3fffffe0：一个 COPY 的上限（30 位 count，按 32 B 取整）"
+  ],
+  "CCO_SDMA_KICK_TICKS": [
+   "constexpr uint64_t",
+   "",
+   "100000：rptr 这么久（100 MHz 计数器上 1 ms）不动就补敲门铃"
+  ],
+  "CCO_SDMA_2D_SLOT": [
+   "constexpr uint64_t",
+   "",
+   "2D 包的槽：gfx9 128 B，gfx12.5 64 B"
+  ],
+  "CCO_SDMA_2D_SLACK": [
+   "constexpr uint64_t",
+   "",
+   "2D 一组多预留的余量：槽 − 单元"
+  ],
+  "CCO_SDMA_QUEUE_SIZE": [
+   "constexpr uint32_t",
+   "",
+   "环的字节数 256 KiB"
+  ],
+  "dev_comm": [
+   "fx.Int64",
+   "",
+   "DevComm 句柄：ccoDevComm 的设备地址"
+  ],
+  "dst_ptr": [
+   "fx.Int64",
+   "",
+   "目的地址（对端内存在本机平坦 VA 里的地址，或本地地址）"
+  ],
+  "src_ptr": [
+   "fx.Int64",
+   "",
+   "源地址"
+  ],
+  "nbytes": [
+   "int / fx.Int64",
+   "",
+   "字节数"
+  ],
+  "qid": [
+   "int / fx.Int32",
+   "",
+   "队列号（0 ≤ qid < n）"
+  ],
+  "coop": [
+   "int（编译期）",
+   "",
+   "CoopScope：THREAD / WARP / BLOCK"
+  ],
+  "local_signal": [
+   "bool（编译期）",
+   "",
+   "拷贝后给自己的信号槽加 1"
+  ],
+  "remote_signal": [
+   "bool（编译期）",
+   "",
+   "拷贝后给对端的信号槽加 1"
+  ],
+  "aggregate": [
+   "bool（编译期）",
+   "",
+   "只写包不敲门铃，之后 commit"
+  ],
+  "epoch": [
+   "fx.Int32",
+   "",
+   "本次调用的 epoch（控制区计数 + 1）"
+  ],
+  "ready": [
+   "fx.Int32",
+   "",
+   "本机 READY[j]：对端 j 已宣告可接收的 epoch"
+  ],
+  "live": [
+   "Int32",
+   "",
+   "1 正常执行，0 空跑（不碰对端、不推进 epoch）"
+  ],
+  "blk": [
+   "Int64",
+   "",
+   "每个 rank 的块字节数"
+  ],
+  "READY_OFF": [
+   "int",
+   "",
+   "控制区里就绪标志的偏移 0：u32 × P，第 p 个由 rank p 写"
+  ],
+  "EPOCH_OFF": [
+   "int",
+   "",
+   "控制区里 epoch 计数的偏移 256：[0] start，[1] wait"
+  ],
+  "FAULT_OFF": [
+   "int",
+   "",
+   "控制区里故障标志的偏移 512（粘滞）"
+  ],
+  "CTRL_BYTES": [
+   "int",
+   "",
+   "控制区大小 1 KiB"
+  ],
+  "GATHER_OFF": [
+   "int",
+   "",
+   "例 07 窗口里 gather 区的偏移：第 p 格收 rank p 的输入"
+  ],
+  "IN_OFF": [
+   "int",
+   "",
+   "例 07 窗口里输入区的偏移 0"
+  ],
+  "OUT_OFF": [
+   "int",
+   "",
+   "例 07 窗口里输出区的偏移"
+  ],
+  "NBYTES": [
+   "int",
+   "",
+   "例 07 每个 rank 的数据量 1 MiB"
+  ],
+  "WIN_BYTES": [
+   "int",
+   "",
+   "例 07 窗口大小：输入 + WS 格 gather + 输出"
+  ],
+  "SDMA_QUEUES": [
+   "int",
+   "",
+   "例 07 每个对端要的 SDMA 队列数 8"
+  ]
+ },
+ "params": {
+  "bytes": "字节数",
+  "peer": "目标对端的 LSA 号",
+  "pe": "目的 PE（全局号）",
+  "dest": "目的（对称对象，或对称堆内的地址）",
+  "qpId": "队列号（SDMA 传输下选第几条队列）",
+  "queueId": "队列号",
+  "source": "源（对称对象，或本地地址）",
+  "qid": "队列号（0 ≤ qid < n）",
+  "src": "源地址",
+  "coop": "协作范围 CoopScope（编译期）",
+  "destOffset": "目的内的字节偏移",
+  "aggregate": "只写包不敲门铃，之后 commit（编译期）",
+  "dst": "目的地址",
+  "height": "行数",
+  "queNum": "这个对端的队列数",
+  "sourceOffset": "源内的字节偏移",
+  "signalDest": "信号的目的",
+  "signalValue": "信号值",
+  "signalOp": "信号的原子操作类型",
+  "node": "KFD 节点号（sysfs）",
+  "srcNode": "源 GPU 的 KFD 节点号",
+  "srcPitch": "源的行跨度（字节）",
+  "dstPitch": "目的的行跨度（字节）",
+  "queueBuf": "环",
+  "local_signal": "是否给自己的信号槽加 1（编译期）",
+  "remote_signal": "是否给对端的信号槽加 1（编译期）",
+  "widthBytes": "每行字节数",
+  "at": "单调字节下标（32 B 对齐）",
+  "ctx": "本次调用的 GDA 上下文号（可为运行时 Int32；None 取句柄自己的）",
+  "dc": "DevComm 句柄",
+  "win": "窗口句柄",
+  "c": "设备通信器 ccoDevComm（读其 rank、worldSize、lsaSize 等拓扑字段）",
+  "offset": "窗口内字节偏移",
+  "val": "立即数或原子操作数的地址",
+  "team": "peer 的编号方式（Team.WORLD 或 Team.GDA，编译期常量）",
+  "srcBuf": "源缓冲",
+  "engineId": "SDMA 引擎号",
+  "dstBuf": "目的地址",
+  "localTarget": "本地信号计数（不带时为空）",
+  "remoteTarget": "对端信号计数（不带时为空）",
+  "deviceHandles": "这个对端的 n 个句柄指针",
+  "signal_id": "信号槽号",
+  "nbytes": "字节数",
+  "dst_ptr": "目的地址",
+  "src_ptr": "源地址",
+  "signals": "完成计数（每条队列或每个 wave 一个）",
+  "s": "DevComm 的 SDMA 上下文",
+  "handle": "队列句柄（寄存器里的拷贝）",
+  "signalDestOffset": "信号在目的内的偏移",
+  "dst_win": "目的窗口（本 rank 的句柄）",
+  "dst_off": "目的窗口内偏移",
+  "src_win": "源窗口（本 rank 的句柄）",
+  "src_off": "源窗口内偏移",
+  "dst_pitch": "目的的行跨度（字节）",
+  "src_pitch": "源的行跨度（字节）",
+  "width_bytes": "每行字节数",
+  "dstNode": "目的 GPU 的 KFD 节点号",
+  "mask": "lane 掩码",
+  "value": "比较值（32 位）",
+  "queueKey": "队列键 peer·n + q",
+  "myLsaRank": "本 rank 的 LSA 号",
+  "dstWin": "目的窗口",
+  "dstOffset": "目的窗口内偏移",
+  "srcWin": "源窗口",
+  "srcOffset": "源窗口内偏移",
+  "expected": "期望的累计值",
+  "signal": "local_signal 的旧名（2D 窗口版：是否带本地信号）",
+  "signal_per_copy": "每个拷贝各带信号（编译期）",
+  "same_queue": "承诺所有活动 lane 同一队列（编译期，只能配 THREAD）",
+  "base": "区域在 buffer 内的偏移",
+  "stream": "启动用的流",
+  "copy_size": "字节数（SdmaPutWarp 里是总字节数）",
+  "keyBits": "键的有效位数 ⌈log2(lsaSize·n)⌉",
+  "timeoutCycles": "超时阈值（clock64 周期数）",
+  "teamRank": "team 内序号",
+  "expectedSignals": "每条队列的期望计数",
+  "amoType": "原子操作类型",
+  "signal_op": "附带的远端动作（SignalOp，编译期常量）",
+  "signal_val": "信号增量（ADD / WINDOW_ADD 用）",
+  "signal_win": "WINDOW_ADD 的目标窗口（Window 或 uint64 句柄）；其他 signal_op 须为 None",
+  "signal_off": "WINDOW_ADD 在 signal_win 内的字节偏移（8 字节对齐）",
+  "bits": "读取 / 比较的位宽（信号默认 64，计数器默认 56）",
+  "counter_id": "本地计数器槽号",
+  "dev_comm": "DevComm 句柄",
+  "live": "1 正常执行，0 空跑",
+  "window": "窗口句柄",
+  "flags": "SdmaFlags 位",
+  "doorbell": "门铃的虚拟地址",
+  "v": "要广播的值",
+  "shared": "设备内存里那份句柄（刷新 rptr 缓存时写回）",
+  "srcPtr": "源地址",
+  "size": "字节数",
+  "r": "矩形",
+  "func": "比较方式（ccoSdmaCmp）",
+  "qId": "队列号",
+  "n": "每个对端的队列数",
+  "lsaSize": "本机 LSA 团队的 rank 数",
+  "peer2": "第二个目的的 LSA 号（可为自己）",
+  "srcRank": "发送方的 LSA 号",
+  "addr": "被轮询或等待的内存地址",
+  "symbol": "C 符号名",
+  "ret": "返回的标量类型",
+  "thread_mode": "ThreadMode：INDEPENDENT 各线程各发；AGGREGATE 整个 warp 合用一次预留与门铃（仅配 THREAD）",
+  "src_lsa_rank": "发送方的 LSA 号",
+  "block_bytes": "每个 rank 的块字节数",
+  "agent": "HSA agent",
+  "hsakmtNodeId": "libhsakmt 的节点号",
+  "hipDev": "HIP 设备号",
+  "h": "uint64 句柄",
+  "fn": "接收模板实参的泛型 lambda",
+  "my_rank": "本 rank（追踪时常数）",
+  "iteration_id": "第几轮（用来算全局包号、wave 号）",
+  "numCopyCommands": "每个 wave 连续提交的 COPY 个数",
+  "deviceHandle": "队列的设备句柄（或句柄指针数组）",
+  "expectedSignal": "期望的完成计数",
+  "start_clock_count": "开始时间戳（按计数格）",
+  "end_clock_count": "结束时间戳（超时为 −1）",
+  "parked": "暂扣的队列，调用方持有到链路的通道建齐",
+  "lane": "源 lane 号",
+  "comm": "设备通信器 ccoDevComm 指针",
+  "tm": "team 描述符（nRanks、rank、stride）",
+  "pendingWptr": "预留终点",
+  "dstPtr": "目的地址",
+  "maxW": "输出：一块的最大宽度（字节）",
+  "maxH": "输出：一块的最大行数",
+  "rect": "矩形",
+  "dst1": "第一个目的地址",
+  "dst2": "第二个目的地址",
+  "cmp": "比较方式",
+  "myPe": "本 PE 号",
+  "npes": "PE 数",
+  "input": "输入：段 j 发往 PE j",
+  "inputTransitMemObj": "输入中转缓冲（对称对象；当前实现未用）",
+  "outputTransitMemObj": "输出中转缓冲（对称对象）：段 i 收 PE i 的数据",
+  "flagsMemObj": "到达标志（对称对象）",
+  "elementCount": "发往每个 PE 的元素数",
+  "packetSize": "拷贝字节数",
+  "name": "Python 名",
+  "args": "参数的标量类型列表",
+  "pure": "是否纯函数（可被 CSE）",
+  "value_bytes": "put_value 写入 value 的低字节数（1 到 8，编译期常量）",
+  "peer_lsa_rank": "对端的 LSA 号",
+  "least": "等待阈值：槽值达到它才返回",
+  "table": "按 coop tag 索引的 extern 表",
+  "rank": "本 rank",
+  "blk": "每个 rank 的块字节数",
+  "spin_limit": "最多轮询次数",
+  "capacity": "数据区字节数（向上取整到 16 B）",
+  "context": "收集结果的 std::vector<hsa_agent_t>*",
+  "status": "输出：KFD 的状态码",
+  "idx": "第几条通道或第几个池队列",
+  "id": "信号槽或计数器槽号",
+  "sigId": "本地信号槽号",
+  "cid": "本地计数器槽号"
+ },
+ "symbols": {
+  "P": {
+   "tex": "P",
+   "space": "sgpr",
+   "desc": "PE 数",
+   "type": "int",
+   "code": "npes"
+  },
+  "me": {
+   "tex": "\\mathit{me}",
+   "space": "sgpr",
+   "desc": "本 PE 号",
+   "type": "int",
+   "code": "myPe"
+  },
+  "nq": {
+   "tex": "n_q",
+   "space": "sgpr",
+   "desc": "每个对端的队列数（对称对象的 sdmaNumQueue）",
+   "type": "int",
+   "code": "numQueues"
+  },
+  "Bp": {
+   "tex": "B",
+   "space": "sgpr",
+   "desc": "发往每个对端的字节数 elementCount · sizeof(T)",
+   "type": "size_t",
+   "code": "bytesPerPeer"
+  },
+  "sq": {
+   "tex": "s",
+   "space": "sgpr",
+   "desc": "每条队列的字节数 ⌊B / n_q⌋",
+   "type": "size_t",
+   "code": "sendBytesBase"
+  },
+  "tid": {
+   "tex": "t",
+   "space": "vgpr",
+   "desc": "全局线程号 blockIdx · blockDim + threadIdx",
+   "type": "size_t",
+   "code": "threadLinearId"
+  },
+  "In": {
+   "tex": "\\mathit{In}",
+   "space": "hbm",
+   "desc": "输入：段 j（B 字节）发往 PE j",
+   "type": "T*",
+   "code": "input"
+  },
+  "Out": {
+   "tex": "\\mathit{Out}",
+   "space": "hbm",
+   "desc": "输出中转缓冲（对称堆）：段 i 收 PE i 的数据；上标 (j) 指 PE j 的那一份，经 xGMI 写入",
+   "type": "SymmMemObjPtr",
+   "code": "outputTransitMemObj"
+  },
+  "Fl": {
+   "tex": "F",
+   "space": "hbm",
+   "desc": "到达标志（对称堆）：F[i] ≠ 0 表示 PE i 的数据已全部到达",
+   "type": "uint64_t*",
+   "code": "flags"
+  },
+  "PutThread": {
+   "desc": "单线程 SDMA put：COPY + ATOMIC，提交到指定队列",
+   "at": "include/mori/core/transport/sdma/device_primitives.hpp::mori::core::SdmaPutThread"
+  },
+  "QuietThread": {
+   "desc": "等对端 j 的每条队列 Σ = Ē",
+   "at": "include/mori/shmem/shmem_sdma_kernels.hpp::mori::shmem::ShmemQuietThreadKernel#4"
+  },
+  "AmoAdd": {
+   "desc": "P2P 原子加：CU 直接对对端内存做原子操作（SDMA 传输在这里转给 P2P）",
+   "at": "include/mori/shmem/shmem_sdma_kernels.hpp::mori::shmem::ShmemAtomicSizeNonFetchThreadKernel"
+  },
+  "Q": {
+   "tex": "Q",
+   "space": "hbm",
+   "desc": "环形队列：256 KiB，包按 dword 依次排放；引擎从 r 执行到 w",
+   "type": "uint32_t*",
+   "shape": "[65536] dword",
+   "code": "queueBuf"
+  },
+  "W": {
+   "tex": "W",
+   "space": "hbm",
+   "desc": "cachedWptr：已被预留到的字节下标；anvil 的生产者对它 CAS，cco 对它 fetch_add",
+   "type": "uint64_t",
+   "code": "cachedWptr"
+  },
+  "C": {
+   "tex": "C",
+   "space": "hbm",
+   "desc": "committedWptr：已发布到的字节下标，按预留顺序推进；cco 用最高位 RINGING 标记门铃所有权",
+   "type": "uint64_t",
+   "code": "committedWptr"
+  },
+  "wq": {
+   "tex": "w",
+   "space": "sysmem",
+   "desc": "wptr 影子（libhsakmt 的 struct queue 里）：与门铃写同一个值，调度器重新映射队列时从这里读回",
+   "type": "HSAuint64",
+   "code": "wptr"
+  },
+  "rq": {
+   "tex": "r",
+   "space": "sysmem",
+   "desc": "rptr：引擎执行到的字节下标，由引擎写回主机内存",
+   "type": "HSAuint64",
+   "code": "rptr"
+  },
+  "D": {
+   "tex": "D",
+   "space": "mmio",
+   "desc": "门铃：写入新的 wptr（字节下标）唤醒引擎",
+   "type": "HSAuint64",
+   "code": "doorbell"
+  },
+  "rh": {
+   "tex": "\\hat{r}",
+   "space": "vgpr",
+   "desc": "本线程缓存的 rptr：只需不大于真实值，看似满时才重读",
+   "type": "uint64_t",
+   "code": "cachedHwReadIndex"
+  },
+  "S": {
+   "tex": "S",
+   "space": "const",
+   "desc": "队列字节数 2^18 = 256 KiB",
+   "type": "uint32_t",
+   "code": "SDMA_QUEUE_SIZE"
+  },
+  "n": {
+   "tex": "n",
+   "space": "const",
+   "desc": "要预留的字节数：一个或几个包的 sizeof 之和",
+   "type": "size_t",
+   "code": "size_in_bytes"
+  },
+  "b": {
+   "tex": "b",
+   "space": "vgpr",
+   "desc": "预留区间的起点（回绕补齐之前）",
+   "type": "uint64_t",
+   "code": "base"
+  },
+  "o": {
+   "tex": "o",
+   "space": "vgpr",
+   "desc": "回绕补齐的字节数：放不下整包时到环尾的距离，否则 0",
+   "type": "uint64_t",
+   "code": "offset"
+  },
+  "p": {
+   "tex": "p",
+   "space": "vgpr",
+   "desc": "写包游标；写完即本次提交的终点 b + o + n",
+   "type": "uint64_t",
+   "code": "pendingWptr"
+  },
+  "pk": {
+   "tex": "\\pi",
+   "space": "vgpr",
+   "desc": "要写的包，|π| 个 dword",
+   "type": "SDMA_PKT_*",
+   "code": "packet"
+  },
+  "u": {
+   "tex": "u",
+   "space": "vgpr",
+   "desc": "想写到的下标（预留后的新 W）",
+   "type": "uint64_t",
+   "code": "uptoIndex"
+  },
+  "sg": {
+   "tex": "\\sigma",
+   "space": "hbm",
+   "desc": "完成计数（64 位）：ATOMIC ADD64 的目标，由引擎写",
+   "type": "HSAuint64",
+   "code": "signal"
+  },
+  "ev": {
+   "tex": "e",
+   "space": "vgpr",
+   "desc": "期望的完成计数",
+   "type": "uint64_t",
+   "code": "expected"
+  },
+  "X": {
+   "tex": "X",
+   "space": "hbm",
+   "desc": "源缓冲",
+   "type": "void*",
+   "code": "src"
+  },
+  "Y": {
+   "tex": "Y",
+   "space": "hbm",
+   "desc": "目的缓冲：本卡或对端 GPU 的 HBM（经 xGMI），也可以是主机内存",
+   "type": "void*",
+   "code": "dst"
+  },
+  "Lp": {
+   "tex": "L",
+   "space": "vgpr",
+   "desc": "拷贝字节数",
+   "type": "size_t",
+   "code": "size"
+  },
+  "h": {
+   "tex": "h",
+   "space": "vgpr",
+   "desc": "队列句柄 SdmaQueueDeviceHandle：设备内存里那份的寄存器拷贝；指针字段指向共享对象",
+   "type": "SdmaQueueDeviceHandle",
+   "code": "handle"
+  },
+  "H": {
+   "tex": "H",
+   "space": "hbm",
+   "desc": "设备句柄指针数组：第 ℓ 条队列的句柄 H[ℓ]",
+   "type": "SdmaQueueDeviceHandle**",
+   "code": "deviceHandles"
+  },
+  "q": {
+   "tex": "q",
+   "space": "sgpr",
+   "desc": "这个对端的队列数",
+   "type": "uint32_t",
+   "code": "queNum"
+  },
+  "Lw": {
+   "tex": "L",
+   "space": "sgpr",
+   "desc": "总字节数",
+   "type": "size_t",
+   "code": "copy_size"
+  },
+  "cw": {
+   "tex": "c",
+   "space": "sgpr",
+   "desc": "每条队列的字节数 ⌊L/q⌋",
+   "type": "size_t",
+   "code": "rand_size"
+  },
+  "m": {
+   "tex": "m",
+   "space": "vgpr",
+   "desc": "本 lane 拷贝的字节数：c，最后一个 lane 为 L − (q−1)c",
+   "type": "size_t",
+   "code": "perq_send_size"
+  },
+  "b0": {
+   "tex": "b_0",
+   "space": "vgpr",
+   "desc": "第一次预留的起点；提交时等 C 追到它",
+   "type": "uint64_t",
+   "code": "startBase"
+  },
+  "Sg": {
+   "tex": "\\Sigma",
+   "space": "hbm",
+   "desc": "完成计数数组：每条队列一个",
+   "type": "HSAuint64*",
+   "code": "signals"
+  },
+  "Ex": {
+   "tex": "\\bar{E}",
+   "space": "hbm",
+   "desc": "期望计数数组：生产者每提交一次 COPY + ATOMIC 就加 1",
+   "type": "HSAuint64*",
+   "code": "expectedSignals"
+  },
+  "Reserve": {
+   "desc": "在环上预留 n 字节：CAS 推进 W，返回起点 b 与回绕补齐 o",
+   "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::SdmaQueueDeviceHandle::ReserveQueueSpace"
+  },
+  "CanWrite": {
+   "desc": "u − r̂ < S；看似满时才重读 rptr",
+   "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::SdmaQueueDeviceHandle::CanWriteUpto"
+  },
+  "Place": {
+   "desc": "逐 dword 写包（先写 o 字节 NOP），返回新的 p",
+   "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::SdmaQueueDeviceHandle::placePacket"
+  },
+  "Submit": {
+   "desc": "按预留顺序发布：等 C = b，再 wptr、门铃、C",
+   "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::SdmaQueueDeviceHandle::submitPacket"
+  },
+  "Publish": {
+   "desc": "s_waitcnt 0：等本 wave 已发出的访存全部完成",
+   "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::PublishStores"
+  },
+  "CAS": {
+   "tex": "",
+   "space": "proc",
+   "desc": "agent 域 relaxed 比较交换：W = b 时改为新值，成功返回 true",
+   "code": "__hip_atomic_compare_exchange_strong"
+  },
+  "CopyPkt": {
+   "desc": "COPY_LINEAR 包：count = 字节数 − 1",
+   "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::CreateCopyPacket"
+  },
+  "AtomicPkt": {
+   "desc": "ATOMIC ADD64 包：*σ += 1",
+   "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::CreateAtomicIncPacket"
+  },
+  "WaitSig": {
+   "desc": "系统域自旋到 σ = e，2^34 次后 trap",
+   "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::waitForSignal"
+  },
+  "Put": {
+   "desc": "一次 COPY 的完整提交",
+   "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::put"
+  },
+  "dc": {
+   "tex": "\\mathit{dc}",
+   "space": "sgpr",
+   "desc": "DevComm 句柄：ccoDevComm 的设备地址（kernel 的 Int64 实参）",
+   "type": "fx.Int64",
+   "code": "dev_comm"
+  },
+  "wn": {
+   "tex": "\\mathit{win}",
+   "space": "sgpr",
+   "desc": "窗口句柄：ccoWindowDevice 的设备地址（kernel 的 Int64 实参）",
+   "type": "fx.Int64",
+   "code": "win"
+  },
+  "rk": {
+   "tex": "r",
+   "space": "const",
+   "desc": "本 rank：追踪时的 Python 常数，kernel 按 rank 特化",
+   "type": "int",
+   "code": "rank"
+  },
+  "Pw": {
+   "tex": "P",
+   "space": "const",
+   "desc": "rank 数（都在本机：SdmaAllGatherOp 要求 lsa_size = world）",
+   "type": "int",
+   "code": "world"
+  },
+  "qa": {
+   "tex": "q",
+   "space": "const",
+   "desc": "这个算子独占的 SDMA 队列号",
+   "type": "int",
+   "code": "queue"
+  },
+  "ep": {
+   "tex": "e",
+   "space": "vgpr",
+   "desc": "本次调用的 epoch：控制区 EPOCH 槽里的上次值 + 1",
+   "type": "Int32",
+   "code": "epoch"
+  },
+  "Rdy": {
+   "tex": "\\mathit{Rdy}",
+   "space": "hbm",
+   "desc": "就绪标志（窗口控制区，u32 × P）：Rdy[j] 只由 rank j 写；= e 表示 j 已能接收 epoch e 的数据",
+   "type": "u32[P]",
+   "code": "READY_OFF"
+  },
+  "Bk": {
+   "tex": "B",
+   "space": "sgpr",
+   "desc": "每个 rank 的块字节数（16 B 对齐）",
+   "type": "Int64",
+   "code": "blk"
+  },
+  "Xa": {
+   "tex": "X",
+   "space": "hbm",
+   "desc": "源：本 rank 窗口里第 r 块",
+   "type": "Int64",
+   "code": "src"
+  },
+  "Ya": {
+   "tex": "Y^{(j)}",
+   "space": "hbm",
+   "desc": "目的：rank j 窗口里第 r 块，地址由 lsa_ptr(j, ·) 算出",
+   "type": "Int64",
+   "code": "dst"
+  },
+  "sgs": {
+   "tex": "\\sigma",
+   "space": "hbm",
+   "desc": "本 rank 的信号池 signalBuf[s·n + q]：rank s 在队列 q 上带信号的拷贝次数（由引擎 ATOMIC 累加，只增不减）",
+   "type": "uint64_t*",
+   "code": "signalBuf"
+  },
+  "Lim": {
+   "tex": "\\Lambda",
+   "space": "sgpr",
+   "desc": "最多轮询次数；已故障时为 0",
+   "type": "Int32",
+   "code": "limit"
+  },
+  "Flt": {
+   "tex": "F",
+   "space": "hbm",
+   "desc": "故障标志（u32，粘滞）",
+   "type": "u32",
+   "code": "FAULT_OFF"
+  },
+  "PutPtr": {
+   "desc": "Sdma.put_ptr：对已解析的地址发一次 SDMA 拷贝",
+   "code": "Sdma.put_ptr",
+   "at": "python/mori/cco/device/flydsl/handles.py::Sdma.put_ptr"
+  },
+  "WaitPut": {
+   "desc": "Sdma.post_wait_mem_put_ptr：引擎先等本机标志满足条件，再执行拷贝与信号（一次预留、一个门铃）",
+   "code": "Sdma.post_wait_mem_put_ptr",
+   "at": "python/mori/cco/device/flydsl/handles.py::Sdma.post_wait_mem_put_ptr"
+  },
+  "QuietQueue": {
+   "desc": "Sdma.quiet_queue：等一条队列被引擎执行完（rptr ≥ C）",
+   "code": "Sdma.quiet_queue",
+   "at": "python/mori/cco/device/flydsl/handles.py::Sdma.quiet_queue"
+  },
+  "Spin": {
+   "desc": "有界自旋：读到的 u32 追上 e（带回绕的有符号差）或轮询满 Λ 次",
+   "at": "python/mori/ops/sdma_allgather/kernels.py::_spin_until"
+  },
+  "BlockSync": {
+   "tex": "",
+   "space": "proc",
+   "desc": "整个 block 的屏障",
+   "code": "fgpu.barrier"
+  },
+  "U": {
+   "tex": "U",
+   "space": "const",
+   "desc": "CCO_SDMA_UNIT = 32 B：cco 的环按 32 B 单元写，一个单元一个包（COPY 28 B 补一个 NOP dword）",
+   "type": "uint64_t",
+   "code": "CCO_SDMA_UNIT"
+  },
+  "cn": {
+   "tex": "n",
+   "space": "sgpr",
+   "desc": "每个对端的队列数 sdmaNumQueue（所有 rank 协商出的同一个值）",
+   "type": "uint32_t",
+   "code": "sdmaNumQueue"
+  },
+  "pj": {
+   "tex": "j",
+   "space": "sgpr",
+   "desc": "目标对端的 LSA rank",
+   "type": "int",
+   "code": "peer"
+  },
+  "qi": {
+   "tex": "q",
+   "space": "vgpr",
+   "desc": "队列号 queueId，0 ≤ q < n",
+   "type": "int",
+   "code": "queueId"
+  },
+  "rme": {
+   "tex": "r",
+   "space": "sgpr",
+   "desc": "本 rank 的 LSA 号 myLsaRank",
+   "type": "uint32_t",
+   "code": "myLsaRank"
+  },
+  "kq": {
+   "tex": "\\kappa",
+   "space": "vgpr",
+   "desc": "队列键 j·n + q：线程级 put 按它把 lane 分组",
+   "type": "uint32_t",
+   "code": "queueKey"
+  },
+  "ks": {
+   "tex": "k_\\sigma",
+   "space": "const",
+   "desc": "一组的信号单元数：local、remote 各占一个单元（0–2）",
+   "type": "uint64_t",
+   "code": "ccoSdmaSignalUnits"
+  },
+  "Ac": {
+   "tex": "A",
+   "space": "sgpr",
+   "desc": "进入时的活动 lane（ballot 结果，全 wave 一致）",
+   "type": "uint64_t",
+   "code": "active"
+  },
+  "Rm": {
+   "tex": "\\mathcal{R}",
+   "space": "sgpr",
+   "desc": "还没发出的 lane",
+   "type": "uint64_t",
+   "code": "rem"
+  },
+  "Gm": {
+   "tex": "G",
+   "space": "sgpr",
+   "desc": "本轮的组：剩余 lane 里队列键与最低 lane 相同的那些",
+   "type": "uint64_t",
+   "code": "group"
+  },
+  "l0": {
+   "tex": "\\ell_0",
+   "space": "sgpr",
+   "desc": "组长：本组最低的 lane",
+   "type": "int",
+   "code": "probe"
+  },
+  "gi": {
+   "tex": "i",
+   "space": "vgpr",
+   "desc": "本 lane 在组里的序号（G 中比它低的 lane 数）",
+   "type": "unsigned",
+   "code": "myIdx"
+  },
+  "gb": {
+   "tex": "b",
+   "space": "vgpr",
+   "desc": "本组预留的起点（单调字节下标，32 B 对齐）",
+   "type": "uint64_t",
+   "code": "base"
+  },
+  "RB": {
+   "tex": "\\mathsf{K}",
+   "space": "const",
+   "desc": "CCO_SDMA_RINGING = 2^63：committedWptr 的最高位，置位表示有人持有门铃",
+   "type": "uint64_t",
+   "code": "CCO_SDMA_RINGING"
+  },
+  "tau": {
+   "tex": "\\tau",
+   "space": "vgpr",
+   "desc": "drain 的目标：进入时的 C（去掉 RINGING 位）",
+   "type": "uint64_t",
+   "code": "target"
+  },
+  "rs": {
+   "tex": "r'",
+   "space": "vgpr",
+   "desc": "上次读到的 rptr",
+   "type": "uint64_t",
+   "code": "seen"
+  },
+  "t0": {
+   "tex": "t_0",
+   "space": "vgpr",
+   "desc": "rptr 上次前进时稳定计数器（100 MHz）的读数",
+   "type": "uint64_t",
+   "code": "since"
+  },
+  "Kt": {
+   "tex": "\\Theta",
+   "space": "const",
+   "desc": "CCO_SDMA_KICK_TICKS = 100000：100 MHz 稳定计数器上的 1 ms",
+   "type": "uint64_t",
+   "code": "CCO_SDMA_KICK_TICKS"
+  },
+  "om": {
+   "tex": "\\omega",
+   "space": "vgpr",
+   "desc": "W 的快照：已预留到的终点（包已写或正在写）",
+   "type": "uint64_t",
+   "code": "pending"
+  },
+  "Mx": {
+   "tex": "M",
+   "space": "const",
+   "desc": "CCO_SDMA_MAX_COPY_BYTES = 0x3fffffe0：一个 COPY 能搬的上限（≈ 1 GiB，按 32 B 取整）",
+   "type": "size_t",
+   "code": "CCO_SDMA_MAX_COPY_BYTES"
+  },
+  "ReserveSlot": {
+   "desc": "fetch_add 推进 W 预留 n 字节，返回旧 W；放不下时自旋重读 rptr，并把新值写回共享句柄",
+   "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaQueueDeviceHandle::ReserveSlot"
+  },
+  "SubmitC": {
+   "desc": "按链发布：等 C = b，再写 wptr、门铃、C",
+   "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaQueueDeviceHandle::submitPacket"
+  },
+  "PublishC": {
+   "desc": "本 lane 写环的存储全部落地（gfx9 上 s_waitcnt 0）",
+   "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaPublishStores"
+  },
+  "Ballot": {
+   "desc": "活动 lane 中谓词为真的掩码（v_cmp + 读 exec 宽度的 SGPR 对）",
+   "at": "include/mori/cco/cco.hpp::mori::cco::impl::waveBallot"
+  },
+  "MatchAny": {
+   "desc": "与本 lane 键相同的 lane 掩码：每个键位一次 ballot",
+   "at": "include/mori/cco/cco.hpp::mori::cco::impl::waveMatchAny"
+  },
+  "Bcast": {
+   "desc": "从指定 lane 广播一个值（ds_bpermute，循环里安全）",
+   "at": "include/mori/cco/cco.hpp::mori::cco::impl::waveBcastLane"
+  },
+  "Below": {
+   "desc": "掩码里比本 lane 低的 lane 数（mbcnt）",
+   "at": "include/mori/cco/cco.hpp::mori::cco::impl::waveLanesBelow"
+  },
+  "WriteCopy": {
+   "desc": "在单元 at 写 COPY（7 dword + 1 个 NOP dword）",
+   "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaWriteCopy"
+  },
+  "WriteSignals": {
+   "desc": "在 at 起写 local / remote 两个 ATOMIC（各一个单元，按模板实参取舍）",
+   "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaWriteSignals"
+  },
+  "Grouped": {
+   "desc": "按队列键分组：每组一次预留、一个信号、一个门铃",
+   "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaPutGrouped"
+  },
+  "ChainPub": {
+   "desc": "各 lane 各一条队列时的发布：每轮让已到链首的 lane 发布，其余下一轮再试",
+   "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaPublishInChainOrder"
+  },
+  "Solo": {
+   "tex": "",
+   "space": "proc",
+   "desc": "单独发：预留 U(1 + k_σ)，写 COPY 与信号，submitPacket",
+   "code": "postSolo",
+   "at": "include/mori/cco/cco.hpp::2183"
+  },
+  "Kick": {
+   "desc": "补敲门铃：拿到门铃所有权且没有未发布的预留时，把 C 再写一次门铃",
+   "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaKickQueue"
+  },
+  "CASr": {
+   "tex": "",
+   "space": "proc",
+   "desc": "agent 域 relaxed 比较交换：值等于期望时写入新值，返回是否成功（失败时带回当前值）",
+   "code": "__hip_atomic_compare_exchange_strong"
+  },
+  "Steady": {
+   "tex": "",
+   "space": "proc",
+   "desc": "读 100 MHz 稳定计数器",
+   "code": "__builtin_readsteadycounter"
+  },
+  "sN": {
+   "tex": "s",
+   "space": "host",
+   "desc": "源 GPU 的 KFD 节点号（sysfs topology/nodes/N 的 N）",
+   "type": "int",
+   "code": "srcNode"
+  },
+  "dN": {
+   "tex": "d",
+   "space": "host",
+   "desc": "目的 GPU 的 KFD 节点号",
+   "type": "int",
+   "code": "dstNode"
+  },
+  "k": {
+   "tex": "k",
+   "space": "host",
+   "desc": "这条链路要的通道数（每条通道一条硬件队列）",
+   "type": "int",
+   "code": "numChannels"
+  },
+  "M": {
+   "tex": "M",
+   "space": "host",
+   "desc": "KFD 为链路 s→d 推荐的引擎掩码（sysfs io_links 的 recommended_sdma_engine_id_mask）",
+   "type": "uint32_t",
+   "code": "mask"
+  },
+  "E": {
+   "tex": "\\mathcal{E}",
+   "space": "host",
+   "desc": "候选引擎号列表，通道按 c mod |𝓔| 轮流落在上面",
+   "type": "std::vector<uint32_t>",
+   "code": "engines"
+  },
+  "Ch": {
+   "tex": "\\mathcal{C}",
+   "space": "host",
+   "desc": "链路 (s, d) 已建好的通道；进程级单例里按 (s, d) 共享",
+   "type": "SdmaQueueVector",
+   "code": "channels"
+  },
+  "T": {
+   "tex": "T",
+   "space": "const",
+   "desc": "8×8 静态 OAM 表：T[i][j] 是 OAM i → OAM j 链路的引擎对编号，引擎号 = 2·T[i][j]",
+   "type": "int[8][8]",
+   "code": "mi300xOamMap"
+  },
+  "Pk": {
+   "tex": "\\mathcal{P}",
+   "space": "host",
+   "desc": "暂扣的队列：kernel 敲不响其门铃，留着占住槽位，链路建完才释放",
+   "type": "SdmaQueueVector",
+   "code": "parked"
+  },
+  "eid": {
+   "tex": "e",
+   "space": "host",
+   "desc": "引擎号",
+   "type": "uint32_t",
+   "code": "engineId"
+  },
+  "qq": {
+   "tex": "q",
+   "space": "host",
+   "desc": "新建的队列",
+   "type": "std::unique_ptr<SdmaQueue>",
+   "code": "queue"
+  },
+  "off": {
+   "tex": "\\mathit{off}",
+   "space": "host",
+   "desc": "门铃在门铃页内的字节偏移（地址 mod 4 KiB；镜像页 +0x1000 上相同）",
+   "type": "uint32_t",
+   "code": "off"
+  },
+  "F0": {
+   "tex": "F",
+   "space": "const",
+   "desc": "门铃页里 SDMA 门铃区的起点 0x800（AMDGPU_DOORBELL_LAYOUT1_sDMA_ENGINE_START）",
+   "type": "uint32_t",
+   "code": "kSdmaDoorbellFirst"
+  },
+  "Dl": {
+   "tex": "\\Delta",
+   "space": "const",
+   "desc": "每个引擎的门铃区宽度 0x50 B = 10 个 8 B 门铃",
+   "type": "uint32_t",
+   "code": "kSdmaDoorbellStride"
+  },
+  "g": {
+   "tex": "g",
+   "space": "host",
+   "desc": "门铃所在区间的引擎号 ⌊(off − F)/Δ⌋",
+   "type": "int",
+   "code": "engine"
+  },
+  "park": {
+   "tex": "\\mathit{park}",
+   "space": "host",
+   "desc": "是否暂扣敲不响的队列（MORI_SDMA_ALIGN_DEVICE_DOORBELL=1）",
+   "type": "bool",
+   "code": "park"
+  },
+  "RecMask": {
+   "desc": "读 KFD 推荐掩码：遍历节点 s 的 io_links / p2p_links，取目的为 d 的那条",
+   "at": "src/application/transport/sdma/anvil.cpp::anvil::AnvilLib::getRecommendedEngineMask"
+  },
+  "OamEngine": {
+   "desc": "静态 OAM 表：读两卡的 xgmi_physical_id，返回 2·T[i][j]",
+   "at": "src/application/transport/sdma/anvil.cpp::anvil::AnvilLib::getSdmaEngineId"
+  },
+  "IsMi308x": {
+   "desc": "PCI device_id = 0x74A2",
+   "at": "src/application/transport/sdma/anvil.cpp::anvil::AnvilLib::isMi308x"
+  },
+  "BlockRouted": {
+   "desc": "gfx942 / gfx950：kernel 写门铃按 32 B 块路由",
+   "at": "src/application/transport/sdma/anvil.cpp::anvil::AnvilLib::hasShaderDoorbellBlockRouting"
+  },
+  "LinkEngine": {
+   "desc": "MI308X：给链路挑承载链路最少的 xGMI 引擎（粘住）",
+   "at": "src/application/transport/sdma/anvil.cpp::anvil::AnvilLib::mi308xLinkEngine"
+  },
+  "QueueEngine": {
+   "desc": "MI308X：链路的引擎满 8 个队列后换最空的 xGMI 引擎",
+   "at": "src/application/transport/sdma/anvil.cpp::anvil::AnvilLib::mi308xQueueEngine"
+  },
+  "Ringable": {
+   "desc": "在引擎 e 上要一个 kernel 敲得响的队列（必要时暂扣坏队列）",
+   "at": "src/application/transport/sdma/anvil.cpp::anvil::AnvilLib::createKernelRingableQueue"
+  },
+  "NewQueue": {
+   "desc": "建队列：分配环、KFD 建队列、生成设备句柄",
+   "code": "SdmaQueue::SdmaQueue",
+   "at": "src/application/transport/sdma/anvil.cpp::anvil::SdmaQueue::SdmaQueue"
+  },
+  "TryCreate": {
+   "desc": "向 KFD 要一个队列；引擎没有空槽时返回空",
+   "code": "SdmaQueue::tryCreate",
+   "at": "src/application/transport/sdma/anvil.cpp::anvil::SdmaQueue::tryCreate"
+  },
+  "Classify": {
+   "desc": "门铃判定：能敲 / 敲不响 / 未知布局",
+   "at": "include/mori/application/transport/sdma/sdma_doorbell.hpp::anvil::ClassifySdmaDoorbell"
+  },
+  "Take": {
+   "desc": "循环建队列直到门铃可被 kernel 敲响",
+   "at": "include/mori/application/transport/sdma/sdma_doorbell.hpp::anvil::TakeKernelRingableQueue"
+  }
+ },
+ "tv_layouts": {}
+}

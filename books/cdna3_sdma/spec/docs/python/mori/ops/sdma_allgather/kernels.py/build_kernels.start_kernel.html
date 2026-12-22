@@ -1,0 +1,13 @@
+<p>每个线程负责一个对端（block = world 向上取整到整 wave）。握手用的是窗口控制区里的 READY：</p><pre class="algo" title="start_kernel：线程 $j$ 服务对端 $j$">\Input{块字节数 $\v{Bk}$；本 rank $\v{rk}$；独占队列 $\v{qa}$}
+\State $\v{ep} \gets \mathit{Epoch}[0] + 1$ \Comment{start 自己的 epoch}
+\If{$\mathit{live} = 0$ 或 $\v{Flt} = 1$} \Return \Comment{空跑或已故障：什么也不发}
+\ForPar{thread $j &lt; \v{Pw}$, $j \ne \v{rk}$}
+\State $\v{Rdy}^{(j)}[\v{rk}] \gets \v{ep}$ \Comment{告诉 j：我的区域可以收 epoch e 的数据}
+\State $\rho \gets \v{Rdy}[j]$ \Comment{j 是否已经告诉我同样的话}
+\If{$\rho = \v{ep}$}
+\State \Call{PutPtr}{$j, \v{Ya}, \v{Xa}, \v{Bk}, \v{qa}$, remote} \Comment{j 已就绪：直接拷}
+\Else
+\State \Call{WaitPut}{$j, \v{qa}, \v{Rdy}[j] = \v{ep}, \v{Ya}, \v{Xa}, \v{Bk}$, remote} \Comment{让引擎等 j 就绪再拷}
+\EndIf
+\EndFor
+\State \Call{BlockSync}{}；线程 0 写回 $\mathit{Epoch}[0] \gets \v{ep}$</pre><p><b>为什么需要握手</b>：对端在上一轮 wait 之后、本轮 start 之前可能还在读它的区域；只有对端 j 在它的 start 里写了我这边的 Rdy[j] = e，才说明它那块区域可以被覆盖。读到旧值时不在 CU 上等，而是交给引擎：post_wait_mem_put_ptr 把 POLL（等本机的 Rdy[j] = e）、COPY 和远端信号放进一次预留，kernel 立刻结束。</p><p><b>为什么读到旧值是安全的</b>：对端在它的 wait 等到我这次的 put 之前，进不了下一个 epoch，所以 Rdy[j] 读到的只可能是 e 或更旧的值；旧值只会让我走引擎等待这条路，不会让我写早。</p><p>所有地址都在分支之前算好（CachedWindow 不能被 if 捕获）。信号用 remote_signal，打到对端 signalBuf[r·n+q]：这个计数每个 epoch 恰好加 1，于是它本身就等于对端看到的 epoch——<a class="line-jump" data-jump="python/mori/ops/sdma_allgather/kernels.py::build_kernels.wait_kernel">wait_kernel</a> 直接拿 e 当 expected。</p>

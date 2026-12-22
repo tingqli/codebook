@@ -1,0 +1,109 @@
+{
+ "mod_doc": "large_M GEMM 任务的设备侧辅助函数与 a8w4 fd2 权重加载器。",
+ "func_docs": {
+  "pack_bf16x2_rne": {
+   "summary": "将 4 个 FP32 按最近偶数舍入（RNE）打包为 2 个 BF16x2 dword（硬件 `pack_bf16x2` 对正常值仅做截断）。",
+   "params": {
+    "values": [
+     "list[f32]",
+     "4 个 f32"
+    ]
+   },
+   "ret": "",
+   "helper": "4 个 f32 → 2 个 BF16x2，最近偶数舍入（硬件 pack 对正常值只截断）。"
+  },
+  "set_priority": {
+   "summary": "为当前 workgroup 的 wave 设置发射优先级 `s_setprio level`。",
+   "params": {
+    "level": [
+     "int",
+     "s_setprio 级别（0..3）"
+    ]
+   },
+   "ret": "",
+   "helper": "<code>s_setprio</code>：large_M 发 MFMA 时把本 WG 的 wave 优先级提到 3，搬数据时回到 0。"
+  },
+  "_fp8_fragment": {
+   "summary": "构造 MFMA 操作数 fragment：将 1 个 i64 bitcast 为 8 个 FP8-FNUZ 元素。",
+   "ret": ""
+  },
+  "mfma_fp8": {
+   "summary": "执行单条 16×16×32 FP8 MFMA：`target (4×f32) = a × b (+ target)`，`a`/`b` 均为含 8 个 FP8 的 i64 字。",
+   "params": {
+    "accumulate": [
+     "bool",
+     "False：先清零 target"
+    ]
+   },
+   "ret": "",
+   "helper": "一条 16×16×32 FP8 MFMA：a、b 各是装 8 个 FP8 的 i64，<code>accumulate=False</code> 时先清零目标。"
+  },
+  "fd2_lane_offsets": {
+   "summary": "计算 loader 线程读取 fd2 数据的字节偏移 `(w_voffset, s_voffset)`：对应第 `wave%2*2 + lane//32` 个 32-K 组的第 `lane%16` 行、第 `lane//16%2` 半块。",
+   "ret": ""
+  },
+  "load_fd2": {
+   "summary": "加载 K block `k_block` 中一个 packet 的 `[w0, w1, scale_dword, scale_dword]`；`soffsets` 为 wave-uniform 的 `(权重, scale)` 字节偏移。",
+   "params": {
+    "w_rsrc": [
+     "BufferRsrc",
+     "fd2 W 描述符"
+    ],
+    "scale_rsrc": [
+     "BufferRsrc",
+     "W scale 描述符"
+    ],
+    "voffsets": [
+     "tuple",
+     "fd2_lane_offsets 给的 lane 偏移"
+    ],
+    "soffsets": [
+     "tuple",
+     "packet 的 wave-uniform (W, scale) 偏移"
+    ]
+   },
+   "ret": "",
+   "helper": "读一个 fd2 B packet：8 B 权重 + 本 32 行对的 scale dword（K block 的奇偶选 scale 字节）。"
+  },
+  "decode_fd2": {
+   "summary": "将 `load_fd2` 读出的 `[w0, w1, scale_dword, -]` 解码为 16 B 已折叠 32-K 组 scale 的 FP8；`selector` 为广播后的目标 scale 字节索引。",
+   "params": {
+    "selector": [
+     "fx.Uint32",
+     "广播后的 scale 字节选择掩码"
+    ]
+   },
+   "ret": "",
+   "helper": "fd2 packet → 16 B FP8（两次 <code>_fp4x8_to_fp8x8_fast</code>，32-K 组 scale 已折叠）。"
+  },
+  "fd2_channel_factors": {
+   "summary": "读取每个起始列 `c..c+3` 对应的通道因子 `2^(exp - 132)`（所有权重行的 int32 指数紧跟在块 scale 末尾）。",
+   "params": {
+    "scale_ptr": [
+     "fx.Pointer",
+     "W scale 张量（指数在尾部）"
+    ],
+    "first_columns": [
+     "list[fx.Int32]",
+     "每个 N slice 本 lane 的首列"
+    ]
+   },
+   "ret": "",
+   "helper": "读每个输出列的通道因子 <code>2^(exp−132)</code>：int32 指数存放在 W scale 张量的尾部。"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 15,
+   "needle": "def pack_bf16x2_rne(",
+   "title": "精确 RNE 舍入打包 BF16x2",
+   "body": "手动加 <code>0x7FFF + ((bit &gt;&gt; 16) &amp; 1)</code> 实现 Round-to-Nearest-Even（避免直接截断引入偏差）。"
+  },
+  {
+   "line": 60,
+   "needle": "def load_fd2(",
+   "title": "Large_M 的 fd2 权重加载与解码",
+   "body": "每个 loader 线程一次读 8B 权重（<code>i32x2</code> = 16 个 FP4）+ 4B scale dword，再由 <code>decode_fd2</code> 解成 16B FP8 写入 B 的 32 KiB LDS。"
+  }
+ ]
+}

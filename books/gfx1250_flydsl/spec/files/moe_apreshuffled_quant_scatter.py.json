@@ -1,0 +1,313 @@
+{
+ "mod_doc": "grouped MoE 输入的 MXFP4 量化与 A-preshuffle scatter（gfx1250 专有，pk8 转换与 async 拷贝进 LDS）。",
+ "func_docs": {
+  "validate_apre_k": {
+   "summary": "校验特征维 K：要求 0 小于 K ≤ 16384 且 K 是 1024 的倍数（scatter 按整段 K1024 切片工作，整行要能放进 LDS 特化），否则抛 ValueError。",
+   "params": {
+    "feat_dim": "特征维 K（元素数），须为 1024 的倍数且 ≤ 16384"
+   },
+   "ret": "None；K 不合法时抛 ValueError",
+   "helper": true
+  },
+  "build_moe_apre_quant_module": {
+   "summary": "构建 BF16→MXFP4 量化内核并返回其 JIT 启动器：每个 512 线程的 WG 含 16 个 wave，一个 wave 一次量化一个源 token 的整行，逐个 K256 组调用共享量化发射器（pk8 转换 + E8M0 块 scale），写出紧凑 payload 行（K/2 字节）和 row-major 的 E8M0 scale 行（K/32 字节）。按 (K, wmma_rep) 缓存并登记到 AOT 缓存。",
+   "params": {
+    "wmma_rep": "GEMM scale 布局的重复因子（一组 M16 tile 数）；量化写紧凑 scale，只进入模块名与共享发射器常量"
+   },
+   "ret": "Callable：launch_quant(hidden, compact_payload, compact_scale, num_tokens, num_workgroups, stream)"
+  },
+  "build_moe_apre_quant_module.quant_kernel": {
+   "summary": "量化内核体：wave 以 grid-stride 方式领取 token（起点 block_id×16+wave_id，步长 num_workgroups×16）；每个 K256 组里 4 个 lane 合作一个 32 值 MX 块（每 lane 8 个 bf16 = 16 B），求块 amax、得到 E8M0，用 v_cvt_scalef32_pk8_fp4_bf16 打包成 4 B fp4，并把相邻 4 个块的 scale 拼成一个 dword 写出。",
+   "params": {
+    "hidden": "BF16 输入 [num_tokens, K]，行跨 K×2 字节",
+    "compact_payload": "输出紧凑 MXFP4 payload [num_tokens, K/2] 字节",
+    "compact_scale": "输出紧凑 E8M0 scale [num_tokens, K/32] 字节，row-major",
+    "num_tokens": "源 token 数（行数）",
+    "num_workgroups": "启动的 WG 数，决定 grid-stride 步长 num_workgroups×16"
+   },
+   "helper": true
+  },
+  "build_moe_apre_quant_module.launch_quant": {
+   "summary": "量化 JIT 启动器：以 grid=(num_workgroups,1,1)、block=512 启动 quant_kernel；compile_hints 打开 kernarg 预加载。",
+   "params": {
+    "hidden": "BF16 输入指针 [num_tokens, K]",
+    "compact_payload": "紧凑 MXFP4 payload 输出指针",
+    "compact_scale": "紧凑 E8M0 scale 输出指针",
+    "num_tokens": "token 数",
+    "num_workgroups": "grid 大小（WG 数）",
+    "stream": "HIP 流，默认空流"
+   },
+   "helper": true
+  },
+  "build_moe_apre_scatter_module": {
+   "summary": "构建 A-preshuffle scatter 内核并返回启动器：每个 WG（16 个 wave）负责输出的一个 M16×K tile，按 row_to_token 从紧凑行收集 16 行，经带填充和 K32 swizzle 的 LDS 重排成分组 GEMM 读取的 A-preshuffle payload 与 M16K4 scale 布局。按 (K, wmma_rep, 源 scale 行跨度) 缓存。",
+   "params": {
+    "wmma_rep": "输出 scale 布局中一组的 M16 tile 数",
+    "src_scale_stride_bytes": "源 scale 行跨（字节，含传输填充）；0 表示紧凑跨度 K/32，须覆盖整行且 4 字节对齐"
+   },
+   "ret": "Callable：launch_scatter(...)，grid = num_output_rows/16"
+  },
+  "build_moe_apre_scatter_module.ScatterLds": {
+   "summary": "scatter 内核的 LDS 结构：payload 区每个 K1024 切片 4×16×33 dword（每行 32 dword 数据 + 1 dword 填充），scale 区每切片 16×9 dword；整行 K 一次装入、不复用。K=16384 时共 144384 B。",
+   "helper": true
+  },
+  "build_moe_apre_scatter_module.scatter_kernel": {
+   "summary": "scatter 内核体：block 0 先清零路由计数器；每个 wave 读同一份 16 项行映射并 ballot，全空 tile 整个 WG 跳过；wave w 负责 tile 的第 w 行，把该源行全部 payload 与 scale 异步拷入 LDS，等待 + barrier 后逐个切片按输出次序从 LDS 读出并 buffer_store。",
+   "params": {
+    "compact_payload": "源紧凑 MXFP4 payload [num_tokens, K/2] 字节",
+    "compact_scale": "源 E8M0 scale，行跨 src_scale_stride_bytes",
+    "grouped_payload": "输出 A-preshuffle payload [num_output_rows, K/2] 字节，按 M16 tile 重排",
+    "grouped_scale": "输出 M16K4 scale，共 num_output_rows×K/128 个 dword",
+    "row_to_token": "输出行→源 token 的 i32 映射 [num_output_rows]，负数为填充行",
+    "num_tokens": "源 token 数（核内未使用）",
+    "num_output_rows": "输出行数（16 的倍数），决定 scale 缓冲区大小",
+    "num_workgroups": "WG 数（核内未使用，grid 由输出行数决定）",
+    "clear_counter": "要清零的 i32 路由计数器指针（可为空）",
+    "clear_counter_len": "要清零的计数器项数，0 表示不清"
+   },
+   "helper": true
+  },
+  "build_moe_apre_scatter_module.scatter_kernel.load_payload_from_lds": {
+   "summary": "按输出次序读一个 16 B payload 向量：线程 t 对应切片内输出偏移 t×4 dword，拆成 (K256, K32, 行)，按 K32 swizzle 找到 LDS 位置，用 ds b128 读出。",
+   "ret": "4×i32 向量：该线程要写出的 16 B payload",
+   "helper": true
+  },
+  "build_moe_apre_scatter_module.scatter_kernel.load_scale_from_lds": {
+   "summary": "按输出次序读 scale dword：wave 0..7 的 lane 0..15 读 LDS 中第 lane 行、第 wave 列（一次转置），其余 lane 读偏移 0，wave 8..15 直接返回 0。",
+   "ret": "i32：4 个 E8M0 字节（一个 K128 的 scale）",
+   "helper": true
+  },
+  "build_moe_apre_scatter_module.scatter_kernel.store_scale_to_gmem": {
+   "summary": "把 scale dword 写到 M16K4 布局：wmma_rep 个 M16 tile 为一组，组内偏移 = K256×(2×wmma_rep×16) + K128×(wmma_rep×16) + 组内 tile 序号×16 + 行；不写的 lane 偏移取缓冲区大小，越界写被硬件丢弃。只有 wave 0..7 发出存储。",
+   "params": {
+    "k256_offset": "本切片起始的 K256 组序号（slice_id×4）",
+    "output_scale_dword": "从 LDS 读出的 scale dword（4 个 E8M0）",
+    "m16_tile_id": "输出 M16 tile 序号（= block_id）"
+   },
+   "helper": true
+  },
+  "build_moe_apre_scatter_module.scatter_kernel.store_payload_to_gmem": {
+   "summary": "把 16 B payload 向量写到 tile 内连续的 A-preshuffle 地址：tile 基址 m16×16×(K/8) dword + K256 偏移×512 dword + 线程号×4 dword。",
+   "params": {
+    "k256_offset": "本切片起始的 K256 组序号",
+    "output_payload_vec": "16 B payload 向量（4×i32）",
+    "m16_tile_id": "输出 M16 tile 序号"
+   },
+   "helper": true
+  },
+  "build_moe_apre_scatter_module.scatter_kernel.copy_payload_from_gmem_to_lds": {
+   "summary": "把源行的一个 K1024 切片（512 B）用每 lane 一次 16 B 的 global_load_async_to_lds_b128 直接拷进 LDS，不经 VGPR；lane 决定 (K256, K32)，写入位置做 K32 swizzle、行跨 33 dword。",
+   "helper": true
+  },
+  "build_moe_apre_scatter_module.scatter_kernel.copy_scale_from_gmem_to_lds": {
+   "summary": "以 wave 为单位分轮（每轮 32 个 dword）把源行的 E8M0 scale 用 b32 异步拷贝搬进 LDS，按 K1024 切片分区、行跨 9 dword；最后一轮超出行宽的 lane 被屏蔽。",
+   "params": {
+    "dst_scale_lds": "LDS 中 scale 区的指针"
+   },
+   "helper": true
+  },
+  "build_moe_apre_scatter_module.launch_scatter": {
+   "summary": "scatter JIT 启动器：grid=(num_output_rows/16,1,1)、block=512 启动 scatter_kernel；开启 kernarg 预加载。",
+   "params": {
+    "compact_payload": "源紧凑 payload 指针",
+    "compact_scale": "源 E8M0 scale 指针",
+    "grouped_payload": "输出 A-preshuffle payload 指针",
+    "grouped_scale": "输出 M16K4 scale 指针",
+    "row_to_token": "输出行→源 token 的 i32 映射",
+    "num_tokens": "源 token 数",
+    "num_output_rows": "输出行数，grid = 其 /16",
+    "num_workgroups": "WG 数（透传给内核）",
+    "clear_counter": "要清零的计数器指针",
+    "clear_counter_len": "要清零的项数",
+    "stream": "HIP 流，默认空流"
+   },
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 48,
+   "needle": "_PAYLOAD_LDS_ROW_DWORDS = _PAYLOAD_K256_ROW_DWORDS + 1",
+   "title": "行尾填充",
+   "body": "LDS 中每行 K256 payload 多占 1 个 dword（33 而非 32），按列转置读取时各行错开 bank。"
+  },
+  {
+   "line": 120,
+   "needle": "first_source_token = block_id",
+   "title": "一 wave 一 token",
+   "body": "量化内核里每个 wave 独立处理整行 token，WG 之间以 num_workgroups×16 为步长 grid-stride。"
+  },
+  {
+   "line": 318,
+   "needle": "fx.Uint32(clear_counter_len)",
+   "title": "顺带清零",
+   "body": "block 0 的前 clear_counter_len 个线程把路由计数器写 0：psum 重映射之后它已无人读取，下次路由启动时即为零。"
+  },
+  {
+   "line": 414,
+   "needle": "scale_row_group = m16_tile_id",
+   "title": "scale 分组",
+   "body": "输出 scale 以 wmma_rep 个 M16 tile 为一组交织：组内同一 K128 的 wmma_rep×16 行连续排列，GEMM 一次读一组。"
+  },
+  {
+   "line": 425,
+   "needle": "output_scale_size_dwords,",
+   "title": "越界即丢弃",
+   "body": "不写 scale 的 lane 把偏移设为缓冲区大小，buffer_store 越界被硬件丢弃，从而无需分支。"
+  },
+  {
+   "line": 508,
+   "needle": "valid_rows = fx.Uint32(rocdl.ballot",
+   "title": "全组一致",
+   "body": "16 个 wave 读同一组 16 项映射（lane 16..31 重复前半），ballot 结果处处相同，所以空 tile 提前退出不需要 barrier。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    131,
+    188
+   ],
+   "title": "共享量化发射器的上下文",
+   "html": "<p>量化内核本身不写转换代码，而是填一个 <code>SimpleNamespace</code> 交给 <code>moe_fused_route_quant_scatter</code> 的 <code>_emit_quant_one_k_group</code>：每 lane 读 16 B（8 个 bf16），对 4 个 lane 做蝶形 amax，算出 E8M0，再用 <code>v_cvt_scalef32_pk8_fp4_bf16</code> 得到 4 B fp4。</p><p>关键字段：<code>use_pk8=True</code>、<code>prequantized=False</code>、<code>mx_group_base=k256_group</code>（每次只发一个 K256 组），payload 目的行即源 token 行；<code>compact_scale=True</code> 让 scale 走紧凑 row-major 路径：块 4k..4k+3 的 E8M0 经 shuffle_xor 拼成一个 dword，由 lane 0 和 16 写到 <code>row×K/128 + mx_block/4</code>。</p>"
+  },
+  {
+   "lines": [
+    341,
+    376
+   ],
+   "title": "payload 的输出次序与 swizzle",
+   "html": "<p>输出 payload 在一个 K256 内按 <b>[K32 块][行 16][16 B]</b> 排列（每个 K32 MXFP4 块占 16 行×16 B），线程 t 写切片内第 t 个 16 B。这里把 t×4 dword 拆成 (K256, K32, 行)，再到 LDS 里去取。</p><p>LDS 中按行存（行跨 33 dword），K32 位置做了 <code>(k32 + 行/4) % 8</code> 的旋转：同一 K32 的 16 行分布到不同 bank，写入端（第 449 行）用同一公式，所以两边一致。</p>"
+  },
+  {
+   "lines": [
+    501,
+    531
+   ],
+   "title": "scatter 主流程",
+   "html": "<p>每个 lane 读映射 <code>row_to_token[tile×16 + lane%16]</code>，ballot 出非负项；整 tile 无效则全 WG 跳过（各 wave 结果相同）。wave w 用 <code>readlane</code> 取第 w 项作为自己的源行，填充行改读 token 0，使所有加载无需屏蔽。</p><p>先发出全部 scale（b32）与 payload（每切片一次 b128）异步拷贝，<code>s_wait_asynccnt(0)</code> + 一次 barrier 后，逐切片读 LDS 并写出：16 个 wave 都写 payload（每切片 8 KiB），wave 0..7 写 scale（每 wave 64 B）。LDS 不复用，没有跨 tile 预取。</p>"
+  }
+ ],
+ "vars": {
+  "_M_TILE_ROWS": [
+   "int",
+   "",
+   "一个 M16 tile 的行数 16，也是 scatter WG 的 wave 数。"
+  ],
+  "_K_SLICE_SIZE": [
+   "int",
+   "",
+   "K1024 切片宽度，LDS 分区和存储都按切片进行。"
+  ],
+  "_PAYLOAD_LDS_ROW_DWORDS": [
+   "int",
+   "",
+   "LDS 中一行 K256 payload 的跨度：32 dword 数据 + 1 dword 填充 = 33。"
+  ],
+  "_PAYLOAD_LDS_SLICE_DWORDS": [
+   "int",
+   "",
+   "一个 K1024 切片在 LDS 中的 payload dword 数：4×16×33 = 2112。"
+  ],
+  "_SCALE_LDS_ROW_DWORDS": [
+   "int",
+   "",
+   "LDS 中一行切片 scale 的跨度：8 dword + 1 dword 填充 = 9。"
+  ],
+  "_SCALE_LDS_SLICE_DWORDS": [
+   "int",
+   "",
+   "一个切片的 scale 区：16 行×9 dword = 144。"
+  ],
+  "quant_layout": [
+   "SimpleNamespace",
+   "",
+   "共享量化布局：pk8 标志、每 MX 块 4 lane、每行 payload 字节等。"
+  ],
+  "first_source_token": [
+   "Uint32",
+   "",
+   "该 wave 第一个处理的 token：block_id×16+wave_id。"
+  ],
+  "source_token_stride": [
+   "Uint32",
+   "",
+   "grid-stride 步长 num_workgroups×16。"
+  ],
+  "mx_block_in_wave": [
+   "Uint32",
+   "",
+   "lane 在本 K256 组里负责的 MX 块（0..7）。"
+  ],
+  "lane_in_mx_block": [
+   "Uint32",
+   "",
+   "lane 在 MX 块内的序号（0..3），每个负责 8 个值。"
+  ],
+  "quant_context": [
+   "SimpleNamespace",
+   "",
+   "传给共享量化发射器的上下文：常量、源/目的基址、scale 资源与紧凑写开关。"
+  ],
+  "payload_lds_base_bytes": [
+   "Index",
+   "",
+   "LDS payload 区的字节基址。"
+  ],
+  "output_payload_resource": [
+   "buffer 资源",
+   "",
+   "输出 payload 的 buffer 描述符（上限 0x7FFFFFFF 字节）。"
+  ],
+  "output_scale_resource": [
+   "buffer 资源",
+   "",
+   "输出 scale 的 buffer 描述符，大小正好 num_output_rows×K/128 dword。"
+  ],
+  "output_scale_size_dwords": [
+   "Uint32",
+   "",
+   "输出 scale 的 dword 数；也用作不写 lane 的越界偏移。"
+  ],
+  "row_in_m16": [
+   "Uint32",
+   "",
+   "wave 号即 tile 内行号；scale 读写时又作 scale 列号。"
+  ],
+  "token_on_lane": [
+   "Int32",
+   "",
+   "lane 读到的映射项 row_to_token[tile×16 + lane%16]。"
+  ],
+  "valid_rows": [
+   "Uint32",
+   "32 位掩码",
+   "ballot 出的非负映射掩码，每个 wave 相同。"
+  ],
+  "mapped_token": [
+   "Int32",
+   "",
+   "readlane 广播的第 wave_id 个映射项：本 wave 那一行的源 token。"
+  ],
+  "source_row": [
+   "Uint32",
+   "",
+   "实际读取的源行：填充行（负数）改读 token 0。"
+  ],
+  "m16_tile_id": [
+   "Uint32",
+   "",
+   "本 WG 负责的输出 M16 tile（= block_id）。"
+  ],
+  "scale_load_rounds": [
+   "int",
+   "",
+   "拷 scale 的轮数 ceil(K/128 / 32)。"
+  ],
+  "payload_slice_row_dwords": [
+   "int",
+   "",
+   "一行一个切片的 payload dword 数（128 = 512 B）。"
+  ]
+ }
+}

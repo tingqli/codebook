@@ -1,0 +1,14 @@
+<p>Producer <code>bid</code> 的 wave <code>w</code> 处理 token <code>t = bid + 16·w, + 128, …</code>（[[small_m.py::283|token 分工图]]）。对每个 token：</p>
+<pre class="algo" title="\Call{Produce}{}：Producer $\v{sm.bid}$ 的 wave $\v{sm.wv}$">\For{$t = \v{sm.bid} + \v{sm.P}\v{sm.wv}$ \textbf{to} $\v{T} - 1$ \textbf{step} $\v{sm.P}\v{sm.NW}$} \Comment{$\v{sm.P} \times \v{sm.NW} = 128$ 个 Producer wave 轮流分 token：本 wave 拿 $t \bmod 128 = \v{sm.bid} + 16\v{sm.wv}$ 的那些}
+\ForPar{lane $\ell$} \Comment{lane $\ell &lt; k$：第 $\ell$ 条路由；所有 lane：这一行的列块}
+\State $\v{sm.g}\lane{\ell}, \v{sm.w}\lane{\ell} \gets \v{ids}[t, \ell], \v{wts}[t, \ell]$；$\v{sm.raw} \gets$ \Call{LoadRow}{$\v{x}[t]$} \Comment{x 的读在原子往返期间在途}
+\State $\v{sm.d}\lane{\ell}, \v{sm.e}\lane{\ell} \gets \lfloor \v{sm.g}\lane{\ell} / \v{sm.Eloc} \rfloor,\ \v{sm.g}\lane{\ell} \bmod \v{sm.Eloc}$ \Comment{目标卡与它的本地 expert}
+\State $\v{sm.s}\lane{\ell} \gets \mathrm{atomicAdd}(\v{sm.run}^{(\v{sm.d}\lane{\ell})}[\v{sm.e}\lane{\ell}], 1)$ \Comment{system scope；返回值即槽号}
+\State $\v{sm.q}, \v{sm.sc} \gets$ \Call{QuantRow}{$\v{sm.raw}$}
+\EndFor
+\For{$\ell = 0, \dots, k-1$} \Comment{readlane 把 lane $\ell$ 的值广播成 wave 一致}
+\If{$\v{sm.g}\lane{\ell}$ 有效 $\wedge\ \v{sm.s}\lane{\ell} &lt; \v{sm.Tmax}$} 写穿到 rank $\v{sm.d}\lane{\ell}$ 第 $\v{sm.e}\lane{\ell} \v{sm.Tmax} + \v{sm.s}\lane{\ell}$ 行：$\v{sm.rx} \gets \v{sm.q}$，$\v{sm.rs} \gets \v{sm.sc}$，$\v{sm.rw} \gets \v{sm.w}\lane{\ell}$，$\v{sm.rid} \gets (\ell, \mathrm{me}, t)$ \Comment{P2P = sc0 | sc1 | nt}
+\EndFor
+\EndFor</pre>
+<p>wave 内 64 lane 不切 token，而是在 expert 维（lane &lt; topk 做路由与抢槽）和 H 维（每 lane 16 B 列块）上分工；左边的 layout 竖条把这几类值分开显示。</p>
+<!--cb-add:103c085598bd--><div class="cb-added" data-add-id="103c085598bd"><p><b>Small_M 的 token 分工速览</b>：producer 中 <code>t = bid + wave·P + k·(P·NW)</code>（P=16，NW=8，步长 128）。block、wave 两级切分 token；wave 内 64 lane 不再切分 token，而是在专家维（lane&lt;TOPK 做路由与 atomic 占位）和 H 维（按列加载、量化、P2P 写）上分工，并通过 <code>_readlane(·,k)</code> 把第 k 个专家的路由结果广播给整个 wave。详见 small_m.py 中 <code>produce</code> 的精注。</p></div><!--/cb-add:103c085598bd-->

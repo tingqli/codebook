@@ -1,0 +1,15 @@
+<pre class="algo" title="\code{gateup_task}：等待、转置 scale、GateUp">\Input{block $b$ 起 2 个 block（256 行）的第 tile 个列块：128 gate + 128 up；expert $e$}
+\Output{预取的下一张票}
+\State $(r_0, r_1), n \gets$ \Call{TaskRows}{$b$} \Comment{只等本任务的路由：约两个源卡的量，而不是整个 expert}
+\If{wave $= 0$}
+\If{tile $= 0$ 或 per_token}
+\State 自旋到 $\v{ep.arr}[b + i] \ge r_i$，$i = 0, 1$ \Comment{system scope：行是别的卡写的}
+\Else
+\State 自旋到 $\v{lm.scaled}[b] \ge 1$ \Comment{agent scope：scaled 在 ARRIVED 齐了之后才置}
+\EndIf
+\EndIf
+\State barrier
+\If{tile $= 0$ 且非 per_token} \Call{TransposeScales}{$b$}
+\State \Call{GateUpEmit}{$b$, tile, $e$} \Comment{epilogue 前调 prefetch_hook：预取下一张票}
+\State wait vmcnt $= 0$；barrier
+\If{wave $= 0$} $\v{gm.done}[b] \mathrel{+}= 1$</pre>

@@ -1,0 +1,238 @@
+{
+ "mod_doc": "shmem 设备接口的 SDMA 特化：put 与带 dest 的 quiet 走 SDMA，其余转给 P2P 或是空函数。",
+ "func_docs": {
+  "mori::shmem::ShmemPutMemNbiThreadKernel": {
+   "summary": "单线程 SDMA put：交给 SdmaPutThread，队列号由 qpId 给出。"
+  },
+  "mori::shmem::ShmemPutMemNbiWarpKernel": {
+   "summary": "wave 级 SDMA put：交给 SdmaPutWarp，拆到这个 PE 的全部队列。"
+  },
+  "mori::shmem::ShmemPutMemNbiBlockKernel": {
+   "summary": "Block 级 put 的 SDMA 特化：空函数（TODO），不传数据。",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutMemNbiThreadKernel#2": {
+   "summary": "单线程 SDMA put：交给 SdmaPutThread，队列号由 qpId 给出。（地址版：dest 须在对称堆内）",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutMemNbiWarpKernel#2": {
+   "summary": "wave 级 SDMA put：交给 SdmaPutWarp，拆到这个 PE 的全部队列。（地址版：dest 须在对称堆内）",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutMemNbiBlockKernel#2": {
+   "summary": "Block 级 put 的 SDMA 特化：空函数（TODO），不传数据。（地址版：dest 须在对称堆内）",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutSizeImmNbiThreadKernel": {
+   "summary": "立即数 put 的 SDMA 特化：转给 P2P（CU 直接写对端）。",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutSizeImmNbiWarpKernel": {
+   "summary": "立即数 put（wave 级）的 SDMA 特化：转给 P2P。",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutSizeImmNbiThreadKernel#2": {
+   "summary": "立即数 put 的 SDMA 特化：转给 P2P（CU 直接写对端）。（地址版：dest 须在对称堆内）",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutSizeImmNbiWarpKernel#2": {
+   "summary": "立即数 put（wave 级）的 SDMA 特化：转给 P2P。（地址版：dest 须在对称堆内）",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutMemNbiSignalThreadKernel": {
+   "summary": "带信号 put 的 SDMA 特化：空函数（TODO），数据与信号都不发。（onlyOneSignal = true）",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutMemNbiSignalThreadKernel#2": {
+   "summary": "带信号 put 的 SDMA 特化：空函数（TODO），数据与信号都不发。（onlyOneSignal = false）",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutMemNbiSignalWarpKernel": {
+   "summary": "带信号 put（wave 级）的 SDMA 特化：空函数（TODO）。（onlyOneSignal = true）",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutMemNbiSignalWarpKernel#2": {
+   "summary": "带信号 put（wave 级）的 SDMA 特化：空函数（TODO）。（onlyOneSignal = false）",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutMemNbiSignalBlockKernel": {
+   "summary": "带信号 put（block 级）的 SDMA 特化：空函数（TODO）。（onlyOneSignal = true）",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutMemNbiSignalBlockKernel#2": {
+   "summary": "带信号 put（block 级）的 SDMA 特化：空函数（TODO）。（onlyOneSignal = false）",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutMemNbiSignalThreadKernel#3": {
+   "summary": "带信号 put 的 SDMA 特化：空函数（TODO），数据与信号都不发。（onlyOneSignal = true）（地址版：dest 须在对称堆内）",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutMemNbiSignalThreadKernel#4": {
+   "summary": "带信号 put 的 SDMA 特化：空函数（TODO），数据与信号都不发。（onlyOneSignal = false）（地址版：dest 须在对称堆内）",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutMemNbiSignalWarpKernel#3": {
+   "summary": "带信号 put（wave 级）的 SDMA 特化：空函数（TODO）。（onlyOneSignal = true）（地址版：dest 须在对称堆内）",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutMemNbiSignalWarpKernel#4": {
+   "summary": "带信号 put（wave 级）的 SDMA 特化：空函数（TODO）。（onlyOneSignal = false）（地址版：dest 须在对称堆内）",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutMemNbiSignalBlockKernel#3": {
+   "summary": "带信号 put（block 级）的 SDMA 特化：空函数（TODO）。（onlyOneSignal = true）（地址版：dest 须在对称堆内）",
+   "helper": true
+  },
+  "mori::shmem::ShmemPutMemNbiSignalBlockKernel#4": {
+   "summary": "带信号 put（block 级）的 SDMA 特化：空函数（TODO）。（onlyOneSignal = false）（地址版：dest 须在对称堆内）",
+   "helper": true
+  },
+  "mori::shmem::ShmemAtomicSizeNonFetchThreadKernel": {
+   "summary": "不取回的原子操作的 SDMA 特化：转给 P2P 原子。",
+   "helper": true
+  },
+  "mori::shmem::ShmemAtomicSizeNonFetchWarpKernel": {
+   "summary": "不取回的原子操作（wave 级）的 SDMA 特化：转给 P2P 原子。",
+   "helper": true
+  },
+  "mori::shmem::ShmemAtomicSizeNonFetchThreadKernel#2": {
+   "summary": "不取回的原子操作的 SDMA 特化：转给 P2P 原子。（地址版：dest 须在对称堆内）",
+   "helper": true
+  },
+  "mori::shmem::ShmemAtomicSizeNonFetchWarpKernel#2": {
+   "summary": "不取回的原子操作（wave 级）的 SDMA 特化：转给 P2P 原子。（地址版：dest 须在对称堆内）",
+   "helper": true
+  },
+  "mori::shmem::ShmemGetMemNbiThreadKernel": {
+   "summary": "GET 的 SDMA 特化：转给 P2P（CU 读对端）。",
+   "helper": true
+  },
+  "mori::shmem::ShmemGetMemNbiWarpKernel": {
+   "summary": "GET（wave 级）的 SDMA 特化：转给 P2P。",
+   "helper": true
+  },
+  "mori::shmem::ShmemGetMemNbiBlockKernel": {
+   "summary": "GET（block 级）的 SDMA 特化：转给 P2P。",
+   "helper": true
+  },
+  "mori::shmem::ShmemGetMemNbiThreadKernel#2": {
+   "summary": "GET 的 SDMA 特化：转给 P2P（CU 读对端）。（地址版：dest 须在对称堆内）",
+   "helper": true
+  },
+  "mori::shmem::ShmemGetMemNbiWarpKernel#2": {
+   "summary": "GET（wave 级）的 SDMA 特化：转给 P2P。（地址版：dest 须在对称堆内）",
+   "helper": true
+  },
+  "mori::shmem::ShmemGetMemNbiBlockKernel#2": {
+   "summary": "GET（block 级）的 SDMA 特化：转给 P2P。（地址版：dest 须在对称堆内）",
+   "helper": true
+  },
+  "mori::shmem::ShmemQuietThreadKernel": {
+   "summary": "quiet 的 SDMA 特化：空函数，什么也不等。",
+   "helper": true
+  },
+  "mori::shmem::ShmemQuietThreadKernel#2": {
+   "summary": "quiet 的 SDMA 特化：空函数，什么也不等。",
+   "helper": true
+  },
+  "mori::shmem::ShmemQuietThreadKernel#3": {
+   "summary": "quiet 的 SDMA 特化：空函数，什么也不等。",
+   "helper": true
+  },
+  "mori::shmem::ShmemQuietThreadKernel#4": {
+   "summary": "SDMA 的 quiet（带 dest）：按 pe 取计数与期望数组，逐条队列等待。"
+  },
+  "mori::shmem::ShmemQuietWarpKernel": {
+   "summary": "wave 级 quiet：lane ℓ 等这个 PE 第 ℓ 条队列的计数到达期望值。",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 45,
+   "needle": "int peSlot = pe;",
+   "title": "全局 PE 号",
+   "body": "主机按全局 PE 号填这些数组。"
+  },
+  {
+   "line": 48,
+   "needle": "dest->peerPtrs[pe] + destOffset",
+   "title": "对端地址",
+   "body": "已映射进本卡页表，SDMA 直接写过去。"
+  },
+  {
+   "line": 83,
+   "needle": "// TODO: add SDMA block-level PutMemNbi",
+   "title": "空函数",
+   "body": "Block 版不传数据。"
+  },
+  {
+   "line": 103,
+   "needle": "size_t offset = destAddr - globalGpuStates->heapBaseAddr;",
+   "title": "对称堆偏移",
+   "body": "dest 必须在对称堆里。"
+  },
+  {
+   "line": 155,
+   "needle": "ShmemPutSizeImmNbiThreadKernel<application::TransportType::P2P>(dest, destOffset",
+   "title": "转给 P2P",
+   "body": "立即数写由 CU 直接写对端。"
+  },
+  {
+   "line": 189,
+   "needle": "// TODO: add SDMA PutMemNbiSignal",
+   "title": "空函数",
+   "body": "12 个 PutMemNbiSignal 变体都不发数据。"
+  },
+  {
+   "line": 397,
+   "needle": "ShmemAtomicSizeNonFetchThreadKernel<application::TransportType::P2P>(dest, destOffset",
+   "title": "原子转给 P2P",
+   "body": "qpId 被丢弃。"
+  },
+  {
+   "line": 427,
+   "needle": "// TODO: implement SDMA-specific GET, delegating to P2P for now",
+   "title": "GET 转给 P2P",
+   "body": "CU 读对端。"
+  },
+  {
+   "line": 479,
+   "needle": "ShmemQuietThreadKernel<application::TransportType::SDMA>() {}",
+   "title": "空 quiet",
+   "body": "什么也不等。"
+  },
+  {
+   "line": 497,
+   "needle": "core::SdmaQueitThread(signals, expectedSignals, dest->sdmaNumQueue);",
+   "title": "真正的等待",
+   "body": "每条队列 Σ = Ē。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    43,
+    56
+   ],
+   "title": "按全局 PE 号取队列与计数",
+   "html": "<p>源 = 本地地址 + 偏移，目的 = peerPtrs[pe] + 偏移；队列句柄、完成计数、期望计数三个数组都按全局 PE 号分段，每段 sdmaNumQueue 个。</p>"
+  },
+  {
+   "lines": [
+    96,
+    115
+   ],
+   "title": "地址版：偏移由对称堆算出",
+   "html": "<p>只给地址时，用 dest − heapBaseAddr 算出在对称堆里的偏移，再加到 peerPtrs[pe] 上；dest 不在对称堆里就会算出错地址。</p>"
+  },
+  {
+   "lines": [
+    478,
+    485
+   ],
+   "title": "三个空的 quiet",
+   "html": "<p>不带 dest 的三个 quiet 特化什么也不做；真正等待的是下面带 dest 的模板。用错了重载，quiet 会立刻返回。</p>"
+  }
+ ]
+}

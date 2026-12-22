@@ -1,0 +1,328 @@
+{
+ "mod_doc": "Mega Kernel 外围的 4 个控制/通信 kernel：x 量化与 out 清零、计数交换（prep）、路由计划（plan）及完成栅栏（finish）。跨卡数据采用写穿或驻留在未缓存的 MORI 堆中；标志位在受保护数据写完后发布，并以 system-scope 读轮询。Epoch 为 `calls[0] + 1`（由 finish 推进）。`ws` 布局：`counts [NPES][E_GLOBAL]`、`flags [2][NPES]`、`arrived [blocks]`；`sched` 布局：8 个 ticket 计数器，随后每 block 的 expected 路由数、GEMM1 完成 tile 数及 large_M 的 scale 标志。Hybrid 路径（128 行 block、`tail_min`）还在 `sched` 中存放 8 个队列的任务终点（偏移 8）和任务列表 `[blocks]`（scale 标志之后）：每满 256 行跑一个 large_M 任务（占 2 个 block），不超过 `tail_min` 的尾块跑 128 行 main 任务（`main_only` 时全部跑 main）；任务编码为 `first_block * 2 + large`，高位 `TASK_EXPERT_SHIFT` 起存本地 expert 编号。",
+ "func_docs": {
+  "row_bits": {
+   "summary": "`send_info` 的行号位宽：默认 `ROW_BITS` (19)；开启 `wide`（接收缓冲超 2 GiB）时占用除全局 expert 和符号位（-1 表示不发送）外的全部剩余位。",
+   "params": {
+    "e_global": [
+     "int",
+     "全集群全局 expert 总数"
+    ]
+   },
+   "ret": "",
+   "helper": "<code>send_info</code> 的行号位数：默认 19；wide（接收缓冲过 2 GiB）时用掉全局 expert 与符号位之外的所有位。"
+  },
+  "hybrid_split": {
+   "summary": "计算 Hybrid 路径下某个 expert 的 `rows` 行应拆成 `(large_M 任务数, main 任务数)`：每满 256 行以及超过 `tail_min`（二元组：分别对应不足 256 行与超过 256 行时的阈值）的尾块各跑 1 个 256-row 任务，否则尾块按 128 行向上取整跑 main 任务；`main_only != 0` 时全部按 128 行跑 main 任务。",
+   "ret": ""
+  },
+  "_flag_wait": {
+   "summary": "使用 system-scope 读自旋等待 addr 处标志位等于 epoch；若开启 SPIN_TIMEOUT_ITERS 超时则触发 s_trap 2。",
+   "params": {
+    "epoch": [
+     "fx.Int32",
+     "当前调用的单调递增同步版本号 (calls[0] + 1)"
+    ]
+   },
+   "ret": "None",
+   "helper": "system-scope 自旋直到标志等于 epoch（prep 的 CFLAG、finish 的 FFLAG），可选超时 trap。"
+  },
+  "mega_quant_kernel": {
+   "summary": "将 `x bf16 [T, H]` 量化为 `x8 fp8 [T, H] + xs f32 [T, H/128]`（scale 为 `max(amax, 2^-117)/240`，全零组取 1），并同步将 Combine 目标 `out [T, H]` 清零；`quant == 0` 时仅清零。默认每 wave 处理 `(token, 512 列)`、每 16 lane 一组 128 列；`per_token` 模式下 `xs` 为 `[T, 1]`，每 wave 处理一个 token。",
+   "params": {
+    "per_token": [
+     "bool",
+     "是否使用 per-token 量化 (else per-1x128)"
+    ]
+   },
+   "ret": ""
+  },
+  "mega_quant_kernel.kernel_token": {
+   "summary": "per-token 模式量化内核：每个 wave 处理 1 个 token，清零 out[t] 并将 BF16 x[t] 量化为 FP8 x8[t] 与单标量 scale xs[t]。",
+   "params": {
+    "x": "输入激活张量 bf16 [T, H]（或设备地址）",
+    "quant": "量化模式 ('a8w4') 或是否执行量化 (0 仅清零 out)"
+   },
+   "ret": "None"
+  },
+  "mega_quant_kernel.kernel": {
+   "summary": "per-1x128 模式量化内核：每 wave 处理 (token, 512 列)，清零 out 并将每 16 lane (128 列) 量化为 FP8 x8 与 f32 scale xs。",
+   "params": {
+    "x": "输入激活张量 bf16 [T, H]（或设备地址）",
+    "quant": "量化模式 ('a8w4') 或是否执行量化 (0 仅清零 out)"
+   },
+   "ret": "None"
+  },
+  "layout": {
+   "summary": "计算 `NPES` 张卡、每卡 `E_LOCAL` 个 expert 对应的各控制区 int32 偏移：`ws`（同 `protocol.ws_layout`）、prep 写出的计划表（`PLAN_*`：总数、单源最小路由数、各目标 expert 基址与总行数、各目标 8 队列起点与块数 `[NPES][9]`、每个 send key 的起始位置与游标）、prep 的 LDS（`P_*`）及 plan 的 LDS（`L_*`）。Hybrid 路径还在计划表与 prep LDS 末尾追加每本地 expert 的首个任务与 large_M 任务数（`PLAN_TASK_*` / `P_TBASE` / `P_NL`）。",
+   "ret": ""
+  },
+  "_addr": {
+   "summary": "计算全局指针第 `index` 个元素的 i64 字节地址。",
+   "params": {
+    "elem_bytes": [
+     "int",
+     "元素字节数（默认 4，peer 表的 i64 取 8）"
+    ]
+   },
+   "ret": ""
+  },
+  "_min": {
+   "summary": "无分支返回两个 FlyDSL Int32 的较小值。",
+   "ret": "fx.Int32"
+  },
+  "_div_pow2": {
+   "summary": "对 2 的幂 `d` 用单条算术右移计算 `x // d`（同样向负无穷取整）。FlyDSL 会把 Int32 的 `//` 展开成带符号除法加向下取整修正（在 prep 的 LDS 循环中约多花 1 us）。",
+   "ret": "",
+   "helper": "2 的幂除法用一次算术右移：FlyDSL 对 Int32 的 <code>//</code> 会展开成有符号除法加向下取整修正，在 prep 的循环里约贵 1 us。"
+  },
+  "_valid_expert": {
+   "summary": "判断全局 expert id `g` 是否有效（`0 <= g < E_GLOBAL`）。",
+   "ret": ""
+  },
+  "_scan": {
+   "summary": "在单个 wave 的 64 个 lane 上计算 i32 `v` 的包含式前缀和（inclusive scan）。",
+   "ret": "",
+   "helper": "wave 内 64 lane 的包含式前缀和（6 步 shuffle）：prep 算各发送 key 的起点。"
+  },
+  "_mega_row_fn": {
+   "summary": "构造覆盖 `NPES` 张卡的 `_mega_row` 闭包，计数矩阵 `[NPES][E_GLOBAL]` 位于 LDS 偏移 `COUNTS`。",
+   "params": {
+    "COUNTS": [
+     "int (constexpr)",
+     "LDS 中计数矩阵 [NPES][E_GLOBAL] 的起始 i32 偏移（prep 用 P_COUNTS，plan 用 L_COUNTS）"
+    ]
+   },
+   "ret": ""
+  },
+  "_mega_row_fn._mega_row": {
+   "summary": "计算本卡发往全局 expert `g` 的第 `idx` 条路由的目标行号：源卡 `s` 的第 `i` 条路由放在虚拟位置 `NPES * i + s`（某些源卡耗尽时自动压缩空隙）；`fewest` 和 `base` 为 expert `g` 的单源最小值与起始行。",
+   "params": {
+    "me": [
+     "fx.Int32",
+     "当前 GPU 的 rank 编号"
+    ],
+    "fewest": [
+     "fx.Int32",
+     "expert g 的单源最少路由数（idx 小于它时用交错公式）"
+    ],
+    "base": [
+     "fx.Int32",
+     "expert g 在目标卡上的起始行"
+    ]
+   },
+   "ret": ""
+  },
+  "_route_key": {
+   "summary": "计算发往 expert `g` 第 `row` 行的路由的发送优先级 key：即该行所属 block 在目标卡所属 XCD 队列中的相对序号（队列起点在 LDS `qstart`）；超出上限则截断为 `MAX_KEYS - 1`。",
+   "params": {
+    "qstart": [
+     "int (constexpr)",
+     "LDS 中各目标卡 9 个队列起点表的偏移"
+    ]
+   },
+   "ret": ""
+  },
+  "compile_ep_prep": {
+   "summary": "每卡 1 个 1024 线程的 WG：计算 `route_idx [T*TOPK]`（每条路由在本卡发往该 expert 路由中的次序）、完成跨卡计数交换、写出 `num_valid[1]`（本卡接收总行数，上限 `s_cap`）及计划表（块大小 `block_m`）。若传入 `tail_min`（Hybrid 路径，128 行块），还会额外写出每本地 expert 的首个任务与 large_M 任务数（`PLAN_TASK_*`）以及各队列的任务终点（`sched`）；`main_only != 0` 时仅生成 main 任务。",
+   "ret": ""
+  },
+  "compile_ep_prep.round_block": {
+   "summary": "将 `rows` 向上对齐到整块 `block_m` 的倍数（位掩码实现，见 `_div_pow2`）。",
+   "ret": ""
+  },
+  "compile_ep_prep.Shared": {
+   "summary": "ep_prep_kernel 的 LDS 共享内存结构体，存放直方图、计数矩阵、队列起点及 Hybrid 任务数。",
+   "ret": "fx.struct"
+  },
+  "compile_ep_prep.ep_prep_kernel": {
+   "summary": "单 WG (1024 线程) 计数交换与规划内核：统计路由、P2P 互写 ws.counts、CFLAG 跨卡同步、计算 PLAN 表与 Hybrid 队列边界。",
+   "params": {
+    "pPeerWs": "全卡 ws 对称基址表指针",
+    "pNumValid": "本卡接收总有效行数指针",
+    "pCalls": "epoch 计数器 calls[0] 指针",
+    "s_cap": "本卡接收缓冲区最大行数上限",
+    "main_only": "非 0 时 Hybrid 路径强制只跑 128-row main 任务"
+   },
+   "ret": "None"
+  },
+  "compile_ep_plan": {
+   "summary": "路由计划 kernel（每切片 1 个 256 线程 WG）：按 `send_key`（目标 block 在目标队列中的位置）对本卡路由桶排序，写出 `send_route / send_info [T*TOPK]`（`info = row | (global_expert << row_bits)`，无效或越界填 -1）。同时初始化本卡各 block 的 `gu_ids`、`expert_ids`、`sched.expected` 并将 padding 行的 `down_ids` 置 -1；同一 expert 的行交错排布各源卡（`_mega_row`）。`tasks=True` 时一并生成 Hybrid 任务列表（`sched`）。",
+   "ret": ""
+  },
+  "compile_ep_plan.Shared": {
+   "summary": "ep_plan_kernel 的 LDS 共享内存结构体，缓存 PLAN 切片表、send_key 计数/游标与计数矩阵。",
+   "ret": "fx.struct"
+  },
+  "compile_ep_plan.ep_plan_kernel": {
+   "summary": "多 WG 并行路由规划内核：按 send_key 桶排序路由写出 send_route/send_info，并初始化本卡各 block 的元数据与 Hybrid task_list。",
+   "params": {
+    "pSendRoute": "按优先级排序后的路由号表指针",
+    "pSendInfo": "按优先级排序后的目标打包信息指针",
+    "pGuIds": "Large_M GateUp 排序行 ID 指针",
+    "pDownIds": "GEMM2 Combine 源卡/token ID 指针",
+    "pExpertIds": "每 128-row block 对应本地 expert 指针",
+    "s_cap": "本卡接收缓冲区最大行数上限",
+    "num_slices": "plan 切分的工作组切片数 (PRODUCERS * 8)"
+   },
+   "ret": "None"
+  },
+  "mega_finish_kernel": {
+   "summary": "在 Mega Kernel 之后运行：通知所有 rank 本卡远端原子加已全部完成，等待所有 rank 到齐，随后推进 epoch（`calls[0]`）。",
+   "ret": ""
+  },
+  "mega_finish_kernel.kernel": {
+   "summary": "单 WG 完成栅栏内核：向所有 rank 置 FFLAG=epoch，等待全卡完成，清零状态并推进 calls[0]=epoch。",
+   "params": {
+    "ws": "MORI 对称堆控制区：counts、CFLAG、FFLAG、ARRIVED。（[ARRIVED + num_blocks]）",
+    "ws_tab": "ws 的 peer 表地址（int64 [NPES]）",
+    "calls": "本卡调用计数 calls[0] 的地址（epoch − 1）"
+   },
+   "ret": "None"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 70,
+   "needle": "def hybrid_split(",
+   "title": "Hybrid 任务切分算法",
+   "body": "每个 expert 按满 256 行出 <code>large_M</code> 任务；余数 <code>tail &gt; least</code> 再加 1 个 <code>large_M</code>，否则按 128 行向上取整出 <code>main</code> 任务。若 <code>main_only != 0</code> 则全部走 128-row <code>main</code>。"
+  },
+  {
+   "line": 103,
+   "needle": "def mega_quant_kernel(",
+   "title": "融合 Quant + Out Zeroing",
+   "body": "一次遍历完成两件事：把本卡 <code>out[T, H]</code> 清零（准备接远端 BF16 原子加），并把 <code>x</code> 量化为 FP8（支持 <code>per_1x128</code> 16 lanes/组 与 <code>per_token</code> 64 lanes/行）。"
+  },
+  {
+   "line": 253,
+   "needle": "def _mega_row_fn(",
+   "title": "跨源 Rank 交错排布行号",
+   "body": "把来自不同 source rank 发往同一 expert 的行交错排布（round-robin），这样每个 block 里的路由均匀来自各张卡，避免单个 Producer 成为热点。"
+  },
+  {
+   "line": 286,
+   "needle": "def compile_ep_prep(",
+   "title": "prep Kernel（单 WG 1024 线程）",
+   "body": "① 统计本卡到各全局 expert 的路由数 → ② P2P 写入所有 rank 的 <code>ws.counts</code> 并用 <code>CFLAG=epoch</code> 跨卡同步 → ③ 计算所有目标 rank 的 expert 起始行、8-XCD 队列起点、<code>send_key</code> 桶基址；Hybrid 模式下额外计算 <code>sched[SCHED_QEND]</code> 队列任务边界。"
+  },
+  {
+   "line": 506,
+   "needle": "def compile_ep_plan(",
+   "title": "plan Kernel（多 WG 并行切片）",
+   "body": "按 <code>send_key</code>（目标 block 在目标 XCD 队列里的序号 0..63）把本卡所有路由桶排序写入 <code>send_route / send_info</code>，让 Producer 优先发最先需要算的 block；同时初始化本卡 <code>sched.expected</code>、<code>expert_ids</code>、<code>gu_ids</code> 和 Hybrid 的 <code>task_list</code>。"
+  },
+  {
+   "line": 656,
+   "needle": "def mega_finish_kernel(",
+   "title": "finish Kernel（单 WG 完成栅栏）",
+   "body": "在 Mega Kernel 结束之后运行：清零本卡 <code>ws.ARRIVED</code>、<code>sched</code> 计数器，向所有 rank 置 <code>FFLAG=epoch</code>，等所有 rank 的 <code>FFLAG==epoch</code> 后推进 <code>calls[0] = epoch</code>。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    338,
+    345
+   ],
+   "title": "清零 ARRIVED：必须在发 CFLAG 之前",
+   "html": "<p>epoch = <code>calls[0] + 1</code>。<code>ARRIVED[b]</code> 由各源卡在大核里原子加；源卡要先看到本卡的 CFLAG 才会进入大核，所以 prep 一开始就用 system-scope store 清零它，\n之后的 <code>vmcnt(0)</code> 保证清零先落地，CFLAG 才发出。</p>"
+  },
+  {
+   "lines": [
+    346,
+    358
+   ],
+   "title": "route_idx：每条路由在同一 expert 中的名次",
+   "html": "<p>每线程一次发出 8 条路由的 expert id 读取（<code>ROUTE_BATCH</code>），再逐条在 LDS 直方图上原子加：返回值就是这条路由在「本卡发往该 expert 的路由」里的序号\n<code>idx</code>，写进 <code>pRouteIdx</code> 供 plan 算行号。无效 id（&lt;0 或越界）不计。</p>"
+  },
+  {
+   "lines": [
+    359,
+    376
+   ],
+   "title": "计数交换与 CFLAG 栅栏",
+   "html": "<p>本卡对每个全局 expert 的计数是计数矩阵的第 <code>me</code> 行：线程 i 把第 <code>i % E_GLOBAL</code> 个计数写到 rank <code>i / E_GLOBAL</code> 的 <code>ws.counts[me]</code>（system scope）。\n<code>vmcnt(0)</code> + barrier 后，线程 r 向 rank r 写 <code>CFLAG[me] = epoch</code>，并自旋等本卡的 <code>CFLAG[r] == epoch</code>——等齐即所有 rank 的计数行都已到达。</p>"
+  },
+  {
+   "lines": [
+    377,
+    392
+   ],
+   "title": "读回计数矩阵：每个 expert 的总数与单源最少",
+   "html": "<p>整张 <code>counts[NPES][E_GLOBAL]</code> 读进 LDS（system-scope load：别的卡写的）。每个全局 expert 一个线程：<code>total</code> = 各源卡之和，<code>fewest</code> = 单源最少——\n<code>_mega_row</code> 在 idx &lt; fewest 时用整齐的交错公式，超过才需要压缩。</p>"
+  },
+  {
+   "lines": [
+    393,
+    414
+   ],
+   "title": "每个目标卡上 expert 的起始行",
+   "html": "<p>目标卡 d 的 expert 按顺序排，每个 expert 的行数向上取整到 block（128），<code>P_BASE[g]</code> 是 g 之前同卡 expert 的取整行数之和；每卡最后一个 expert 顺便写出\n目标卡的总行数 <code>P_BASE[E_GLOBAL + d]</code>。同时清零本卡每个 block 的 GEMM1 完成数与 scale 标志，以及 8 个 ticket 计数（main 还清零 8 个未用的字）。</p>"
+  },
+  {
+   "lines": [
+    415,
+    430
+   ],
+   "title": "计划表与每个目标卡的 8 条队列",
+   "html": "<p>把 total / fewest / base 写进 <code>pPlan</code> 给 plan 内核。每个目标卡的 block 均分成 8 段作为 8 条队列：<code>qstart[d][q] = blocks_d · q / 8</code>（9 个值，最后一个是终点），\n发送 key 就是 block 在其队列内的偏移。顺便清零 64 个 key 的直方图与游标。</p>"
+  },
+  {
+   "lines": [
+    431,
+    460
+   ],
+   "title": "每个发送 key 的路由数：按 block 段统计",
+   "html": "<p>一个 expert 一个线程，统计本卡发往它的路由分到每个 key 的条数，供 plan 预先划好每个 key 的区间。本卡第 idx 条路由的行号随 idx 单调递增，所以一个 block 对应一段连续的 idx，\n按段推进即可，不必逐条：</p>\n<ul><li>idx &lt; fewest：行号是 <code>base + NPES·idx + me</code>，段的终点可直接算出；</li>\n<li>之后（压缩区）：在 <code>[lo+1, n]</code> 里二分找第一个行号越过本 block 的 idx。</li></ul>\n<p>整段的路由数一次加到该段 block 的 key 上（LDS 原子加）。</p>"
+  },
+  {
+   "lines": [
+    461,
+    467
+   ],
+   "title": "key 的起点与本卡接收行数",
+   "html": "<p>wave 0 对 64 个 key 的路由数做 wave 内前缀和（<code>_scan</code>），得到每个 key 在发送表里的起点 <code>PLAN_KEY_BASE</code>。线程 0 写本卡要接收的行数\n<code>num_valid</code>（截到 <code>s_cap</code>），大核用它算 main 队列的 block 范围。</p>"
+  },
+  {
+   "lines": [
+    468,
+    503
+   ],
+   "title": "hybrid：每个 expert 的首个任务与 8 条队列的任务终点",
+   "html": "<p>本地 expert e：前面各 expert 的 (large + main) 任务数之和是它的首个任务号，<code>hybrid_split</code> 给出它的 large_M 任务数。队列 q 的终点：先二分找到起始行不晚于\n<code>end_row = qstart[q+1]·128</code> 的最后一个 expert，再数这个 expert 在 end_row 之前开始的任务（large_M 任务两块一个，然后是 main 任务），加上它的首个任务号。\nplan 内核按同样的规则写任务表，所以两边一致。</p>"
+  },
+  {
+   "lines": [
+    551,
+    562
+   ],
+   "title": "计划表与计数矩阵进 LDS",
+   "html": "<p>每个 plan WG 都把 prep 写的计划表（<code>PLAN_INTS</code> 个字）与计数矩阵读进 LDS——计数矩阵自 prep 的 CFLAG 栅栏起就已完整。清零 key 计数。</p>"
+  },
+  {
+   "lines": [
+    563,
+    594
+   ],
+   "title": "每条路由：行号、info、key、key 内名次",
+   "html": "<p>WG w 负责路由 <code>[w·per, (w+1)·per)</code>，每线程 4 条。有效路由：<code>row = _mega_row(g, route_idx, …)</code>，<code>info = row | g &lt;&lt; row_bits</code>\n（行号 ≥ <code>s_cap</code> 时 -1：容量不够，这条不发），<code>key = _route_key(...)</code>；无效路由 info = -1、key = 63。对 key 计数的 LDS 原子加返回本 WG 内的名次。</p>"
+  },
+  {
+   "lines": [
+    595,
+    608
+   ],
+   "title": "按 key 预留位置，写出发送表",
+   "html": "<p>线程 k（k &lt; 64）用一次全局原子加从 <code>PLAN_KEY_CURSOR[k]</code> 为本 WG 的 key-k 路由预留一段，段起点 = <code>KEY_BASE[k] + 预留值</code>。barrier 后每条路由写到\n<code>段起点 + 名次</code>：所有 WG 合起来就是按 key 排好的 <code>send_route / send_info</code>。</p>"
+  },
+  {
+   "lines": [
+    609,
+    651
+   ],
+   "title": "本卡每个 block 的元数据",
+   "html": "<p>WG 轮流处理本卡的 block（每线程一行）：三步二分找 block 所属的本地 expert，有效行数 <code>block_n = min(total − 已用, 128)</code>。线程 0 写 <code>expert_ids[b]</code>、\n期望行数 <code>sched[SCHED_EXPECTED + b]</code>，hybrid 下开启任务的 block 写任务表项（large_M 任务两块一个，<code>+1</code> 标记 large）。padding 行的 <code>gu_ids / down_ids</code> 写 -1。</p>"
+  }
+ ]
+}

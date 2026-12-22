@@ -1,0 +1,624 @@
+{
+ "mod_doc": "计算密集的 MXFP4 GEMM（从 FlyDSL 移植）：256×256 tile、4 级平面 LDS、四象限调度与拆分屏障。",
+ "func_docs": {
+  "_Operand": {
+   "summary": "NamedTuple：一个 WMMA 操作数（A 或 B）的 LDS 读函数、按 bank 分开的下一 stage 种子片段与种子 scale 寄存器，以及片段数、scale 行数等常量。",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256": {
+   "summary": "计算密集型 MXFP4 GEMM 的 @flyc.jit 启动器：只支持 2×2 wave、4 buffer、128/192/256×128/256×128/256 的 tile；按每切片 K tile 数模 4 选择 tail_mode 为 2、0 或 -1 的 kernel 变体，以 cluster (i32_cm, cluster_n, cluster_k) 启动，可在 cluster 内融合 split-K。",
+   "params": {
+    "arg_c": "非融合时为输出 C（split_k 大于 1 时为 FP32 平面 [split_k, M, ldc]）；融合 split-K 时为 FP32 暂存区",
+    "arg_a": "A 的 FP4 全局指针 [M, K/2] 字节（或 a_preshuffle 行对洗牌）",
+    "arg_b": "B 的 FP4 预洗牌指针（16 行一组，每组 (K/2)×16 字节）",
+    "arg_scale_a": "A 的 e8m0 scale（每 32 行超行 K 字节，32×4 洗牌）",
+    "arg_scale_b": "B 的 e8m0 scale（同样的超行布局）",
+    "N": "N（须为 tile_n·cluster_n 的整数倍）",
+    "K": "K（每个切片须为 tile_k 的倍数）",
+    "i32_lda": "A 行步长（元素；字节数为一半）",
+    "arg_out": "融合 split-K 时的最终 bf16/f16 输出",
+    "tile_m": "M tile（128/192/256）",
+    "tile_n": "N tile（128/256）",
+    "tile_k": "K tile（128/256）",
+    "m_warp": "M 方向 wave 数（须为 2）",
+    "n_warp": "N 方向 wave 数（须为 2）",
+    "num_buffers": "LDS slot 数（须为 4）",
+    "split_k": "K 切分数",
+    "a_preshuffle": "A 是否为行对洗牌布局（需偶数 tile_m，且每个 K tile 一行 128 字节）",
+    "fused_splitk": "是否在 cluster 内融合 split-K 归约（2/4/8 切，tile_m 为 2 的幂）"
+   }
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256": {
+   "summary": "一个 WG（2×2 个 wave）计算 [tile_m, tile_n] 块的一个 K 切片：每个 wave 持有一个操作数的 TDM 描述符，4 个 slot 的平面 LDS 环；大 tile 用四象限软件流水（下一批 DS 读插在 WMMA 之间，split barrier 释放 slot 并补发 TDM），累加器经 LDS 用 TDM 存出或融合 split-K。",
+   "params": {
+    "arg_c": "输出或部分和指针",
+    "arg_a": "A 的 FP4 指针",
+    "arg_b": "B 的 FP4 预洗牌指针",
+    "arg_scale_a": "A 的 e8m0 scale 指针",
+    "arg_scale_b": "B 的 e8m0 scale 指针",
+    "i32_lda": "A 行步长（元素）",
+    "arg_out": "融合 split-K 时的最终输出",
+    "tail_mode": "Constexpr：完整 4-stage 轮之后剩余 tile 的调度，2、0 或 -1（任意 K tile 数）"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._planar_base": {
+   "summary": "平面 LDS 中某操作数第 stage 个 slot 的字节地址。",
+   "params": {
+    "offset": "该操作数区在 arena 中的起点",
+    "stride": "每个 slot 的字节数",
+    "stage": "slot 序号"
+   },
+   "ret": "fx.Int64：LDS 字节地址",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._view": {
+   "summary": "建立布局为 (shape, stride) 的视图。",
+   "params": {
+    "ptr": "基指针",
+    "shape": "形状",
+    "stride": "步长"
+   },
+   "ret": "fx.Tensor",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._gv": {
+   "summary": "全局 base 偏移 off 后建立 (shape, stride) 视图。",
+   "params": {
+    "shape": "形状",
+    "stride": "步长"
+   },
+   "ret": "fx.Tensor",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._build_tdm_desc": {
+   "summary": "为 owner（0 为 A、1 为 B、2 为 SA、3 为 SB）建一次 2-D TDM 描述符：全局步长、LDS 行宽与 A 的 16 字节行填充、外维越界界限、多播掩码，两个 scale 设 early_timeout。",
+   "params": {
+    "owner": "操作数编号（Python 常量 0..3）"
+   },
+   "ret": "(dgroup0, dgroup1, slot 间 LDS 步长, 每 K tile 的全局字节步长)"
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._prepare_tdm": {
+   "summary": "改写本 wave 的描述符：LDS 地址指向 slot，64 位全局地址前进 tile×全局步长，得到可直接 tensor_load_2d 的描述符。",
+   "params": {
+    "slot": "目标 LDS slot",
+    "tile": "切片内 K tile 序号"
+   },
+   "ret": "TDMDescriptor2D",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._rmem": {
+   "summary": "建 n 个 i32 的寄存器 tensor 并存入 v。",
+   "params": {
+    "n": "i32 元素个数"
+   },
+   "ret": "寄存器 tensor",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._mma_one": {
+   "summary": "发一条 32×16×128 FP4 WMMAScale：wt（32 行 B）作 A 操作数，act（16 行 A）作 B 操作数，scale_a 取 B scale，scale_b 取 A 的 32 行 scale 字，按 wm 奇偶选 opsel。",
+   "params": {
+    "wm": "16 行 A 片段序号",
+    "wn": "32 行 B 片段序号",
+    "sa_k": "A scale 字列表（按 (wm//2)·K_STEPS + k 索引）",
+    "sb_k": "B scale 字列表（按 wn·K_STEPS + k 索引）"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._mma_at": {
+   "summary": "把象限内线性位置 pos 映射成 (i, j, k)（次轴最快，其次 K，最后主轴）并发对应的 WMMA。",
+   "params": {
+    "act": "象限的 A 片段 [i][k]",
+    "wt": "象限的 B 片段 [j][k]",
+    "pos": "象限内 WMMA 序号",
+    "n_fast": "True 时 N（j）为最快变化轴"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._DsOrder": {
+   "summary": "按发射顺序给 DS 读计数，让等待写成“等到某个生产者完成”而不是裸 dscnt 数。",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._DsOrder.__init__": {
+   "summary": "计数清零。",
+   "params": {
+    "self": "_DsOrder 实例"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._DsOrder.mark": {
+   "summary": "记录新发出的 ops 条 DS 读，返回累计数作为标记。",
+   "params": {
+    "self": "_DsOrder 实例",
+    "ops": "本次发出的 ds_load 条数"
+   },
+   "ret": "int：到此为止发出的 DS 读条数",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._DsOrder.wait": {
+   "summary": "发 s_wait_dscnt(已发出数 − mark，最多 63)，保证标记之前发出的读已完成。",
+   "params": {
+    "self": "_DsOrder 实例",
+    "mark": "要等待完成的标记"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._stage_load_a": {
+   "summary": "从 stage 读 16 行 × 128 FP4 的 A 片段：两次 ds_load_b128（K 字节 kgrp·16 与 +32），拼成 8 个 i32。",
+   "params": {
+    "wm": "A 片段序号"
+   },
+   "ret": "(Vector[8×i32], DS 标记)",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._stage_load_b": {
+   "summary": "从 stage 读 32 行 × 128 FP4 的 B 片段：两个 16 行块各读两次 ds_load_b128（偏移 0 与 512），拼成 16 个 i32。",
+   "params": {
+    "wn": "B 片段序号"
+   },
+   "ret": "(Vector[16×i32], DS 标记)",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._stage_load_sa": {
+   "summary": "读 A 的一个 scale 字（超行 sm、K 步 k、本 lane 对应的行）。",
+   "params": {
+    "sm": "A scale 超行（32 行）序号"
+   },
+   "ret": "(i32, DS 标记)",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._stage_load_sb": {
+   "summary": "读 B 的一个 scale 字（超行 sn、K 步 k、本 lane 对应的列）。",
+   "params": {
+    "sn": "B scale 超行（32 列）序号"
+   },
+   "ret": "(i32, DS 标记)",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._load_scales": {
+   "summary": "读从 first 起 count 个超行、每超行 K_STEPS 个 scale 字。",
+   "params": {
+    "load_scale": "scale 读函数（_stage_load_sa / _stage_load_sb）",
+    "first": "起始超行",
+    "count": "超行数"
+   },
+   "ret": "list[i32]",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._pipe": {
+   "summary": "分配两套（bank 0/1）count×K_STEPS 个宽 width 的种子寄存器；bank 分开可防止 WMMA 源寄存器与地址寄存器被合并。",
+   "params": {
+    "count": "片段（或 scale 行）个数",
+    "width": "每个寄存器的 i32 个数"
+   },
+   "ret": "嵌套列表 [bank][i][k]",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._seed_scales": {
+   "summary": "把 op 的种子 scale（scale_rows 个超行）读进 bank。",
+   "params": {
+    "op": "操作数描述 _Operand",
+    "stage": "源 slot"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._seed_frag": {
+   "summary": "把 op 第 i 个种子片段的全部 K 步读进 bank。",
+   "params": {
+    "stage": "源 slot"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._load_seeds": {
+   "summary": "读 A、B 两个操作数在 stage 中的全部种子（scale 与前半片段）。",
+   "params": {
+    "stage": "源 slot"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._seeded": {
+   "summary": "取 bank 中 op 的种子片段和种子 scale 值。",
+   "params": {
+    "bank": "bank 序号"
+   },
+   "ret": "(片段 [i][k], scale 列表)",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._sched_hint": {
+   "summary": "给机器调度器的提示：一条 WMMA 配一组 DS 读（先 2 条，之后每组 4 条），再加 sched_barrier。",
+   "params": {
+    "groups": "后续 (1 WMMA + 4 DS 读) 组数"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._quadrant": {
+   "summary": "执行一个象限的 WMMA_PER_Q 条 WMMA：先等 need 标记之前的 DS 读，第 p 条 WMMA 之后执行 produce[p]，第 FENCE_WAIT_POS 条之后执行 mid，最后一个生产者处插调度提示。",
+   "params": {
+    "act": "A 片段 [i][k]",
+    "wt": "B 片段 [j][k]",
+    "produce": "生产者闭包列表（每个 WMMA 槽一个）",
+    "mid": "第 FENCE_WAIT_POS 条 WMMA 后执行的闭包（可无）"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._compute_generic_tile": {
+   "summary": "顺序调度（较小的 tile 配置）：读本 slot 全部 A/B 片段和 scale，s_wait_dscnt(0)，再发全部 WMMA。",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._noop": {
+   "summary": "空生产者，用来占住第三象限前几个 WMMA 槽。",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._compute_stage": {
+   "summary": "四象限流水计算一个 K tile：从种子（上半 A、左半 B）开始，四个象限分别读本 tile 另一半的 B、A 和下一 stage 的种子；第二象限后等本 tile 的 DS 读全部完成并发 READY 信号，第三象限第 FENCE_WAIT_POS 条 WMMA 后等 barrier 并向本 slot 补发 future_kt。",
+   "params": {
+    "stage": "slot（0..3）",
+    "future_kt": "补发进本 slot 的 K tile（None 不补发）",
+    "fence_outstanding": "发 READY 信号前允许未完成的 TDM 条数",
+    "has_next": "是否还有下一 stage（决定是否读种子和发 fence）",
+    "parity": "wave 奇偶：选择两种镜像的象限顺序"
+   }
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._compute_stage._produce_second_half": {
+   "summary": "生成本 tile 下半 A 或右半 B 的生产者：先一条读 scale，再每个 (片段, K 步) 一条读片段。",
+   "params": {
+    "frags": "接收后半片段的 [i][k] 表",
+    "scales": "接收后半 scale 的列表"
+   },
+   "ret": "list[闭包]",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._compute_stage._produce_second_half._go": {
+   "summary": "生产者：读第 op.frags+i 个片段的第 k 步，存进 frags[i][k]。",
+   "params": {
+    "i": "后半片段序号"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._compute_stage._produce_seeds": {
+   "summary": "生成下一 stage 种子的生产者：scale 一条，每个种子片段一条（没有下一 stage 时都是空操作）。",
+   "ret": "list[闭包]",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._compute_stage._produce_seeds._scales": {
+   "summary": "有下一 stage 时把它的种子 scale 读进 next_bank。",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._compute_stage._produce_seeds._frag": {
+   "summary": "有下一 stage 时把它的第 i 个种子片段读进 next_bank。",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._compute_stage._run": {
+   "summary": "按 plan[idx] 执行一个象限：生产者为 lead 加上本象限计划的生产者，scale 取上下（或左右）两半拼接，idx 大于 0 时 N 最快变化。",
+   "params": {
+    "idx": "象限序号 0..3",
+    "mid": "中途执行的闭包（第三象限的 fence 等待与补发）",
+    "lead": "放在生产者前面的占位（第三象限为 8 个 _noop）"
+   },
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._compute_stage.mid": {
+   "summary": "第三象限中途：s_barrier_wait 完成 split fence，然后对本 slot 发 tensor_load_2d 补入 future_kt。",
+   "helper": true
+  },
+  "launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._run_all": {
+   "summary": "完整 K 循环：n_full 轮运行时循环，每轮 4 个 stage 并补发 4 个 tile 之后的 tile，每 8 轮一次 cluster barrier；tail_mode 2 再跑两个补发 stage；最后 4 个 stage 只排空（tail_mode -1 时按 drain_s 判断）。",
+   "params": {
+    "parity": "wave 奇偶（0 或 1）"
+   }
+  },
+  "launch_gemm_a4w4_256x256._launch": {
+   "summary": "以给定 tail_mode 启动 kernel：grid 来自 make_gemm_grid，cluster = (i32_cm, cluster_n, cluster_k)。",
+   "params": {
+    "tail_mode": "kernel 变体：2、0 或 -1"
+   },
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 107,
+   "needle": "scheduled = tile_m in (192, 256) and tile_n == 256 and tile_k == 256",
+   "title": "调度选择",
+   "body": "只有 192/256×256×256 的大 tile 走四象限软件流水，其余配置走顺序的 _compute_generic_tile。"
+  },
+  {
+   "line": 110,
+   "needle": "FENCE_WAIT_POS = 7",
+   "title": "fence 松弛",
+   "body": "READY 信号在第二、三象限之间发出，匹配的 barrier 等待推迟到第三象限第 7 条 WMMA 之后，中间的 WMMA 掩盖各 wave 到达时间的差别。"
+  },
+  {
+   "line": 154,
+   "needle": "PLANAR_B_BASE = ((PLANAR_SB_BASE + num_buffers * STAGE_SB + 65535) // 65536) * 65536",
+   "title": "64 KiB 边界",
+   "body": "scale 与 A 的 slot 在下，B 从下一个 64 KiB 边界开始；256×256×256 时 B 区正好结束于 327680 B（320 KiB）。"
+  },
+  {
+   "line": 192,
+   "needle": "prefetch_kernel_code(num_waves, tail_modes.index(tail_mode))",
+   "title": "指令预取",
+   "body": "入口先置 MODE.SCALAR_PREFETCH_EN，再由各 wave 分摊对本 kernel 代码（最多 56 KiB）发 s_prefetch_inst；参数是此变体在模块中的函数序号，用来找到它的函数结束标签。"
+  },
+  {
+   "line": 322,
+   "needle": "early_timeout=early,",
+   "title": "scale 早超时",
+   "body": "两个 scale 描述符（owner 2/3）设置 early_timeout，A、B 描述符不设。"
+  },
+  {
+   "line": 345,
+   "needle": "tdm_base_lds, tdm_base_lo, tdm_base_hi = dgroup0[1], dgroup0[2], dgroup0[3]",
+   "title": "只改地址字",
+   "body": "group0 的第 1 个字是 LDS 地址、第 2/3 个字是 64 位全局地址；循环中只改这三个字（_prepare_tdm），描述符的其余部分只建一次。"
+  },
+  {
+   "line": 441,
+   "needle": "LIMIT = 63",
+   "title": "dscnt 上限",
+   "body": "s_wait_dscnt 最多编码 63；差值更大时取 63，只会多等，仍然安全。"
+  },
+  {
+   "line": 749,
+   "needle": "do_sync = (rev % cluster_sync_revs) == (cluster_sync_revs - 1)",
+   "title": "定期 cluster 同步",
+   "body": "流水中的 fence 只同步本 WG（use_cluster=False）；每 8 轮（每轮 4 个 K tile）做一次 cluster barrier，限制 cluster 内各 WG 的进度差。"
+  },
+  {
+   "line": 782,
+   "needle": "wave_parity = fx.Int32(rocdl.readfirstlane(T.i32, wave % 2))",
+   "title": "两套镜像调度",
+   "body": "偶数 wave 走 parity 0（先读右半 B），奇数 wave 走 parity 1（先读下半 A）；readfirstlane 让这是统一的标量分支，两套代码都被展开。"
+  },
+  {
+   "line": 811,
+   "needle": "row_rel = (row_rel + tile_m - (split_idx + 1) * (tile_m // split_k)) & (",
+   "title": "行旋转",
+   "body": "融合 split-K 时把本 WG 负责归约的 tile_m/split_k 行旋到 LDS 末尾，要发布给同伴的行连续排在前面；tile_m 须为 2 的幂才能用 & 取模。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    150,
+    161
+   ],
+   "title": "平面 LDS 布局",
+   "html": "<p>按操作数分区：4 个 SA slot、4 个 A slot、4 个 SB slot，B 的 4 个 slot 从下一个 64 KiB 边界开始。每个 wave 的 TDM 只写自己操作数的区，<code>tdm_lds_step</code> 就是该区的 slot 大小；epilogue 的 C 暂存（<code>tile_m × (tile_n+8)</code>）复用同一块 arena。</p>"
+  },
+  {
+   "lines": [
+    332,
+    353
+   ],
+   "title": "每个 wave 一个描述符",
+   "html": "<p>wave 0..3 分别建 A、B、SA、SB 的描述符（统一分支），合成 <code>tdm_desc</code>。每次加载由 <code>_prepare_tdm</code> 只改 LDS 地址（slot × slot 大小）和 64 位全局地址（tile × 每 tile 字节）；所有 wave 执行同一条 <code>tensor_load_2d</code>，各自搬自己的操作数。</p>"
+  },
+  {
+   "lines": [
+    559,
+    577
+   ],
+   "title": "_quadrant：WMMA 槽里的生产者",
+   "html": "<p>先按标记等本象限需要的 DS 读，然后逐条发 WMMA；第 p 条之后插入第 p 个生产者（一次或一组 DS 读），LDS 读与矩阵运算交错。<code>mid</code> 在第 FENCE_WAIT_POS 条之后执行；最后一个生产者后调用 <code>_sched_hint</code>，让机器调度器保持 1 条 WMMA 配 1 组 DS 读的节奏。</p>"
+  },
+  {
+   "lines": [
+    687,
+    726
+   ],
+   "title": "fence 与补发的位置",
+   "html": "<p>第 0、1 象限各读本 tile 的另一半操作数。第二象限后 <code>ds.wait(need)</code> 等本 tile 的 DS 读全部完成，随即 <code>pipeline_fence_signal</code>：s_wait_tensorcnt(fence_outstanding) 保证下一 slot 已到，再发 barrier 信号（READY 与 REUSE 合一）。</p><p>第三象限前 8 个槽是 <code>_noop</code>，第 7 条 WMMA 后 <code>mid</code> 等 barrier 并把 <code>future_kt</code> 补发进本 slot，之后才读下一 stage 的种子；<code>seed_mark</code> 记下种子读完时的标记。</p>"
+  },
+  {
+   "lines": [
+    728,
+    786
+   ],
+   "title": "调度版 K 循环",
+   "html": "<p>序言把 4 个 slot 全部发出（tail_mode −1 时把超出的 tile 号裁到最后一个），fence 等第一个 slot，读 stage 0 的种子。<code>_run_all</code> 的运行时循环每轮 4 个 stage、各补发 4 个 tile 之后的 tile，每 8 轮一次 cluster barrier；tail_mode 2 再跑两个仍补发的 stage；最后 4 个 stage 只排空（tail_mode −1 由 <code>drain_s</code> 决定实际个数）。</p><p>偶 / 奇 wave 分别展开 parity 0 / 1 两份代码。</p>"
+  }
+ ],
+ "vars": {
+  "scheduled": [
+   "Constexpr[bool]",
+   "",
+   "是否走四象限软件流水"
+  ],
+  "tail_modes": [
+   "tuple",
+   "",
+   "编译的 tail_mode 变体 (2, 0, -1)；顺序即模块内函数序号"
+  ],
+  "FENCE_WAIT_POS": [
+   "Constexpr[int]",
+   "",
+   "第三象限中执行 barrier 等待的 WMMA 位置"
+  ],
+  "WMMA_M": [
+   "Constexpr[int]",
+   "",
+   "WMMA 的 M=32（由 B 片段的 32 行提供）"
+  ],
+  "WMMA_N": [
+   "Constexpr[int]",
+   "",
+   "WMMA 的 N=16（A 片段的 16 行）"
+  ],
+  "K_STEPS": [
+   "Constexpr[int]",
+   "",
+   "K tile 内 WMMA K 步数 tile_k/128"
+  ],
+  "PACK_TK": [
+   "Constexpr[int]",
+   "",
+   "一个 K tile 一行的 FP4 字节数"
+  ],
+  "SC_WORDS": [
+   "Constexpr[int]",
+   "",
+   "每超行每 K tile 的 scale i32 字数"
+  ],
+  "wmma_m_rep": [
+   "Constexpr[int]",
+   "",
+   "wave 内 16 行 A 片段数"
+  ],
+  "wmma_n_rep": [
+   "Constexpr[int]",
+   "",
+   "wave 内 32 行 B 片段数"
+  ],
+  "half_m": [
+   "Constexpr[int]",
+   "",
+   "一个象限的 A 片段数"
+  ],
+  "half_n": [
+   "Constexpr[int]",
+   "",
+   "一个象限的 B 片段数"
+  ],
+  "WMMA_PER_Q": [
+   "Constexpr[int]",
+   "",
+   "一个象限的 WMMA 条数 half_m·half_n·K_STEPS"
+  ],
+  "a_seed_scale_rows": [
+   "Constexpr[int]",
+   "",
+   "种子（上半 A）需要的 A scale 超行数"
+  ],
+  "A_LDS_ROW": [
+   "Constexpr[int]",
+   "",
+   "A 的 LDS 行字节数（含 16 B 填充）"
+  ],
+  "B_LDS_ROW": [
+   "Constexpr[int]",
+   "",
+   "B 一个 16 行组的字节数 PACK_TK·16"
+  ],
+  "STAGE_A": [
+   "Constexpr[int]",
+   "",
+   "一个 A slot 的字节数"
+  ],
+  "STAGE_B": [
+   "Constexpr[int]",
+   "",
+   "一个 B slot 的字节数"
+  ],
+  "PLANAR_A_BASE": [
+   "Constexpr[int]",
+   "",
+   "A 的 4 个 slot 的起点（在 4 个 SA slot 之后）"
+  ],
+  "PLANAR_B_BASE": [
+   "Constexpr[int]",
+   "",
+   "B 的 4 个 slot 的起点（64 KiB 对齐）"
+  ],
+  "ARENA_B": [
+   "Constexpr[int]",
+   "",
+   "LDS 总字节数"
+  ],
+  "K_TILES": [
+   "fx.Int32",
+   "",
+   "每个切片的 K tile 数 K/(tile_k·split_k)"
+  ],
+  "split_idx": [
+   "fx.Int32",
+   "",
+   "K 切片号"
+  ],
+  "m_chunk": [
+   "fx.Int32",
+   "",
+   "grid.z 中的 M 块组号"
+  ],
+  "kt_base": [
+   "fx.Int64",
+   "",
+   "切片的起始 K tile"
+  ],
+  "a_mask": [
+   "fx.Int32",
+   "",
+   "A 与 SA 的多播掩码"
+  ],
+  "b_mask": [
+   "fx.Int32",
+   "",
+   "B 与 SB 的多播掩码"
+  ],
+  "tdm_desc": [
+   "TDMDescriptor2D",
+   "",
+   "本 wave 负责的操作数的 TDM 描述符（SGPR 组）"
+  ],
+  "tdm_lds_step": [
+   "fx.Int32",
+   "",
+   "slot 之间的 LDS 字节步长"
+  ],
+  "tdm_global_step": [
+   "fx.Int32",
+   "",
+   "每个 K tile 的全局字节步长"
+  ],
+  "c_frags": [
+   "list[寄存器 tensor]",
+   "[n_acc][16×f32]",
+   "累加器"
+  ],
+  "wmma_atoms": [
+   "list[MMA atom]",
+   "[2]",
+   "WMMAScale 32×16×128 FP4，opsel_b 选 A scale 字的半边"
+  ],
+  "stage_a_addr": [
+   "list[fx.Int64]",
+   "[4]",
+   "每个 slot 中本 lane 的 A 片段地址"
+  ],
+  "ds": [
+   "_DsOrder",
+   "",
+   "DS 读发射计数器"
+  ],
+  "op_a": [
+   "_Operand",
+   "",
+   "A 操作数的读函数与种子寄存器"
+  ],
+  "op_b": [
+   "_Operand",
+   "",
+   "B 操作数的读函数与种子寄存器"
+  ],
+  "seed_mark": [
+   "list[int]",
+   "[2]",
+   "每个 bank 的种子读完时的 DS 标记"
+  ],
+  "n_full": [
+   "fx.Int32",
+   "",
+   "完整 4-stage 轮数"
+  ],
+  "drain_s": [
+   "fx.Int32",
+   "",
+   "tail_mode -1 时最后要排空的 stage 数"
+  ],
+  "wave_parity": [
+   "fx.Int32（SGPR）",
+   "",
+   "wave 奇偶，选择调度镜像"
+  ]
+ }
+}

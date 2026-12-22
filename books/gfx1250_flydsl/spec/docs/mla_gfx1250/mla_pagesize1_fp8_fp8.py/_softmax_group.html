@@ -1,0 +1,1 @@
+<p>每 lane 8 个值 × 4 个 n-tile 求最大，再 permlanex16 合并另一半 wave。只有 tile 最大值超过运行最大值 + 8·ln2 才更新（alpha = exp2(...)），否则 alpha = 1，于是 P ≤ 2^8 = 256，还在 e4m3 的范围内：P 用 <code>v_cvt_scalef32_pk8_fp8_f32</code>（尺度 1.0）打包成 PV 的 FP8 B 操作数。行和只在半个 wave 内累加，到 item 结束才合并。</p>

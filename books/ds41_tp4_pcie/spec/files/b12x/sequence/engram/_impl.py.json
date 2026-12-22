@@ -1,0 +1,824 @@
+{
+ "mod_doc": "b12x Engram 的准备后执行层：容量、计划状态、哈希与查表的绑定和运行，以及多张 disk 表的并行读。",
+ "func_docs": {
+  "_device": {
+   "summary": "把设备参数规范成 torch.device；没有序号的 \"cuda\" 补成当前 CUDA 设备，这样 Caps.device 能和张量的 device 逐一比较。",
+   "params": {
+    "value": [
+     "str | torch.device",
+     "设备描述"
+    ]
+   },
+   "ret": "torch.device：带序号的设备",
+   "helper": true
+  },
+  "Caps": {
+   "summary": "一个 Engram 计划的容量声明（冻结、仅关键字参数）：设备、每次前向的 token / 序列 / 请求上限、原始词表大小、所属层（第 1 层或第 14 层）以及 tp_size / tp_rank。所有缓冲按这些上界预分配，CUDA graph 可反复重放；tp_rank 决定本 rank 负责哪一段表分片。",
+   "params": {
+    "device": [
+     "torch.device | str",
+     "CUDA 设备，规范化后带序号"
+    ],
+    "max_tokens": [
+     "int",
+     "一次前向最多 token 数（vLLM 的 max_num_batched_tokens）"
+    ],
+    "max_seqs": [
+     "int",
+     "一次前向最多序列数"
+    ],
+    "max_requests": [
+     "int",
+     "committed_history 的行数上限"
+    ],
+    "vocab_size": [
+     "int",
+     "原始词表大小，默认 129280"
+    ],
+    "layer_id": [
+     "int",
+     "Engram 所在模型层号，默认 1"
+    ],
+    "tp_size": [
+     "int",
+     "TP 规模，默认 8；vLLM 传入实际 TP 规模"
+    ],
+    "tp_rank": [
+     "int",
+     "本 rank 序号，决定表分片"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "Caps.__post_init__": {
+   "summary": "构造后校验：设备规范化后必须是 CUDA；各容量和 tp_size 必须是正 int；0 ≤ tp_rank < tp_size；max_tokens 与 max_seqs 小于 2^31，因为 kernel 用 int32 存 token 与请求下标。",
+   "ret": "None；不合法时抛 ValueError",
+   "helper": true
+  },
+  "_State": {
+   "summary": "准备期（preparation）产出的不可变状态，通过 require_prepared 从 plan 取回。哈希计划持有设备上的 token_map、乘子、素数、偏移与 PAD id；查表计划持有本层表行数、本 rank 分片 [shard_start, shard_end)、是否紧凑行（磁盘模式）和是否常驻 scale；programs 是预编译好的 Triton kernel。",
+   "params": {
+    "caps": [
+     "Caps",
+     "容量声明"
+    ],
+    "geometry": [
+     "Geometry | None",
+     "哈希几何，查表计划为 None"
+    ],
+    "token_map": [
+     "torch.Tensor | None",
+     "int64 [vocab_size] 原始 id → 压缩 id"
+    ],
+    "multipliers": [
+     "torch.Tensor | None",
+     "int64 [4] 本层各 lag 的乘子"
+    ],
+    "primes": [
+     "torch.Tensor | None",
+     "int64 [24] 各头子表大小"
+    ],
+    "offsets": [
+     "torch.Tensor | None",
+     "int64 [24] 各头子表起始行"
+    ],
+    "pad_id": [
+     "int",
+     "PAD 的压缩 id"
+    ],
+    "table_rows": [
+     "int",
+     "本层全表行数"
+    ],
+    "shard_start": [
+     "int",
+     "本 rank 分片首行"
+    ],
+    "shard_end": [
+     "int",
+     "本 rank 分片尾后一行（末个 rank 可超过表尾）"
+    ],
+    "shard_rows": [
+     "int",
+     "ceil(table_rows / tp_size)"
+    ],
+    "operation": [
+     "str",
+     "\"hash\" 或 \"lookup\""
+    ],
+    "compact_rows": [
+     "bool",
+     "True=磁盘模式的紧凑暂存行"
+    ],
+    "_scratch_specs": [
+     "tuple[ScratchBufferSpec, ...]",
+     "声明的 scratch 缓冲"
+    ],
+    "programs": [
+     "tuple",
+     "预编译 kernel：哈希为 (compress, requests, hash)，查表首项为 _lookup"
+    ],
+    "resident_scales": [
+     "bool",
+     "磁盘模式下 scale 是否常驻映射主机内存"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "_State.scratch_specs": {
+   "summary": "返回准备期声明的 scratch 缓冲规格：哈希计划一块（compressed int64 + request_ids int32），查表计划为空。",
+   "ret": "tuple[ScratchBufferSpec, ...]",
+   "helper": true
+  },
+  "_State.weight_shape": {
+   "summary": "本 rank 分片的 FP8 权重形状 (shard_rows, 256)；显存或映射 RAM 模式的 weight 必须正好是这个形状。",
+   "ret": "tuple[int, int]：(shard_rows, 256)",
+   "helper": true
+  },
+  "_State.scale_shape": {
+   "summary": "本 rank 分片的 E8M0 scale 形状 (shard_rows, 8)：一行 256 个值每 32 个共用一个 scale 字节；常驻 scale 的磁盘模式也用这个形状。",
+   "ret": "tuple[int, int]：(shard_rows, 8)",
+   "helper": true
+  },
+  "_State.run": {
+   "summary": "哈希计划的执行体（经 custom op hash_op 调用）：按 grid 上界 prepared 依次发射三个 kernel——_compress 把原始 token id 映射到压缩词表，_request_ids_kernel 二分 query_start_loc 求每个 token 所属请求，_hash 为每个 token 算 24 个头的全局行号。实际活跃 token 数在设备端 num_tokens 里，prepared 只是 grid 大小。",
+   "params": {
+    "binding": [
+     "Binding 或同名属性对象",
+     "输入与输出张量"
+    ],
+    "prepared": [
+     "int",
+     "grid 的 token 维上界；0 时不发射"
+    ]
+   },
+   "ret": "torch.Tensor int64 [max_tokens, 24]：binding.hash_ids",
+   "helper": true
+  },
+  "_State.run_lookup": {
+   "summary": "查表计划的执行体（经 custom op lookup_op 调用）：以 grid (prepared, 24) 发射 _lookup，每个程序反量化一行写入 out 的一个 256 列切片；clear_tail 时把 out[prepared:] 清零，固定形状的输出在 CUDA graph 里不残留上一步的值。",
+   "params": {
+    "binding": [
+     "LookupBinding 或同名属性对象",
+     "weight、scale_bytes、hash_ids、num_tokens、out"
+    ],
+    "prepared": [
+     "int",
+     "grid 的 token 维上界"
+    ]
+   },
+   "ret": "torch.Tensor bf16 [max_tokens, 6144]：binding.out",
+   "helper": true
+  },
+  "Binding": {
+   "summary": "哈希的一次绑定：调用方持有的固定地址输入/输出张量，加上从 scratch 切出的 compressed 与 request_ids，和 plan 绑在一起。之后每步只改张量内容，所以哈希可以被 CUDA graph 捕获并重放。",
+   "params": {
+    "_state": [
+     "_State",
+     "哈希准备态"
+    ],
+    "token_ids": [
+     "torch.Tensor",
+     "int64 [max_tokens] 原始 token id"
+    ],
+    "token_mask": [
+     "torch.Tensor",
+     "bool [max_tokens]，False 的 token 视为阻断"
+    ],
+    "query_start_loc": [
+     "torch.Tensor",
+     "int32 [max_seqs+1]"
+    ],
+    "request_slots": [
+     "torch.Tensor",
+     "int32 [max_seqs] 请求 → 历史行"
+    ],
+    "committed_history": [
+     "torch.Tensor",
+     "int64 [max_requests, 3] 已提交的最近 3 个压缩 id"
+    ],
+    "num_seqs": [
+     "torch.Tensor",
+     "int32 [1]"
+    ],
+    "num_tokens": [
+     "torch.Tensor",
+     "int32 [1] 设备端活跃 token 数"
+    ],
+    "hash_ids": [
+     "torch.Tensor",
+     "int64 [max_tokens, 24] 输出行号"
+    ],
+    "compressed": [
+     "torch.Tensor",
+     "int64 [max_tokens] scratch 视图"
+    ],
+    "request_ids": [
+     "torch.Tensor",
+     "int32 [max_tokens] scratch 视图"
+    ],
+    "scratch": [
+     "torch.Tensor",
+     "整块 scratch 存储"
+    ],
+    "plan": [
+     "Plan",
+     "所属计划，提供 handle"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "LookupBinding": {
+   "summary": "查表的一次绑定：权重与 scale 平面（显存、映射的锁页主机内存，或磁盘模式的映射暂存缓存）、hash_ids、num_tokens 和 BF16 输出 out。disk_table 非空表示每次运行前要先把本批的行从 NVMe 读进暂存。",
+   "params": {
+    "_state": [
+     "_State",
+     "查表准备态"
+    ],
+    "weight": [
+     "torch.Tensor",
+     "float8_e4m3fn 行平面"
+    ],
+    "scale_bytes": [
+     "torch.Tensor",
+     "uint8 E8M0 scale 平面"
+    ],
+    "hash_ids": [
+     "torch.Tensor",
+     "int64 [max_tokens, 24]"
+    ],
+    "num_tokens": [
+     "torch.Tensor",
+     "int32 [1]"
+    ],
+    "out": [
+     "torch.Tensor",
+     "bf16 [max_tokens, 6144]"
+    ],
+    "plan": [
+     "Plan",
+     "所属计划"
+    ],
+    "disk_table": [
+     "object | None",
+     "DiskTable；None 表示驻留模式"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "_need": {
+   "summary": "委托 _require_tensor 检查一个张量的形状、dtype 与设备，不符即抛错；绑定时对每个张量调用一次。",
+   "params": {
+    "n": [
+     "str",
+     "张量名，用于报错"
+    ],
+    "x": [
+     "torch.Tensor",
+     "被检查的张量"
+    ],
+    "shape": [
+     "tuple",
+     "期望形状"
+    ],
+    "dtype": [
+     "torch.dtype",
+     "期望 dtype"
+    ],
+    "device": [
+     "torch.device",
+     "期望设备"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_bind_state": {
+   "summary": "按 Caps 上界校验哈希输入的形状与 dtype，从 scratch 切出 compressed（偏移 0）和对齐后的 request_ids，检查可写缓冲不与任何只读输入或几何张量别名，然后构造 Binding。",
+   "params": {
+    "p": "哈希准备态",
+    "scratch": [
+     "torch.Tensor",
+     "按 scratch_specs 分配的缓冲"
+    ],
+    "token_mask": [
+     "torch.Tensor",
+     "bool [max_tokens]"
+    ],
+    "request_slots": [
+     "torch.Tensor",
+     "int32 [max_seqs]"
+    ],
+    "committed_history": [
+     "torch.Tensor",
+     "int64 [max_requests, 3]"
+    ],
+    "num_tokens": [
+     "torch.Tensor",
+     "int32 [1]"
+    ],
+    "hash_ids": [
+     "torch.Tensor",
+     "int64 [max_tokens, 24] 输出"
+    ],
+    "plan": "所属计划"
+   },
+   "ret": "Binding",
+   "helper": true
+  },
+  "bind": {
+   "summary": "哈希绑定的公共入口：从已准备的 plan 取出 _State，确认是哈希计划后交给 _bind_state。",
+   "params": {
+    "plan": "已准备的哈希计划",
+    "kwargs": [
+     "dict",
+     "_bind_state 的关键字参数"
+    ]
+   },
+   "ret": "Binding",
+   "helper": true
+  },
+  "_bind_lookup_state": {
+   "summary": "校验查表输入并构造 LookupBinding。磁盘模式：disk_table 必须属于同一准备态，调用方不得另给 weight/scales，行平面用磁盘表的批缓存 (max_tokens*24, 256)，scale 为批缓存或常驻的整分片，最后冻结磁盘表的源注册。驻留模式（显存或映射 RAM）：weight/scales 必须是本 rank 分片形状。",
+   "params": {
+    "p": "查表准备态",
+    "weight": [
+     "torch.Tensor | None",
+     "float8_e4m3fn [shard_rows, 256]；磁盘模式为 None"
+    ],
+    "scales": [
+     "torch.Tensor | None",
+     "uint8 或 float8_e8m0fnu [shard_rows, 8]；磁盘模式为 None"
+    ],
+    "hash_ids": [
+     "torch.Tensor",
+     "int64 [max_tokens, 24]"
+    ],
+    "num_tokens": [
+     "torch.Tensor",
+     "int32 [1]"
+    ],
+    "out": [
+     "torch.Tensor",
+     "bf16 [max_tokens, 6144]"
+    ],
+    "disk_table": [
+     "DiskTable | None",
+     "磁盘表"
+    ],
+    "plan": "所属计划"
+   },
+   "ret": "LookupBinding",
+   "helper": true
+  },
+  "bind_lookup": {
+   "summary": "查表绑定的公共入口：取出 _State，确认是查表计划后交给 _bind_lookup_state。",
+   "params": {
+    "plan": "已准备的查表计划",
+    "kwargs": [
+     "dict",
+     "_bind_lookup_state 的关键字参数"
+    ]
+   },
+   "ret": "LookupBinding",
+   "helper": true
+  },
+  "run": {
+   "summary": "运行一次哈希：token_count 只给 grid 上界（缺省为容量 max_tokens），活跃 token 数由设备端 num_tokens 决定；通过 custom op hash_op 以 plan 句柄发射，torch.compile 与 CUDA graph 都能捕获。",
+   "params": {
+    "binding": [
+     "Binding",
+     "哈希绑定"
+    ],
+    "token_count": [
+     "int | None",
+     "grid 上界，0..max_tokens"
+    ]
+   },
+   "ret": "torch.Tensor int64 [max_tokens, 24]：hash_ids",
+   "helper": true
+  },
+  "run_lookup": {
+   "summary": "运行一次查表。驻留模式直接经 lookup_op 发射；磁盘模式在一个 DiskRowCache 事务里先把 prepared*24 个行号拷回主机并同步等待，再用 io_uring 读进映射暂存，最后发射 lookup_op 读暂存。磁盘路径只能 eager 执行（事务拒绝编译与图捕获）。",
+   "params": {
+    "binding": [
+     "LookupBinding",
+     "查表绑定"
+    ],
+    "token_count": [
+     "int | None",
+     "grid 上界"
+    ]
+   },
+   "ret": "torch.Tensor bf16 [max_tokens, 6144]：out",
+   "helper": true
+  },
+  "run_lookups": {
+   "summary": "一次运行多层查表（第 1 层与第 14 层）。少于两张磁盘表时等同逐个 run_lookup；否则为每张磁盘表进入事务并排好行号的 D2H 拷贝，把除第一张外的读盘交给 3 线程池、第一张在当前线程读，io_uring 读释放 GIL，各表读盘重叠；全部读完（出错也先等齐）后按原顺序在流上发射所有 lookup_op。",
+   "params": {
+    "bindings": [
+     "Iterable[LookupBinding]",
+     "各层查表绑定"
+    ],
+    "token_counts": [
+     "Iterable[int]",
+     "每个绑定的 grid 上界"
+    ],
+    "clear_tail": [
+     "bool",
+     "是否清零各 out 的尾部"
+    ]
+   },
+   "ret": "tuple[torch.Tensor, ...]：各绑定的 out"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 17,
+   "needle": "vocab_size:int=129280",
+   "title": "缺省容量",
+   "body": "tp_size 缺省为 8，vLLM 按实际 TP 规模（本机 4）和 rank 构造 Caps，每层一个。"
+  },
+  {
+   "line": 21,
+   "needle": "self.max_tokens>=2**31",
+   "title": "int32 上限",
+   "body": "kernel 用 int32 存 token 与请求下标，容量必须小于 2^31。"
+  },
+  {
+   "line": 24,
+   "needle": "shard_start:int; shard_end:int",
+   "title": "分片范围",
+   "body": "shard_rows = ceil(rows/TP)；TP4 时第 1 层每 rank 96,001,542 行，末个 rank 的 shard_end 超过表尾。"
+  },
+  {
+   "line": 29,
+   "needle": "return (self.shard_rows,8)",
+   "title": "scale 形状",
+   "body": "每行 8 个 E8M0 字节，对应 256 个值每 32 个一个 scale。"
+  },
+  {
+   "line": 34,
+   "needle": "compress[(prepared,1,1)]",
+   "title": "压缩 token",
+   "body": "每 token 一个程序：原始 id → 压缩 id，被排除的写 -1。"
+  },
+  {
+   "line": 36,
+   "needle": "hashes[(prepared,24,1)]",
+   "title": "24 头哈希",
+   "body": "grid 第二维是 24 个头：3 阶 × 8 头。"
+  },
+  {
+   "line": 40,
+   "needle": "self.programs[0][(prepared,24,1)]",
+   "title": "查表 kernel",
+   "body": "每 (token, 头) 一个程序读一行；prepared 也作为 kernel 参数参与活跃判定。"
+  },
+  {
+   "line": 41,
+   "needle": "binding.out[prepared:].zero_()",
+   "title": "清尾部",
+   "body": "grid 没覆盖的行清零，固定形状输出不留旧值。"
+  },
+  {
+   "line": 58,
+   "needle": "req=align_up(c.max_tokens*8,SCRATCH_ALIGN_BYTES)",
+   "title": "scratch 布局",
+   "body": "compressed 占前 max_tokens*8 字节，request_ids 从对齐后的偏移开始。"
+  },
+  {
+   "line": 59,
+   "needle": "mutable=((\"scratch\",storage)",
+   "title": "别名契约",
+   "body": "可写的 scratch 与 hash_ids 不得与任何只读输入或几何张量重叠。"
+  },
+  {
+   "line": 71,
+   "needle": "disk_table.state is not p",
+   "title": "同一准备态",
+   "body": "磁盘表的分片范围和布局来自准备态，换一个准备态就对不上。"
+  },
+  {
+   "line": 74,
+   "needle": "weight_shape,scale_shape=(c.max_tokens*24,256)",
+   "title": "批缓存形状",
+   "body": "磁盘模式不持有整表，只有一批的 max_tokens*24 行。"
+  },
+  {
+   "line": 75,
+   "needle": "if disk_table.resident_scales: scale_shape=p.scale_shape",
+   "title": "常驻 scale",
+   "body": "scale 不走批缓存，而是本分片全部 shard_rows 行。"
+  },
+  {
+   "line": 82,
+   "needle": "(c.max_tokens,6144)",
+   "title": "输出 6144 列",
+   "body": "24 头 × 256 = 6144 个 BF16，每 token 12 KiB，之后整块做 TP all-reduce。"
+  },
+  {
+   "line": 84,
+   "needle": "disk_table.freeze()",
+   "title": "绑定即冻结",
+   "body": "绑定后不能再注册源文件，读盘计划固定。"
+  },
+  {
+   "line": 92,
+   "needle": "prepared=binding.token_ids.shape[0] if token_count is None",
+   "title": "grid 上界",
+   "body": "缺省按容量发射；真实 token 数在设备端 num_tokens，图重放时只改它。"
+  },
+  {
+   "line": 95,
+   "needle": "hash_op(binding.plan.handle",
+   "title": "经 custom op",
+   "body": "传 plan 句柄而非对象，op 参数只有张量和 int，torch.compile 可以捕获。"
+  },
+  {
+   "line": 107,
+   "needle": "with table._cache.transaction():",
+   "title": "磁盘事务",
+   "body": "事务拒绝编译与图捕获，并让当前流等上一次读暂存的 kernel 完成。"
+  },
+  {
+   "line": 108,
+   "needle": "table._cache.read_rows(binding.hash_ids,prepared*24)",
+   "title": "同步读盘",
+   "body": "行号 D2H 后主机同步等待，再用 io_uring 把这批行读进映射暂存；读完才发射查表。"
+  },
+  {
+   "line": 126,
+   "needle": "if len(disk)<2:",
+   "title": "单表退化",
+   "body": "只有一张或没有磁盘表时，没有可重叠的读盘，逐个 run_lookup。"
+  },
+  {
+   "line": 130,
+   "needle": "max_workers=3",
+   "title": "读线程池",
+   "body": "进程级线程池懒创建；两张 Engram 表时只用到一个工作线程。"
+  },
+  {
+   "line": 137,
+   "needle": "futures=[_READ_POOL.submit",
+   "title": "并发读盘",
+   "body": "其余表在线程池里读，第一张在当前线程读；native 读释放 GIL，两路 io_uring 同时进行。"
+  },
+  {
+   "line": 139,
+   "needle": "errors=[f.exception() for f in futures]",
+   "title": "等全部读完",
+   "body": "即使当前线程的读失败也先等所有线程结束，事务退出时没有线程还在写暂存。"
+  },
+  {
+   "line": 143,
+   "needle": "lookup_op(b.plan.handle",
+   "title": "按序发射",
+   "body": "所有读盘完成后按绑定原顺序发射查表，包括非磁盘绑定。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    30,
+    37
+   ],
+   "title": "哈希三步",
+   "html": "<p>三个 kernel 在同一条流上依次执行：<code>compress</code> 写 scratch 里的压缩 id，<code>requests</code> 用二分查找写每个 token 的请求号，<code>hashes</code> 读这两者和 <code>committed_history</code>，为每个 token 写 24 个全局行号。grid 只用主机上的 <code>prepared</code>，真实 token 数在设备端 <code>num_tokens</code>，所以同一份 CUDA graph 能服务不同批大小。</p>"
+  },
+  {
+   "lines": [
+    52,
+    60
+   ],
+   "title": "哈希绑定",
+   "html": "<p>所有输入按 <code>Caps</code> 上界校验形状与 dtype。scratch 前段是 <code>compressed</code>（int64），后段从 <code>align_up(max_tokens*8)</code> 开始是 <code>request_ids</code>（int32）。别名契约保证可写缓冲（scratch、<code>hash_ids</code>）不与只读输入及 token_map / 乘子 / 素数 / 偏移重叠。</p>"
+  },
+  {
+   "lines": [
+    66,
+    85
+   ],
+   "title": "查表绑定的两种布局",
+   "html": "<p><b>磁盘模式</b>：行平面是 <code>DiskTable</code> 的批缓存 <code>(max_tokens*24, 256)</code>，按查找顺序紧凑存放；scale 要么同样在批缓存，要么常驻为整分片 <code>(shard_rows, 8)</code>。<b>驻留模式</b>：调用方给出本 rank 分片 <code>(shard_rows, 256)</code> 的 weight，它可以在显存，也可以在映射的锁页主机内存（RAM 模式）。两种模式输出都是 <code>(max_tokens, 6144)</code> BF16。磁盘表在绑定末尾冻结。</p>"
+  },
+  {
+   "lines": [
+    97,
+    110
+   ],
+   "title": "驻留与磁盘两条路径",
+   "html": "<p>驻留模式只发射一个 kernel，可被图捕获。磁盘模式每步都要经过主机：事务让流等上一次读暂存的 kernel 结束；<code>read_rows</code> 把 <code>prepared*24</code> 个行号非阻塞拷到锁页主机内存、主机同步等待哈希完成，再由 io_uring 把行读进映射暂存；然后 kernel 隔着 PCIe 读暂存。GPU 哈希 → D2H → 读盘 → GPU 查表是串行的。</p>"
+  },
+  {
+   "lines": [
+    131,
+    143
+   ],
+   "title": "多表并发读盘",
+   "html": "<p>先为每张磁盘表进入事务并排好行号的 D2H 拷贝（<code>_stage_ids</code>），再并行执行 <code>_read_staged</code>：每次读先同步自己的行号事件，然后进入释放 GIL 的 native io_uring 读。<code>finally</code> 等齐所有 future 再处理错误，保证 <code>ExitStack</code> 退出事务时没有线程还在写暂存。最后按原顺序发射所有 <code>lookup_op</code>，事务退出时记录暂存已被消费的事件。</p>"
+  }
+ ],
+ "vars": {
+  "device": [
+   "torch.device",
+   "—",
+   "计划所在 CUDA 设备（带序号）"
+  ],
+  "max_tokens": [
+   "int",
+   "token",
+   "一次前向的 token 上限；所有 [max_tokens, …] 缓冲的行数"
+  ],
+  "max_seqs": [
+   "int",
+   "序列",
+   "一次前向的序列上限"
+  ],
+  "max_requests": [
+   "int",
+   "请求",
+   "committed_history 行数"
+  ],
+  "vocab_size": [
+   "int",
+   "token id",
+   "原始词表大小，默认 129280"
+  ],
+  "layer_id": [
+   "int",
+   "层号",
+   "Engram 所在层（第 1 层或第 14 层）"
+  ],
+  "tp_size": [
+   "int",
+   "rank",
+   "TP 规模，决定分片行数 ceil(rows/TP)"
+  ],
+  "tp_rank": [
+   "int",
+   "rank",
+   "本 rank，决定分片 [shard_start, shard_end)"
+  ],
+  "token_map": [
+   "torch.Tensor int64",
+   "[vocab_size]",
+   "原始 id → 压缩 id"
+  ],
+  "multipliers": [
+   "torch.Tensor int64",
+   "[4]",
+   "本层各 lag 的奇数乘子"
+  ],
+  "primes": [
+   "torch.Tensor int64",
+   "[24]",
+   "各头素数（子表大小）"
+  ],
+  "offsets": [
+   "torch.Tensor int64",
+   "[24]",
+   "各头子表在本层拼接表中的起始行"
+  ],
+  "pad_id": [
+   "int",
+   "压缩 id",
+   "阻断位置使用的 PAD id"
+  ],
+  "table_rows": [
+   "int",
+   "行",
+   "本层全表行数"
+  ],
+  "shard_start": [
+   "int",
+   "行",
+   "本 rank 分片首行 tp_rank*shard_rows"
+  ],
+  "shard_end": [
+   "int",
+   "行",
+   "分片尾后一行，末个 rank 可超过表尾"
+  ],
+  "shard_rows": [
+   "int",
+   "行",
+   "每个 rank 的行数 ceil(table_rows/tp_size)"
+  ],
+  "operation": [
+   "str",
+   "—",
+   "\"hash\" 或 \"lookup\""
+  ],
+  "compact_rows": [
+   "bool",
+   "—",
+   "磁盘模式：行按 t*24+head 紧凑暂存"
+  ],
+  "resident_scales": [
+   "bool",
+   "—",
+   "磁盘模式下 scale 整分片常驻映射主机内存"
+  ],
+  "programs": [
+   "tuple",
+   "—",
+   "预编译好的 Triton kernel"
+  ],
+  "token_ids": [
+   "torch.Tensor int64",
+   "[max_tokens]",
+   "原始 token id"
+  ],
+  "token_mask": [
+   "torch.Tensor bool",
+   "[max_tokens]",
+   "False 的 token 压缩为 -1（阻断）"
+  ],
+  "query_start_loc": [
+   "torch.Tensor int32",
+   "[max_seqs+1]",
+   "各请求首 token 下标"
+  ],
+  "request_slots": [
+   "torch.Tensor int32",
+   "[max_seqs]",
+   "请求 → committed_history 行"
+  ],
+  "committed_history": [
+   "torch.Tensor int64",
+   "[max_requests, 3]",
+   "每个请求最近 3 个已提交 token 的压缩 id"
+  ],
+  "num_tokens": [
+   "torch.Tensor int32",
+   "[1]",
+   "设备端活跃 token 数"
+  ],
+  "hash_ids": [
+   "torch.Tensor int64",
+   "[max_tokens, 24]",
+   "每 token 24 个头的全局行号，-1=不活跃"
+  ],
+  "compressed": [
+   "torch.Tensor int64",
+   "[max_tokens]",
+   "scratch：压缩 id"
+  ],
+  "request_ids": [
+   "torch.Tensor int32",
+   "[max_tokens]",
+   "scratch：token 所属请求"
+  ],
+  "weight": [
+   "torch.Tensor float8_e4m3fn",
+   "[shard_rows, 256] 或 [max_tokens*24, 256]",
+   "行平面：显存、映射 RAM 或磁盘暂存"
+  ],
+  "scale_bytes": [
+   "torch.Tensor uint8",
+   "[…, 8]",
+   "E8M0 scale 字节"
+  ],
+  "out": [
+   "torch.Tensor bf16",
+   "[max_tokens, 6144]",
+   "查表输出，非本分片的头为 0"
+  ],
+  "disk_table": [
+   "DiskTable | None",
+   "—",
+   "磁盘模式的表；None=驻留模式"
+  ],
+  "prepared": [
+   "int",
+   "token",
+   "grid 的 token 维上界"
+  ],
+  "_READ_POOL": [
+   "ThreadPoolExecutor | None",
+   "3 线程",
+   "多表并发读盘的进程级线程池，懒创建"
+  ],
+  "disk": [
+   "list[int]",
+   "—",
+   "带磁盘表的绑定下标"
+  ],
+  "caches": [
+   "dict[int, DiskRowCache]",
+   "—",
+   "已进入事务的行缓存"
+  ],
+  "futures": [
+   "list[Future]",
+   "—",
+   "线程池里的读盘任务"
+  ]
+ }
+}

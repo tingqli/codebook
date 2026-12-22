@@ -1,0 +1,11 @@
+<p>两级计数找出最后一个完成的 WG：WG 按 <code>bid % 8</code> 分 8 组，组内计数 <code>SC_SUB[g]</code> 加满的那个 WG 再加 <code>SC_TOP</code>；第 8 个到达 <code>SC_TOP</code> 的就是全局最后一个
+（两级比 512 个 WG 抢一个计数器的原子冲突少）。最后一个 WG：</p>
+<pre class="algo" title="\Call{Finish}{}：最后一个 WG 置全卡 cflag">\Require 本 WG 已 wait vmcnt $= 0$ \Comment{它回传的行都已落地}
+\State $g \gets \v{sm.bid} \bmod 8$；$o \gets \mathrm{atomicAdd}(\v{sm.sub}_g, 1)$ \Comment{两级计数：比 512 个 WG 抢一个计数器冲突少}
+\If{$o = n_g - 1$} $o&#x27; \gets \mathrm{atomicAdd}(\v{sm.top}, 1)$ \Comment{$n_g$：第 $g$ 组的 WG 数；组内最后一个再加顶层}
+\If{$o&#x27; = 7$} \Comment{第 8 个到达顶层的就是全局最后一个}
+\State 清零 $\v{sm.tile}$、$\v{sm.head}$、$\v{sm.sub}$、$\v{sm.run}$、$\v{sm.top}$；ctl[SC_EPOCH] $\gets \v{sm.ep}$ \Comment{下次调用的 epoch 由它推出}
+\State wait vmcnt $= 0$；barrier
+\ForPar{$r &lt;$ world} $\v{sm.cflag}^{(r)}[\mathrm{me}] \gets \v{sm.ep}$ \Comment{本卡的回传全部完成}
+\EndIf</pre>
+<p>其它 WG 在本函数里不等待；所有 WG 进 finish 前都已 <code>vmcnt(0)</code>，所以「最后一个到达」意味着全卡的 <code>cin</code> 写入都已落地。</p>

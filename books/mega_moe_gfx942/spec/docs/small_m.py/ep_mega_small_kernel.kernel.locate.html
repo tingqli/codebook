@@ -1,0 +1,2 @@
+<p>m-tile 号 → (本地 expert, 有效行数, 固定槽首行)：<code>e = #{k ≥ 1 : tb[k] ≤ tile}</code>（与 LDS 表逐个比较、无分支累加），
+<code>j = tile − tb[e]</code> 是 expert 内第几个 tile，有效行数 <code>min(cnt[e] − j·BM, BM)</code>，固定槽首行 <code>e·TMAX + j·BM</code>。</p>

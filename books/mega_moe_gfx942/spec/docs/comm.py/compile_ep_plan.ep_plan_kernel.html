@@ -1,0 +1,15 @@
+<p>每个 WG（256 线程）负责本卡路由的一段（<code>num_slices = 16·8</code> 段，每线程 4 条），整体是一次分布式桶排序：</p>
+<pre class="algo" title="\code{ep_plan_kernel}：分布式桶排序（WG $w$ 负责第 $w$ 段路由）">\State prep 的计划表、$\v{ep.C}$ → LDS；$\v{ep.cnt} \gets 0$
+\ForPar{本段路由 $j$} \Comment{每线程 4 条：线程 $\tau$ 的第 $v$ 个值是路由 $j_0 + v N_T + \tau$（$j_0$：本段起点）}
+\State $g_j \gets \v{ids}_j$；$\v{ep.row}_j \gets$ \Call{MegaRow}{$g_j, \v{ep.ridx}_j$}
+\State $\v{ep.info}_j \gets \v{ep.row}_j \mid (g_j \ll b_{\mathrm{row}})$（$\v{ep.row}_j \ge \v{ep.S}$：$-1$）；$\v{ep.key}_j \gets$ \Call{RouteKey}{$g_j, \v{ep.row}_j$}
+\State $\v{ep.rank}_j \gets \mathrm{atomicAdd}(\v{ep.cnt}[\v{ep.key}_j], 1)$ \Comment{段内名次}
+\EndFor
+\ForPar{key $\kappa$} $o_\kappa \gets \v{ep.kb}_\kappa + \mathrm{atomicAdd}(\v{ep.cur}_\kappa, \v{ep.cnt}[\kappa])$ \Comment{每个 key 一次全局原子，预留一段位置}
+\ForPar{本段路由 $j$} $p \gets o_{\v{ep.key}_j} + \v{ep.rank}_j$；$\v{ep.SR}[p], \v{ep.SI}[p] \gets j, \v{ep.info}_j$ \Comment{key 之间严格有序，同一 key 内顺序不定}
+\For{$b = w$ \textbf{to} $n_b - 1$ \textbf{step} $N_s$} \Comment{$N_s$ 个 plan WG 轮流分本卡有行的 $n_b$ 个 block}
+\State $e \gets$ 起始行 $\le 128 b$ 的最后一个本地 expert（二分）
+\State $\v{ep.eid}_b \gets e$；$\v{ep.expect}_b \gets \min(\text{剩余行}, 128)$；hybrid：任务起点处写任务表项
+\State 这个 block 的 padding 行：gu_ids、down_ids $\gets -1$
+\EndFor</pre>
+<p>同一个 key 内的顺序不确定（原子预留），但 key 之间严格有序——这正是 Producer 需要的「先发对端先要的」。</p>

@@ -1,0 +1,4 @@
+<p>设备端主函数。开头建立每个任务共用的上下文（<code>a</code> 参数、<code>tid/lane/wave</code>、LDS、<code>sched</code> 地址、<code>rows_cap</code>）和队列布局：
+main 的队列是把有效 block 均分成 8 段（<code>queue_layout</code>），hybrid 的队列边界来自 prep 写的任务终点（<code>queue_bounds</code> 一次 load 读 9 个值）。</p>
+<p>每条队列的 ticket 数 = <code>queue_producers</code>（2）+ <code>unit·pair·⌈tasks/pair⌉</code>，其中 <code>unit = gate_tiles + down_tiles</code>。主循环在函数末尾
+<a class="line-jump" data-jump="mega.py::527">L527</a>：领票 → <a class="line-jump" data-jump="mega.py::mega_kernel.mega_kernel.rebind">rebind</a> → <a class="line-jump" data-jump="mega.py::mega_kernel.mega_kernel.run_task">run_task</a> → 领下一张（可能已在 epilogue 预取）。</p>

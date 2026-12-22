@@ -1,0 +1,316 @@
+{
+ "mod_doc": "MiniMax-M3 decode 索引器的 top-k：每 (行, index head) 4 个 wave，ballot 位搜索门槛、无原子的压缩与排名。",
+ "func_docs": {
+  "plane_columns": {
+   "summary": "score 平面一行需要的宽度：max_block 向上取整到 128 列（一个 step）的倍数，至少一个 step；拷贝按整 step 读。",
+   "params": {
+    "max_block": "score 平面一行的最大块数"
+   },
+   "ret": "int：列数",
+   "helper": true
+  },
+  "survivor_cap": {
+   "summary": "一行最多的幸存者数：topk 个 chunk × (columns/32) 个块，向上取整到 32 的倍数（rank 循环按 32 宽 tile 读）。",
+   "params": {
+    "columns": "平面列数（plane_columns 的结果）"
+   },
+   "ret": "int：幸存者上限",
+   "helper": true
+  },
+  "wave_segment": {
+   "summary": "一个 wave 最多的幸存者数：它至多 topk 个 chunk、每个 chunk 约 columns/128 (+1) 个块，取整到 32。",
+   "ret": "int：每 wave 的幸存者段长 seg",
+   "helper": true
+  },
+  "lds_bytes": {
+   "summary": "一个构建的 LDS 字节数：score 行（含 16 dword scratch）+ 4 个 wave 的 i64 幸存者段 + 32 个输出槽 + 各 wave 的 cut 与计数。",
+   "ret": "int：字节数",
+   "helper": true
+  },
+  "compile_index_select_decode": {
+   "summary": "按 (heads, query_len, topk, columns, emit, 页几何) 构建 decode top-k 选择内核：每个 WG 的 4 个 wave 共享一个 (query 行, index head)，做 chunk 最大值收窄、ballot 位搜索求 cut、压缩幸存者、计数排名，wave 0 写出 top-k 块号及可选的 sparse block table 与上下文长度；共 4 次 barrier。",
+   "params": {
+    "heads": "index head 数（grid 的 y 维，也是 sparse 表中的 NKV）",
+    "query_len": "每个请求的 query 行数（decode）",
+    "topk": "每行选出的块数，≤ 32",
+    "columns": "score 平面的列数（plane_columns 的结果）",
+    "emit": "是否额外写出 sparse block table 与上下文长度",
+    "pages_per_block": "一个 128 token 块占几页（PPB）",
+    "block_page_stride": "物理页号中一个块的跨度（BPS），物理页 = page×BPS×heads + h + j×heads"
+   },
+   "ret": "Callable：launch(...) JIT 启动器"
+  },
+  "compile_index_select_decode.SharedStorage": {
+   "summary": "LDS 布局：sc 为 score 行（fp32 位，之后原地改写成有序码）加 16 dword scratch；surv 为 4 个 wave 各 seg 个 i64 幸存者键；out 为 32 个输出槽；cuts/counts 为每个 wave 的 cut 与幸存者数。",
+   "helper": true
+  },
+  "compile_index_select_decode.index_select_kernel": {
+   "summary": "内核体：WG (row, h) 先算出该行可见块数 n；4 个 wave 轮流把 score 行按 128 列的 step 异步拷入 LDS；每线程以 128 为跨度遍历自己的 chunk 求最大键；每 wave 用 49 轮 ballot 求第 topk 大的 chunk 最大值，4 个 wave 取最大者为 cut；把 ≥ cut 的块压缩进各 wave 段；按“比我大的键个数”排名，排名小于 topk 的写入 out 槽；最后 wave 0 写出结果。",
+   "params": {
+    "arg_score": "fp32 块分数 [heads, ≥ rows, columns]",
+    "arg_len": "i32 [batch] 各请求的 seq_len",
+    "arg_bt": "i32 block table [batch, ≥ max_block]（仅 emit）",
+    "arg_idx": "输出 i32 top-k 块号 [heads, ≥ rows, topk]",
+    "arg_sbt": "输出 i32 sparse block table [rows×heads, topk×PPB]（仅 emit）",
+    "arg_sctx": "输出 i32 上下文长度 [rows×heads]（仅 emit）",
+    "i32_s_head": "score 的 head 跨度（元素）",
+    "i32_s_row": "score 的行跨度（元素）",
+    "i32_bt_stride": "block table 行跨（元素）",
+    "i32_ti_head": "top-k 输出的 head 跨度（元素）",
+    "i32_ti_row": "top-k 输出的行跨度（元素）",
+    "i32_sbt_row": "sparse block table 行跨（元素）",
+    "i32_max_block": "可见块数上限，n 取 min(valid, 它)",
+    "i32_init": "开头钉住为 1e30 的块数 init_blocks",
+    "i32_local": "末尾钉住为 1e29 的块数 local_blocks"
+   },
+   "helper": true
+  },
+  "compile_index_select_decode.index_select_kernel.col_of": {
+   "summary": "线程 tid 在第 v 个 vstep 的第 u 列：(v×4+u)×128+tid，即线程的 chunk 是块 tid, tid+128, ...。",
+   "params": {
+    "v": "vstep 序号（每 vstep 覆盖 512 列）",
+    "u": "step 内第几列，0..3"
+   },
+   "ret": "i32：列号（块号）",
+   "helper": true
+  },
+  "compile_index_select_decode.index_select_kernel.lds_slot": {
+   "summary": "列的 LDS 槽：小于 columns 的列用自身下标，越过平面宽度的列都映射到同一个 scratch 槽 columns（这些列的键被屏蔽为 0）。",
+   "ret": "i32：sc 下标",
+   "helper": true
+  },
+  "compile_index_select_decode.index_select_kernel.key64": {
+   "summary": "组 64 位键：2^48 | (32 位有序码 左移 16) | (块号+1)；col ≥ n 的列返回 0（填充键）。存活键互不相同且都大于 0。",
+   "params": {
+    "ordered": "32 位有序码"
+   },
+   "ret": "i64：键，越界列为 0",
+   "helper": true
+  },
+  "compile_index_select_decode.index_select_kernel.ordered_of": {
+   "summary": "把块的 fp32 分数（位模式 raw）先套用钉住值（前 init 块 1e30，最后 local 块 1e29 覆盖其上），再映射成可按无符号比较的 32 位有序码：-0.0 视作 0.0，NaN 映射为 0（低于 -inf）。",
+   "params": {
+    "raw": "该块分数的 fp32 位模式（i32）"
+   },
+   "ret": "i32：有序码",
+   "helper": true
+  },
+  "compile_index_select_decode.index_select_kernel.surv_at": {
+   "summary": "全行第 i 个幸存者的键：按各 wave 计数的前缀和 ends 把 i 映射到 wave w 段内的位置 w×seg+j；i ≥ count 时返回 0。",
+   "params": {
+    "i": "全行幸存者序号"
+   },
+   "ret": "i64：键或 0",
+   "helper": true
+  },
+  "compile_index_select_decode.launch": {
+   "summary": "JIT 启动器：grid=(rows, heads, 1)、block=128 启动内核。",
+   "params": {
+    "arg_score": "fp32 块分数平面",
+    "arg_len": "i32 seq_len [batch]",
+    "arg_bt": "i32 block table（仅 emit）",
+    "arg_idx": "输出 top-k 块号",
+    "arg_sbt": "输出 sparse block table（仅 emit）",
+    "arg_sctx": "输出上下文长度（仅 emit）",
+    "i32_s_head": "score 的 head 跨度",
+    "i32_s_row": "score 的行跨度",
+    "i32_bt_stride": "block table 行跨",
+    "i32_ti_head": "top-k 输出的 head 跨度",
+    "i32_ti_row": "top-k 输出的行跨度",
+    "i32_sbt_row": "sparse block table 行跨",
+    "i32_max_block": "可见块数上限",
+    "i32_init": "init_blocks",
+    "i32_local": "local_blocks",
+    "i32_rows": "query 行数（grid 的 x 维）",
+    "stream": "HIP 流"
+   },
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 174,
+   "needle": "valid = (prefix + t + BLOCK) >> BLOCK_SHIFT",
+   "title": "可见块数",
+   "body": "第 t 个 query 行能看到 (seq_len-query_len+t+128)/128 个 128 token 块，再与 max_block 取小得到 n。"
+  },
+  {
+   "line": 203,
+   "needle": "rocdl.s_wait_asynccnt(ASYNC_CAP)",
+   "title": "限制在途拷贝",
+   "body": "每发一次异步拷贝就等到在途数不超过 24，让 ASYNCcnt 计数器远离溢出（一行最多 64 个 step）。"
+  },
+  {
+   "line": 255,
+   "needle": "sc[lds_slot(col)] = ordered",
+   "title": "原地改写",
+   "body": "分数在 LDS 中原地换成有序码，第 4 步直接读有序码；每个线程只写自己的列。"
+  },
+  {
+   "line": 267,
+   "needle": "cut = (fx.Int32(fx.ctpop(hits)) >= K)",
+   "title": "位搜索",
+   "body": "从最高位起试探置位：若仍有至少 topk 个 lane 的最大键 ≥ 试探值就保留该位，49 轮后得到第 topk 大的 chunk 最大值。"
+  },
+  {
+   "line": 275,
+   "needle": "chosen = lane_max >= cut",
+   "title": "选中 chunk",
+   "body": "全行 cut 取 4 个 wave 中的最大者，它仍不高于真正的第 topk 大键；只有最大值不低于它的 chunk 才可能含赢家。"
+  },
+  {
+   "line": 289,
+   "needle": "below = fx.Int32(",
+   "title": "压缩下标",
+   "body": "mbcnt_lo 数出掩码中低于本 lane 的置位数，即该幸存者在本轮压缩中的位置；wave32 只需低 32 位。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    218,
+    240
+   ],
+   "title": "64 位键与有序码",
+   "html": "<p>键 = <code>2^48 | ordered 左移 16 | (blk+1)</code>：最高标志位让所有存活键大于填充键 0，低 16 位的块号让键互不相同，因此选择与次序只取决于分数。</p><p><code>ordered_of</code> 先钉住前 init 块（1e30）和最后 local 块（1e29），再把 fp32 位模式变成单调的无符号码：负数按位取反、正数翻转符号位；-0.0 当作 0.0，NaN 码为 0，排在 -inf 之下。</p>"
+  },
+  {
+   "lines": [
+    319,
+    344
+   ],
+   "title": "计数排名",
+   "html": "<p>128 个线程每人取一个幸存者；内层每次 32 个幸存者装入一个 wave 的 lane，再用 32 对 <code>readlane</code>（高低 32 位）逐个广播比较，<code>place</code> 为更大键的个数。</p><p>真正的 top-k 中的块，比它大的也都在 top-k 中、都是幸存者，所以 place 小于 topk 的恰为答案；写入 <code>out[place]</code> 的是键低 16 位减 1，即块号。</p>"
+  },
+  {
+   "lines": [
+    365,
+    409
+   ],
+   "title": "sparse block table 输出",
+   "html": "<p>仅在 <code>emit</code> 时编译。合法块是不超过自身块 <code>self_blk</code> 的选中块；其中小于 self_blk 的是满块，等于的是尾块。满块按 ballot + mbcnt_lo 的次序占槽，尾块排在最后（槽 n_full）。</p><p>每个合法块从 block table 取页号，写 PPB 个物理页 <code>page×BPS×heads + h + j×heads</code>，剩余槽补 0；lane 0 写上下文长度：有尾块时为 n_full×128 + 尾块 token 数，否则 min(n_valid×128, causal_len)。</p>"
+  }
+ ],
+ "vars": {
+  "WAVES": [
+   "int",
+   "",
+   "每行（每 WG）的 wave 数 4。"
+  ],
+  "THREADS": [
+   "int",
+   "",
+   "WG 线程数 128，也是 chunk 的跨度。"
+  ],
+  "BLOCK": [
+   "int",
+   "",
+   "一个块的 token 数 128。"
+  ],
+  "KEY_LIVE": [
+   "int",
+   "",
+   "存活键的标志位 2^48。"
+  ],
+  "KEY_BITS": [
+   "int",
+   "",
+   "cut 位搜索的位数 49（第 48 位到第 0 位）。"
+  ],
+  "COL_STEP": [
+   "int",
+   "",
+   "一个 lane 一次拷贝 / 一个 vstep 处理的列数 4。"
+  ],
+  "STEP": [
+   "int",
+   "",
+   "一次 step 的列数 128（32 lane×4 列 = 512 B）。"
+  ],
+  "ASYNC_CAP": [
+   "int",
+   "",
+   "每 wave 同时在途的异步拷贝上限 24。"
+  ],
+  "seg": [
+   "int",
+   "",
+   "每 wave 幸存者段长 wave_segment(topk, columns)。"
+  ],
+  "n": [
+   "Int32",
+   "",
+   "该行可见块数 min(valid, max_block)。"
+  ],
+  "causal_len": [
+   "Int32",
+   "",
+   "该 query 行的因果长度 prefix+t+1。"
+  ],
+  "local_start": [
+   "Int32",
+   "",
+   "local 钉住区的起始块 max(n-local, 0)。"
+  ],
+  "sc": [
+   "Int32 迭代器",
+   "columns+16",
+   "LDS 中的 score 行，第 2 步后原地变为有序码。"
+  ],
+  "surv": [
+   "Int64 迭代器",
+   "4×seg",
+   "LDS 幸存者键，每 wave 一段。"
+  ],
+  "lane_max": [
+   "Int64",
+   "",
+   "线程 chunk 的最大键。"
+  ],
+  "cut": [
+   "Int64",
+   "",
+   "下限键：先是本 wave 第 topk 大的 chunk 最大值，再取 4 个 wave 的最大者。"
+  ],
+  "chosen": [
+   "Boolean",
+   "",
+   "本线程的 chunk 最大值是否 ≥ cut。"
+  ],
+  "count": [
+   "Int32",
+   "",
+   "幸存者计数：先为本 wave，屏障后为全行总数。"
+  ],
+  "ends": [
+   "list",
+   "4",
+   "各 wave 幸存者计数的前缀和。"
+  ],
+  "place": [
+   "Int32",
+   "",
+   "比本幸存者大的键的个数（排名）。"
+  ],
+  "blk": [
+   "Int32",
+   "",
+   "lane 号槽位的 top-k 块号，或 -1。"
+  ],
+  "self_blk": [
+   "Int32",
+   "",
+   "该行自身所在块 (causal_len-1)/128。"
+  ],
+  "n_valid": [
+   "Int32",
+   "",
+   "合法（不超过自身块）的选中块数。"
+  ],
+  "ctx": [
+   "Int32",
+   "",
+   "写给注意力的上下文长度。"
+  ]
+ }
+}

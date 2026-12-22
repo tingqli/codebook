@@ -1,0 +1,1 @@
+<p>主机按最坏的 M 启动 grid，实际行数在 psum 里：tile_map[e] 是专家 e 结束的行，专家起点按 tile 对齐。tile 顺序用 DeepGEMM 的 contiguous-M swizzle：以物理 cluster 为单位，16 个 M 单位一组，组内先走 M 再走 N。</p><p>专家号 = psum 里 ≤ blk_m 的项数：32 个 lane 各数 ⌈E/32⌉ 项，5 步 shuffle_xor 求和，readfirstlane 成标量。blk_m ≥ psum[E−1] 的 tile 没有工作；mn_oob = psum[expert] − blk_m 是本 tile 的有效行数，A 的 TDM 视图截到它，越界行由硬件补 0。</p>

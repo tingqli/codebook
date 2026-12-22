@@ -1,0 +1,47 @@
+<p>large_M 任务：256 行一组（hybrid 里是两个 128 行 block），A 与 W 都经 LDS。8 个 wave 排成 <b>2×4 网格</b>：A 与解码后的 B 各占 32 KiB LDS，两个 wave 行组共享一份 B，
+权重 HBM 带宽减半；Group 1 故意晚一个 barrier，与 Group 0 错拍执行，访存与高优先级 MFMA 重叠。</p>
+<div class="diagram-box">
+      <svg class="diagram" viewBox="0 0 840 375" width="840" height="375">
+        <text x="16" y="22" font-size="13" font-weight="700" fill="currentColor">Large_M 引擎经典反 L 型 GEMM 布局：256×256 · 2×4 Wave 网格 · A(32KiB) + B(32KiB) 双 LDS</text>
+
+        <!-- B Matrix (Top-Right): 32 KiB Held LDS -->
+        <rect x="295" y="42" width="490" height="110" rx="6" fill="#2da44e" fill-opacity="0.14" stroke="#2da44e" stroke-width="1.6"/>
+        <text x="540" y="64" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">B Tile: 32 KiB LDS ("Held" — Stage 0 一次解码常驻，2 个 wave_m 组共享！)</text>
+        <rect x="309" y="76" width="110" height="44" rx="4" fill="#2da44e" fill-opacity="0.22" stroke="#2da44e"/>
+        <text x="364" y="96" text-anchor="middle" font-family="monospace" font-size="10.5" font-weight="700" fill="currentColor">Pkt 0 (64r)</text>
+        <text x="364" y="112" text-anchor="middle" font-size="9.5" fill="#59636e">gate0 / n0</text>
+        <rect x="427" y="76" width="110" height="44" rx="4" fill="#2da44e" fill-opacity="0.22" stroke="#2da44e"/>
+        <text x="482" y="96" text-anchor="middle" font-family="monospace" font-size="10.5" font-weight="700" fill="currentColor">Pkt 1 (64r)</text>
+        <text x="482" y="112" text-anchor="middle" font-size="9.5" fill="#59636e">gate1 / n1</text>
+        <rect x="545" y="76" width="110" height="44" rx="4" fill="#2da44e" fill-opacity="0.22" stroke="#2da44e"/>
+        <text x="600" y="96" text-anchor="middle" font-family="monospace" font-size="10.5" font-weight="700" fill="currentColor">Pkt 2 (64r)</text>
+        <text x="600" y="112" text-anchor="middle" font-size="9.5" fill="#59636e">up0 / n2</text>
+        <rect x="663" y="76" width="110" height="44" rx="4" fill="#2da44e" fill-opacity="0.22" stroke="#2da44e"/>
+        <text x="718" y="96" text-anchor="middle" font-family="monospace" font-size="10.5" font-weight="700" fill="currentColor">Pkt 3 (64r)</text>
+        <text x="718" y="112" text-anchor="middle" font-size="9.5" fill="#59636e">up1 / n3</text>
+        <text x="540" y="142" text-anchor="middle" font-size="10" fill="#2da44e">★ W 从 HBM 只读一次解到 LDS，Group 0 和 Group 1 复用 → HBM 权重带宽减半！</text>
+
+        <!-- A Matrix (Bottom-Left): 32 KiB Streamed 4 Packets -->
+        <rect x="22" y="178" width="246" height="150" rx="6" fill="#1f6feb" fill-opacity="0.12" stroke="#1f6feb" stroke-width="1.6"/>
+        <text x="145" y="198" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">A Tile: 32 KiB LDS (4×64r 流式)</text>
+        <rect x="34" y="208" width="222" height="24" rx="3" fill="#58a6ff" fill-opacity="0.25" stroke="#58a6ff"/>
+        <text x="145" y="224" text-anchor="middle" font-family="monospace" font-size="10" fill="currentColor">Stage 0 · Pkt 0 (rows 0..63)</text>
+        <rect x="34" y="236" width="222" height="24" rx="3" fill="#58a6ff" fill-opacity="0.22" stroke="#58a6ff"/>
+        <text x="145" y="252" text-anchor="middle" font-family="monospace" font-size="10" fill="currentColor">Stage 1 · Pkt 1 (rows 64..127)</text>
+        <rect x="34" y="264" width="222" height="24" rx="3" fill="#58a6ff" fill-opacity="0.18" stroke="#58a6ff"/>
+        <text x="145" y="280" text-anchor="middle" font-family="monospace" font-size="10" fill="currentColor">Stage 2 · Pkt 2 (rows 128..191)</text>
+        <rect x="34" y="292" width="222" height="24" rx="3" fill="#58a6ff" fill-opacity="0.12" stroke="#58a6ff" stroke-dasharray="3,2"/>
+        <text x="145" y="308" text-anchor="middle" font-family="monospace" font-size="10" fill="#59636e">Stage 3 · Pkt 3 (rows 192..255, 可跳过)</text>
+
+        <!-- C Matrix: 2x4 Wave Grid -->
+        <rect x="295" y="178" width="118" height="72" rx="5" fill="#1f6feb" fill-opacity="0.16" stroke="#1f6feb" stroke-width="1.4"/><text x="354" y="202" text-anchor="middle" font-family="monospace" font-size="11.5" font-weight="700" fill="currentColor">Wave 0 (0,0)</text><text x="354" y="221" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#59636e">8 M_slices × 4 N_slices</text><text x="354" y="237" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#1f6feb">accum[4, 32] f32</text><rect x="419" y="178" width="118" height="72" rx="5" fill="#1f6feb" fill-opacity="0.16" stroke="#1f6feb" stroke-width="1.4"/><text x="478" y="202" text-anchor="middle" font-family="monospace" font-size="11.5" font-weight="700" fill="currentColor">Wave 1 (0,1)</text><text x="478" y="221" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#59636e">8 M_slices × 4 N_slices</text><text x="478" y="237" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#1f6feb">accum[4, 32] f32</text><rect x="543" y="178" width="118" height="72" rx="5" fill="#1f6feb" fill-opacity="0.16" stroke="#1f6feb" stroke-width="1.4"/><text x="602" y="202" text-anchor="middle" font-family="monospace" font-size="11.5" font-weight="700" fill="currentColor">Wave 2 (0,2)</text><text x="602" y="221" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#59636e">8 M_slices × 4 N_slices</text><text x="602" y="237" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#1f6feb">accum[4, 32] f32</text><rect x="667" y="178" width="118" height="72" rx="5" fill="#1f6feb" fill-opacity="0.16" stroke="#1f6feb" stroke-width="1.4"/><text x="726" y="202" text-anchor="middle" font-family="monospace" font-size="11.5" font-weight="700" fill="currentColor">Wave 3 (0,3)</text><text x="726" y="221" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#59636e">8 M_slices × 4 N_slices</text><text x="726" y="237" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#1f6feb">accum[4, 32] f32</text><rect x="295" y="256" width="118" height="72" rx="5" fill="#a371f7" fill-opacity="0.16" stroke="#a371f7" stroke-width="1.4"/><text x="354" y="280" text-anchor="middle" font-family="monospace" font-size="11.5" font-weight="700" fill="currentColor">Wave 4 (1,0)</text><text x="354" y="299" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#59636e">8 M_slices × 4 N_slices</text><text x="354" y="315" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#a371f7">accum[4, 32] f32</text><rect x="419" y="256" width="118" height="72" rx="5" fill="#a371f7" fill-opacity="0.16" stroke="#a371f7" stroke-width="1.4"/><text x="478" y="280" text-anchor="middle" font-family="monospace" font-size="11.5" font-weight="700" fill="currentColor">Wave 5 (1,1)</text><text x="478" y="299" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#59636e">8 M_slices × 4 N_slices</text><text x="478" y="315" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#a371f7">accum[4, 32] f32</text><rect x="543" y="256" width="118" height="72" rx="5" fill="#a371f7" fill-opacity="0.16" stroke="#a371f7" stroke-width="1.4"/><text x="602" y="280" text-anchor="middle" font-family="monospace" font-size="11.5" font-weight="700" fill="currentColor">Wave 6 (1,2)</text><text x="602" y="299" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#59636e">8 M_slices × 4 N_slices</text><text x="602" y="315" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#a371f7">accum[4, 32] f32</text><rect x="667" y="256" width="118" height="72" rx="5" fill="#a371f7" fill-opacity="0.16" stroke="#a371f7" stroke-width="1.4"/><text x="726" y="280" text-anchor="middle" font-family="monospace" font-size="11.5" font-weight="700" fill="currentColor">Wave 7 (1,3)</text><text x="726" y="299" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#59636e">8 M_slices × 4 N_slices</text><text x="726" y="315" text-anchor="middle" font-family="monospace" font-size="9.5" fill="#a371f7">accum[4, 32] f32</text>
+
+        <text x="540" y="356" text-anchor="middle" font-size="11" fill="#a371f7">★ Ping-Pong 错拍：Group 1 (Waves 4..7) 晚 1 个 barrier，其访存阶段与 Group 0 (Waves 0..3) 的高优先级 MFMA (s_setprio 3) 完全重叠！</text>
+      </svg>
+      <div class="diagram-caption">图 6-1：Large_M 引擎反 L 型矩阵切分（2×4 Wave 网格 + 64 KiB 双 LDS + Group 0/1 错拍流水）</div>
+    </div>
+<ul>
+<li><b>GateUp(b, n)</b>：等 <code>ARRIVED</code>（tile 0）或 <code>scaled[b]</code>（其它 tile）→ tile 0 顺手把本块 A scale 转置成 <code>[K/128, rows]</code> 并置 <code>scaled[b]</code> → GEMM → <code>done[b]</code> 加 1；</li>
+<li><b>Down(b, n)</b>：等 <code>done[b] == NG</code> → GEMM → 经 LDS 转置后用 <code>global_atomic_pk_add_bf16</code> 加回源卡 out。</li>
+</ul>
+<p>per_token（一行一个 A scale）时没有转置，每个 tile 都等 ARRIVED，A scale 在 epilogue 乘。等待只失效 L1：等到的写都在本地显存（MTYPE_RW）。</p>

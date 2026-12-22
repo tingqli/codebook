@@ -1,0 +1,1 @@
+<p>转置的 GEMM：权重是 WMMA 的 A（N 轴），激活是 B（M 轴），每个 lane 的累加器是一行 M 的连续 N 值（[[tv:wmma_c_swap|互换后的输出布局]]）。A8W4 用 WMMAScale(16, 16, 128, E2M1 权重, E4M3 激活) = <code>v_wmma_scale_f32_16x16x128_f8f6f4</code>，scale_a 是权重的、scale_b 是激活的，一个 scale dword 覆盖 32 行，opsel 选一半。A4W4 用 <code>v_wmma_scale_f32_32x16x128_f4</code>；MI450 A0 没有 f4 指令，拆成两条 16×16×128。行块分 FRONT / BACK 两段发出，中间可以插 TDM。</p>

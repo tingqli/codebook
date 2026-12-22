@@ -1,0 +1,84 @@
+<p>Decode 阶段每卡只有几十到两百多 token，任何额外的 launch 或全卡计数交换都是纯延迟。small_M 的思路是<b>用空间换零协商</b>：每个本地 expert 在
+MORI 对称堆里预留 <code>TMAX</code> 行固定槽，发送端直接对目标卡的 <code>run[e]</code> 做跨卡原子加拿到行号，整层 MoE 只要 <b>1 次 launch</b>。</p>
+<div class="diagram-box">
+  <svg class="diagram" viewBox="0 0 860 315" width="860" height="315">
+    <defs>
+      <marker id="pa-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/></marker>
+      <marker id="pa-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/></marker>
+      <marker id="pa-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#2da44e"/></marker>
+      <marker id="pa-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#a371f7"/></marker>
+    </defs>
+    <text x="16" y="20" font-size="13" font-weight="700" fill="currentColor">Small_M 跨卡时序图（Rank A ↔ Rank B，全卡单一持久 Kernel，要求全卡 CU 常驻）</text>
+
+    <!-- Swimlanes -->
+    <rect x="14" y="34" width="832" height="110" rx="8" fill="#1f6feb" fill-opacity="0.06" stroke="#1f6feb" stroke-dasharray="4,3"/>
+    <text x="26" y="54" font-size="12" font-weight="700" fill="#1f6feb">Rank A (Source / Dest)</text>
+    <rect x="14" y="170" width="832" height="110" rx="8" fill="#2da44e" fill-opacity="0.06" stroke="#2da44e" stroke-dasharray="4,3"/>
+    <text x="26" y="190" font-size="12" font-weight="700" fill="#2da44e">Rank B (Peer Rank)</text>
+
+    <!-- Stage 1 -->
+    <rect x="26" y="64" width="182" height="66" rx="6" fill="#d97706" fill-opacity="0.16" stroke="#d97706"/>
+    <text x="117" y="83" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">① Producer (16 WG)</text>
+    <text x="117" y="100" text-anchor="middle" font-size="10.2" fill="#59636e">量化 x → atomic(run[e]) 抢槽</text>
+    <text x="117" y="116" text-anchor="middle" font-size="10.2" fill="#59636e">P2P 写 rx/rs/rw/rid → done++</text>
+
+    <rect x="26" y="200" width="182" height="66" rx="6" fill="#d97706" fill-opacity="0.16" stroke="#d97706"/>
+    <text x="117" y="219" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">① Producer (16 WG)</text>
+    <text x="117" y="236" text-anchor="middle" font-size="10.2" fill="#59636e">同步抢 Rank A 的固定槽</text>
+    <text x="117" y="252" text-anchor="middle" font-size="10.2" fill="#59636e">写完后递增 Rank A done[B]</text>
+
+    <!-- Cross arrow 1: xGMI Dispatch -->
+    <path d="M 165 130 L 235 200" stroke="#d97706" stroke-width="1.8" fill="none" marker-end="url(#pa-o)"/>
+    <path d="M 165 200 L 235 130" stroke="#d97706" stroke-width="1.8" fill="none" marker-end="url(#pa-o)"/>
+    <text x="200" y="160" text-anchor="middle" font-size="10" font-weight="700" fill="#d97706">xGMI: run/rx/done</text>
+
+    <!-- Stage 2 -->
+    <rect x="236" y="64" width="168" height="66" rx="6" fill="#2563eb" fill-opacity="0.15" stroke="#2563eb"/>
+    <text x="320" y="83" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">② 等 done + 动态 plan</text>
+    <text x="320" y="100" text-anchor="middle" font-size="10.2" fill="#59636e">等全部 NPES 的 done 到齐</text>
+    <text x="320" y="116" text-anchor="middle" font-size="10.2" fill="#59636e">读 run[e] 推导 64r m-tile</text>
+
+    <rect x="236" y="200" width="168" height="66" rx="6" fill="#2563eb" fill-opacity="0.15" stroke="#2563eb"/>
+    <text x="320" y="219" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">② 等 done + 动态 plan</text>
+    <text x="320" y="236" text-anchor="middle" font-size="10.2" fill="#59636e">等全部 NPES 的 done 到齐</text>
+    <text x="320" y="252" text-anchor="middle" font-size="10.2" fill="#59636e">读 run[e] 推导 64r m-tile</text>
+
+    <!-- Stage 3 -->
+    <rect x="430" y="64" width="184" height="66" rx="6" fill="#2da44e" fill-opacity="0.16" stroke="#2da44e"/>
+    <text x="522" y="83" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">③ 8-XCD GEMM1 → GEMM2</text>
+    <text x="522" y="100" text-anchor="middle" font-size="10.2" fill="#59636e">计算本卡所有 m-tile</text>
+    <text x="522" y="116" text-anchor="middle" font-size="10.2" fill="#59636e">P2P 写回源卡 cin[tok][slot]</text>
+
+    <rect x="430" y="200" width="184" height="66" rx="6" fill="#2da44e" fill-opacity="0.16" stroke="#2da44e"/>
+    <text x="522" y="219" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">③ 8-XCD GEMM1 → GEMM2</text>
+    <text x="522" y="236" text-anchor="middle" font-size="10.2" fill="#59636e">计算本卡所有 m-tile</text>
+    <text x="522" y="252" text-anchor="middle" font-size="10.2" fill="#59636e">末 WG 置全卡 cflag=epoch</text>
+
+    <!-- Cross arrow 2: xGMI Combine -->
+    <path d="M 580 130 L 642 200" stroke="#2da44e" stroke-width="1.8" fill="none" marker-end="url(#pa-g)"/>
+    <path d="M 580 200 L 642 130" stroke="#2da44e" stroke-width="1.8" fill="none" marker-end="url(#pa-g)"/>
+    <text x="612" y="160" text-anchor="middle" font-size="10" font-weight="700" fill="#2da44e">xGMI: cin + cflag</text>
+
+    <!-- Stage 4 -->
+    <rect x="646" y="64" width="188" height="66" rx="6" fill="#a371f7" fill-opacity="0.16" stroke="#a371f7"/>
+    <text x="740" y="83" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">④ 确定性 Combine</text>
+    <text x="740" y="100" text-anchor="middle" font-size="10.2" fill="#59636e">等全卡 cflag == epoch</text>
+    <text x="740" y="116" text-anchor="middle" font-size="10.2" fill="#59636e">按 slot 0..k-1 顺序求和→out</text>
+
+    <rect x="646" y="200" width="188" height="66" rx="6" fill="#a371f7" fill-opacity="0.16" stroke="#a371f7"/>
+    <text x="740" y="219" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">④ 确定性 Combine</text>
+    <text x="740" y="236" text-anchor="middle" font-size="10.2" fill="#59636e">等全卡 cflag == epoch</text>
+    <text x="740" y="252" text-anchor="middle" font-size="10.2" fill="#59636e">WG 0 推进 ctl[SC_EPOCH]</text>
+
+    <text x="16" y="302" font-size="11" fill="#d97706">特点：零 prep/plan、零原子 Combine 冲突、Bitwise 可复现；代价是固定槽显存随 E_LOCAL×TMAX 增长，且单核内有全卡栅栏必须独占整张 GPU。</text>
+  </svg>
+  <div class="diagram-caption">图 ★-1：Small_M 单次 Launch 跨卡全融合时序图</div>
+</div>
+<pre class="algo" title="small_M：每卡一次 launch 的整层 MoE">\Input{每卡的 token $\v{x}$、$\v{ids}$、$\v{wts}$；本次 epoch $\v{sm.ep}$}
+\ForPar{每个 rank $r$ 的每个 WG $\v{sm.bid}$} \Comment{整卡常驻：①→②、③→④ 是核内全卡同步}
+\If{$\v{sm.bid} &lt; \v{sm.P}$} ① 每条路由：$\v{sm.s} \gets \mathrm{atomicAdd}(\v{sm.run}^{(\v{sm.d})}[\v{sm.e}], 1)$，整行写穿到 rank $\v{sm.d}$ \Comment{不需要计数交换的抢槽}
+\State ② wait $\v{sm.done}[\cdot] = \v{sm.ep} \cdot 64$；由本卡 $\v{sm.run}[\cdot]$ 当场切出 m-tile \Comment{全卡栅栏后本地切块，不要 Host}
+\State ③ GEMM1 → GEMM2，结果写到源卡 $\v{sm.cin}[t][\ell]$ \Comment{每条路由一个槽：无原子冲突}
+\State ④ 最后一个 WG：$\v{sm.cflag}^{(\cdot)}[r] \gets \v{sm.ep}$；wait 全卡 cflag；$\v{y}[t] \gets \sum_{\ell=0}^{k-1} \v{sm.cin}[t][\ell]$ \Comment{固定顺序求和：每次 bitwise 一致}
+\EndFor</pre><p><b>必须独占整卡</b>：有 WG 没上卡就会在 ② 或 ④ 死锁（<a class="line-jump" data-jump="hw.py::1">hw.py</a> 开头的说明：按 CU 数定 grid 的持久核少了 CU 只会死锁、不会变慢）。</p>
+<p>本类在 Host 侧：<a class="line-jump" data-jump="small_m.py::SmallMRuntime.check_capacity">check_capacity</a> 拒绝 <code>tmax &gt; 2¹⁶</code> 或任一缓冲到 2 GiB 的配置；构造时分配对称堆与控制块并编译内核；每次调用一个 launch。</p>

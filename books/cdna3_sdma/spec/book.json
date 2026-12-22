@@ -1,0 +1,473 @@
+{
+ "title": "CDNA3 SDMA 全解：从硬件引擎到 GPU 发起的拷贝（mori anvil 与 cco 精读）",
+ "hero_badge": "ROCm · mori · MI300X / MI325X / MI308X",
+ "hero_desc": "以 mori 的 SDMA 库 <code>AnvilLib</code> 为根的导读树：先讲 CDNA3 上 16 个 SDMA 引擎、KFD 的队列与门铃，再沿调用关系读到 kernel 里的环形队列协议、包格式和完成信号，然后是 shmem、all-to-all 的用法，FlyDSL kernel 经 <code>mori.cco</code> 使用 SDMA 的接口与它底下的 <code>ccoSdma</code> 实现，最后是测量程序。点哪一层就跳到哪段代码，设计说明（图、表、算法块）嵌在那段代码上方；不在主线上的函数折叠成 <code>⋯</code> 胶囊，集中列在「辅助 / 公共小函数」。21 个 C++ / HIP / Python 文件（10,200 行）全部内嵌，资料来源（amdgpu / amdkfd、ROCr、论文、ROCm 博客、mori 文档）都给出链接。",
+ "chapters": [
+  {
+   "title": "包格式",
+   "files": [
+    "include/mori/core/transport/sdma/sdma_pkt_struct.h"
+   ]
+  },
+  {
+   "title": "设备侧：环形队列与提交",
+   "files": [
+    "include/mori/core/transport/sdma/anvil_device.hpp",
+    "include/mori/core/transport/sdma/device_primitives.hpp"
+   ]
+  },
+  {
+   "title": "主机侧：建队列、选引擎、门铃",
+   "files": [
+    "include/mori/application/transport/sdma/anvil.hpp",
+    "src/application/transport/sdma/anvil.cpp",
+    "include/mori/application/transport/sdma/sdma_doorbell.hpp"
+   ]
+  },
+  {
+   "title": "上层：shmem 与 all-to-all",
+   "files": [
+    "include/mori/shmem/shmem_sdma_kernels.hpp",
+    "include/mori/collective/all2all/oneshot_all2all_sdma_kernel.hpp"
+   ]
+  },
+  {
+   "title": "测量与排查",
+   "files": [
+    "examples/sdma/sdma_latency_kernel.cpp",
+    "examples/sdma/sdma_bw_kernel.cpp",
+    "examples/sdma/sdma_odd_engine.cpp"
+   ]
+  },
+  {
+   "title": "FlyDSL 用法：mori.cco 的 SDMA 接口",
+   "files": [
+    "examples/cco/python/07_flydsl_sdma/main.py",
+    "python/mori/cco/device/flydsl/__init__.py",
+    "python/mori/cco/device/flydsl/handles.py",
+    "python/mori/cco/device/ops.py",
+    "python/mori/cco/device/flydsl/_bindings.py",
+    "python/mori/cco/device/flydsl/_internal.py",
+    "src/cco/device/cco_device_wrapper.cpp",
+    "python/mori/ops/sdma_allgather/op.py",
+    "python/mori/ops/sdma_allgather/kernels.py"
+   ]
+  },
+  {
+   "title": "ccoSdma：cco 的设备实现",
+   "files": [
+    "include/mori/cco/cco.hpp"
+   ]
+  }
+ ],
+ "roadmap": [
+  {
+   "at": "include/mori/application/transport/sdma/anvil.hpp::anvil::AnvilLib",
+   "title": "CDNA3 上 GPU 发起的 SDMA",
+   "children": [
+    {
+     "at": "src/application/transport/sdma/anvil.cpp::anvil::AnvilLib::init",
+     "title": "打开 HSA 与 KFD；两套节点号",
+     "children": [
+      {
+       "at": "src/application/transport/sdma/anvil.cpp::anvil::AnvilLib::kfdNodeIdForHipDevice",
+       "title": "HIP 设备 → KFD 节点号"
+      },
+      {
+       "at": "src/application/transport/sdma/anvil.cpp::anvil::hsakmtNodeForKfdNode",
+       "title": "KFD 节点号 → libhsakmt 节点号"
+      }
+     ]
+    },
+    {
+     "at": "src/application/transport/sdma/anvil.cpp::anvil::AnvilLib::connect",
+     "title": "为一条 GPU→GPU 链路选引擎、建通道",
+     "children": [
+      {
+       "at": "src/application/transport/sdma/anvil.cpp::anvil::AnvilLib::getSdmaEngineId",
+       "title": "静态 OAM 表查引擎",
+       "children": [
+        {
+         "at": "src/application/transport/sdma/anvil.cpp::anvil::AnvilLib::getOamId",
+         "title": "读 xgmi_physical_id"
+        }
+       ]
+      },
+      {
+       "at": "src/application/transport/sdma/anvil.cpp::anvil::AnvilLib::getRecommendedEngineMask",
+       "title": "KFD 推荐掩码"
+      },
+      {
+       "at": "src/application/transport/sdma/anvil.cpp::anvil::AnvilLib::mi308xLinkEngine",
+       "title": "MI308X 的链路均衡",
+       "children": [
+        {
+         "at": "src/application/transport/sdma/anvil.cpp::anvil::AnvilLib::mi308xQueueEngine",
+         "title": "再要一个队列放哪"
+        }
+       ]
+      },
+      {
+       "at": "src/application/transport/sdma/anvil.cpp::anvil::AnvilLib::createKernelRingableQueue",
+       "title": "kernel 敲得响的队列",
+       "children": [
+        {
+         "at": "include/mori/application/transport/sdma/sdma_doorbell.hpp::anvil::TakeKernelRingableQueue",
+         "title": "建、判、暂扣的循环",
+         "children": [
+          {
+           "at": "include/mori/application/transport/sdma/sdma_doorbell.hpp::anvil::KernelCanRingSdmaDoorbell",
+           "title": "32 B 块判据"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "at": "src/application/transport/sdma/anvil.cpp::anvil::SdmaQueue::SdmaQueue",
+       "title": "一条硬件 SDMA 队列",
+       "children": [
+        {
+         "at": "src/application/transport/sdma/anvil.cpp::anvil::createQueue",
+         "title": "分配环并请 KFD 建队列"
+        },
+        {
+         "at": "src/application/transport/sdma/anvil.cpp::anvil::SdmaQueue::initDeviceHandle",
+         "title": "生成设备句柄"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::put",
+     "title": "kernel 里提交一次拷贝",
+     "children": [
+      {
+       "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::SdmaQueueDeviceHandle",
+       "title": "kernel 侧的队列句柄"
+      },
+      {
+       "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::SdmaQueueDeviceHandle::ReserveQueueSpace",
+       "title": "无锁预留",
+       "children": [
+        {
+         "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::SdmaQueueDeviceHandle::CanWriteUpto",
+         "title": "会不会追上引擎"
+        }
+       ]
+      },
+      {
+       "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::SdmaQueueDeviceHandle::placePacket",
+       "title": "逐 dword 写包"
+      },
+      {
+       "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::SdmaQueueDeviceHandle::submitPacket",
+       "title": "按预留顺序发布"
+      },
+      {
+       "at": "include/mori/core/transport/sdma/sdma_pkt_struct.h::SDMA_PKT_COPY_LINEAR",
+       "title": "包格式与操作码",
+       "children": [
+        {
+         "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::CreateCopyPacket",
+         "title": "填一个 COPY_LINEAR"
+        },
+        {
+         "at": "include/mori/core/transport/sdma/sdma_pkt_struct.h::SDMA_PKT_ATOMIC",
+         "title": "引擎做的原子操作"
+        },
+        {
+         "at": "include/mori/core/transport/sdma/sdma_pkt_struct.h::SDMA_PKT_POLL_REGMEM",
+         "title": "让队列等一个条件"
+        },
+        {
+         "at": "include/mori/core/transport/sdma/sdma_pkt_struct.h::SDMA_PKT_FENCE",
+         "title": "执行到时写一个值"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::putWithSignal",
+     "title": "拷贝与完成通知",
+     "children": [
+      {
+       "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::CreateAtomicIncPacket",
+       "title": "计数加 1 的包"
+      },
+      {
+       "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::waitForSignal",
+       "title": "系统域自旋"
+      },
+      {
+       "at": "include/mori/core/transport/sdma/anvil_device.hpp::anvil::waitOnMem",
+       "title": "在队列里等一个内存条件"
+      }
+     ]
+    },
+    {
+     "at": "include/mori/core/transport/sdma/device_primitives.hpp::mori::core::SdmaPutWarp",
+     "title": "一个 wave 把传输拆到多条队列",
+     "children": [
+      {
+       "at": "include/mori/core/transport/sdma/device_primitives.hpp::mori::core::SdmaPutThread",
+       "title": "单线程、指定队列"
+      },
+      {
+       "at": "include/mori/core/transport/sdma/device_primitives.hpp::mori::core::SdmaQueitWarp",
+       "title": "等一个对端的全部队列"
+      }
+     ]
+    },
+    {
+     "at": "include/mori/shmem/shmem_sdma_kernels.hpp::mori::shmem::ShmemPutMemNbiWarpKernel",
+     "name": "shmem 的 SDMA 传输",
+     "title": "哪些接口真的用了 SDMA",
+     "children": [
+      {
+       "at": "include/mori/shmem/shmem_sdma_kernels.hpp::mori::shmem::ShmemPutMemNbiThreadKernel",
+       "title": "单线程 put"
+      },
+      {
+       "at": "include/mori/shmem/shmem_sdma_kernels.hpp::mori::shmem::ShmemQuietThreadKernel#4",
+       "name": "ShmemQuietThreadKernel(pe, dest)",
+       "title": "真正的 quiet"
+      }
+     ]
+    },
+    {
+     "at": "include/mori/collective/all2all/oneshot_all2all_sdma_kernel.hpp::mori::collective::OneShotAll2allSdmaKernel_body",
+     "name": "OneShotAll2allSdmaKernel",
+     "title": "一次性 all-to-all"
+    },
+    {
+     "at": "python/mori/cco/device/flydsl/handles.py::Sdma",
+     "name": "FlyDSL 侧",
+     "title": "mori.cco 的 SDMA 接口",
+     "children": [
+      {
+       "at": "examples/cco/python/07_flydsl_sdma/main.py::main",
+       "name": "例 07",
+       "title": "主机四步 + 两个 kernel 的 SDMA all-reduce",
+       "children": [
+        {
+         "at": "examples/cco/python/07_flydsl_sdma/main.py::_make_scatter_kernel.scatter_kernel",
+         "title": "线程 0 逐对端 put，再逐对端 quiet"
+        },
+        {
+         "at": "examples/cco/python/07_flydsl_sdma/main.py::_make_reduce_kernel.reduce_kernel",
+         "title": "只读本地窗口"
+        }
+       ]
+      },
+      {
+       "at": "python/mori/cco/device/flydsl/handles.py::DevComm.sdma",
+       "name": "DevComm.sdma()",
+       "title": "kernel 里的句柄",
+       "children": [
+        {
+         "at": "python/mori/cco/device/flydsl/handles.py::CachedWindow",
+         "title": "窗口几何只读一次"
+        }
+       ]
+      },
+      {
+       "at": "python/mori/cco/device/flydsl/handles.py::Sdma.put",
+       "name": "put / get",
+       "title": "窗口 + 偏移，关键字即模板实参",
+       "children": [
+        {
+         "at": "python/mori/cco/device/flydsl/handles.py::Sdma._ptr",
+         "title": "关键字折成 flags，按 coop 选符号"
+        },
+        {
+         "at": "python/mori/cco/device/flydsl/handles.py::Sdma.put2d",
+         "name": "put2d / get2d",
+         "title": "一个矩形一个包"
+        }
+       ]
+      },
+      {
+       "at": "python/mori/cco/device/flydsl/handles.py::Sdma.quiet",
+       "name": "完成",
+       "title": "quiet、wait_signal 与累计计数",
+       "children": [
+        {
+         "at": "python/mori/cco/device/flydsl/handles.py::Sdma.commit",
+         "title": "aggregate 之后敲一次门铃"
+        },
+        {
+         "at": "python/mori/cco/device/flydsl/handles.py::Sdma.wait_signal",
+         "name": "wait_signal / signal_slot",
+         "title": "轮询自己的信号槽"
+        }
+       ]
+      },
+      {
+       "at": "python/mori/cco/device/flydsl/handles.py::Sdma.post_wait_mem",
+       "name": "引擎侧等待",
+       "title": "post_wait_mem / post_wait_signal / post_wait_mem_put_ptr"
+      },
+      {
+       "at": "python/mori/cco/device/flydsl/handles.py::Sdma.put_broadcast",
+       "title": "一次读源，写两个目的"
+      },
+      {
+       "at": "python/mori/cco/device/ops.py::sdma_flags",
+       "name": "从关键字到 extern \"C\"",
+       "title": "符号、flags 与 bitcode",
+       "children": [
+        {
+         "at": "python/mori/cco/device/ops.py::_add",
+         "name": "CCO_DEVICE_FUNCTIONS",
+         "title": "一张表定 ABI"
+        },
+        {
+         "at": "python/mori/cco/device/flydsl/_internal.py::_LazyExtern",
+         "title": "第一次调用时链接 bitcode"
+        },
+        {
+         "at": "python/mori/cco/device/flydsl/_internal.py::cco_struct",
+         "title": "带方法的 FlyDSL 结构"
+        },
+        {
+         "at": "src/cco/device/cco_device_wrapper.cpp::SdmaWithFlags",
+         "title": "运行期 flags → 模板实参"
+        }
+       ]
+      },
+      {
+       "at": "python/mori/ops/sdma_allgather/op.py::SdmaAllGatherOp",
+       "name": "实战",
+       "title": "SdmaAllGatherOp（start / wait 分离的 all-gather）",
+       "children": [
+        {
+         "at": "python/mori/ops/sdma_allgather/op.py::SdmaAllGatherOp._create_dev_comm",
+         "title": "只要 SDMA，queue + 1 条"
+        },
+        {
+         "at": "python/mori/ops/sdma_allgather/op.py::SdmaAllGatherOp._load_kernels",
+         "title": "特化编译与空跑"
+        },
+        {
+         "at": "python/mori/ops/sdma_allgather/kernels.py::build_kernels.start_kernel",
+         "title": "就绪握手，直接 put 或让引擎等"
+        },
+        {
+         "at": "python/mori/ops/sdma_allgather/kernels.py::build_kernels.wait_kernel",
+         "title": "有界等信号，超时放行并 quiet_queue"
+        }
+       ]
+      },
+      {
+       "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdma",
+       "title": "cco 自己的设备实现（anvil 的分叉）",
+       "children": [
+        {
+         "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaContext",
+         "title": "队列句柄与信号池从哪来"
+        },
+        {
+         "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdma::putPtr",
+         "title": "检查模板实参，进入分块",
+         "children": [
+          {
+           "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaDispatchChunked",
+           "title": "超过 1 GiB 切块"
+          },
+          {
+           "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaDispatchPut",
+           "title": "信号槽、队列键与 coop"
+          },
+          {
+           "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaPutThread",
+           "title": "线程级 put 的三条路径",
+           "children": [
+            {
+             "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaUnitAt",
+             "name": "32 B 单元",
+             "title": "一个单元一个包"
+            },
+            {
+             "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaQueueDeviceHandle::ReserveSlot",
+             "title": "一次 fetch_add"
+            },
+            {
+             "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaQueueDeviceHandle::submitPacket",
+             "title": "按链发布"
+            },
+            {
+             "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaPutGrouped",
+             "title": "同队列的 lane 一组一次"
+            },
+            {
+             "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaPublishInChainOrder",
+             "title": "各一条队列时分批发布"
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaRingQueueDbr",
+         "title": "commit 用 RINGING 位抢门铃"
+        },
+        {
+         "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaDrainQueue",
+         "title": "quiet 等 rptr ≥ C",
+         "children": [
+          {
+           "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaKickQueue",
+           "title": "补敲丢失的门铃"
+          }
+         ]
+        },
+        {
+         "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdma::waitSignal",
+         "name": "waitSignal / signalSlot",
+         "title": "自己的信号池"
+        },
+        {
+         "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaPut2DThread",
+         "title": "槽对齐的矩形包"
+        },
+        {
+         "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaWaitPutThread",
+         "title": "等待 + 拷贝一次预留"
+        },
+        {
+         "at": "include/mori/cco/cco.hpp::mori::cco::ccoSdmaDispatchBroadcast",
+         "title": "两单元的广播包"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "at": "examples/sdma/sdma_latency_kernel.cpp::multiQueueSDMATransfer",
+     "name": "测量",
+     "title": "一次 SDMA 拷贝的各段耗时",
+     "children": [
+      {
+       "at": "examples/sdma/sdma_bw_kernel.cpp::multiQueueSDMATransferQueueMapWG",
+       "title": "多生产者带宽"
+      },
+      {
+       "at": "examples/sdma/sdma_odd_engine.cpp::main",
+       "name": "sdma_odd_engine",
+       "title": "kernel 敲门铃是否有效",
+       "children": [
+        {
+         "at": "examples/sdma/sdma_odd_engine.cpp::PostCopy",
+         "title": "设备侧提交 COPY + FENCE"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

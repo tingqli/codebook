@@ -1,0 +1,787 @@
+{
+ "mod_doc": "CuTe DSL 写的 one-shot kernel：拉取式与 TP2 推送式的普通 AllReduce、带 RMSNorm 的融合版，以及 launcher 的编译缓存与“已准备”登记。",
+ "func_docs": {
+  "_PackedMath": {
+   "summary": "按数据类型把 16 B pack 拆成 FP32 通道累加、再舍入打包回去的公共数学基类，_OneshotLaunch 与 _FusedOneshotLaunch 都继承它。一个 pack = 4 个 FP32 或 8 个 FP16/BF16；所有归约都在 FP32 寄存器里做，只在写出时用 round-to-nearest 转回原类型。",
+   "params": {
+    "dtype_name": [
+     "str",
+     "数据类型名：float32 / float16 / bfloat16"
+    ]
+   },
+   "ret": "—"
+  },
+  "_PackedMath.__init__": {
+   "summary": "校验 dtype 并记下每个 pack 的元素数（FP32 为 4，FP16/BF16 为 8）；不支持的类型立即抛 ValueError。这些是 Python 端的编译期常量，决定 kernel 生成哪条转换路径。",
+   "params": {
+    "dtype_name": "数据类型名，必须是 _DTYPE_PACK_ELEMS 的键"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_PackedMath._accumulate_words": {
+   "summary": "把一个 pack 的 4 个 32 位字解释为 4 个 FP32，或解包成 8 个 FP32（FP16/BF16 转 FP32 是精确的），写入或累加到寄存器累加器。所有归约（本地、远端、残差、权重）共用这一最内层；initialize 为真时直接赋值，省掉清零。",
+   "params": {
+    "word0": "pack 的第 0 个 32 位字",
+    "word1": "pack 的第 1 个 32 位字",
+    "word2": "pack 的第 2 个 32 位字",
+    "word3": "pack 的第 3 个 32 位字",
+    "initialize": "编译期常量：真 = 覆盖累加器，假 = 累加"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_PackedMath._load_accumulate": {
+   "summary": "从 address 用一次 16 B 向量读（ld_global_v4_u32）取一个 pack 并累加进累加器。address 可以是本地缓冲，也可以是对端经 IPC 映射的 eager 槽；后者落在对端 BAR1 窗口内，就是一次跨 PCIe 的 non-posted 读，pull 路径每个 pack 要发 world_size-1 次。",
+   "params": {
+    "address": "16 B 对齐的全局地址（本地显存或对端 BAR1 映射）",
+    "initialize": "真 = 第一份数据直接赋值"
+   },
+   "ret": "None"
+  },
+  "_PackedMath._store_accumulator": {
+   "summary": "把 FP32 累加器用 round-to-nearest 转回 FP16/BF16、两两打成 4 个字，用一次 16 B 向量写存到 address；FP32 类型直接写 4 个浮点。all-reduce 输出、residual_out 和 RMSNorm 输出都经过这里，FP32 累加的结果只在这里舍入一次。",
+   "params": {
+    "address": "16 B 对齐的目标地址（本地输出）"
+   },
+   "ret": "None"
+  },
+  "_PackedMath._copy_pack": {
+   "summary": "16 B 原样拷贝：一次向量读、一次向量写，不做数值转换。pull 与 stage_pull 用它把本端输入拷进本端 eager 槽，两端都在本地显存。",
+   "params": {
+    "source": "源地址（本端输入中的 pack）",
+    "destination": "目标地址（本端 eager 槽中的同一 pack 位置）"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_PackedMath._warp_reduce_down": {
+   "summary": "warp 内按 16/8/4/2/1 的 shuffle-down 树求和，只有 lane 0 拿到完整的和；用于 RMSNorm 的平方和以及跨 CTA 部分和的归约。",
+   "params": {
+    "value": "本线程的部分值"
+   },
+   "ret": "Float32：lane 0 上是整个 warp 的和，其他 lane 是不完整的部分和",
+   "helper": true
+  },
+  "_OneshotLaunch": {
+   "summary": "普通（不带 norm）one-shot all-reduce 的 CuTe kernel 定义。dtype、world_size、rank、是否暂存、是否设备端选槽、slot_bias、transport、线程数都是编译期常量，每种组合编译一个特化。transport=pull 是 TP4 默认路径（暂存 → 屏障 → 远端读求和）；tp2_remote_push 与其 stream 变体是 TP2 的 LL 式推送，只在 CUDA graph 通道中使用。",
+   "params": {
+    "dtype_name": [
+     "str",
+     "数据类型名"
+    ],
+    "world_size": [
+     "int",
+     "TP 组大小"
+    ],
+    "rank": [
+     "int",
+     "本端 rank"
+    ],
+    "stage_input": [
+     "bool",
+     "是否有 eager 暂存缓冲（真 = 先把输入拷进本端 eager 槽；假 = 直接读各 rank 已注册的输入）"
+    ],
+    "device_slot_selection": [
+     "bool",
+     "是否由设备端 epoch 选择双缓冲槽（graph 通道）"
+    ],
+    "slot_bias": [
+     "int",
+     "首次捕获时冻结的槽相位，只取最低位"
+    ],
+    "transport": [
+     "str",
+     "pull / tp2_remote_push / tp2_remote_push_stream"
+    ],
+    "threads": [
+     "int",
+     "每个 CTA 的线程数"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "_OneshotLaunch.__init__": {
+   "summary": "校验 transport 并保存编译期配置。TP2 推送要求两卡、有 eager 暂存、设备端选槽（即 graph 通道）且为 FP16/BF16，否则抛 ValueError。slot_bias 只保留最低位；PDL 只在 pull 且环境变量 B12X_PCIE_ONESHOT_PDL 打开时启用。",
+   "params": {
+    "stage_input": "是否使用 eager 暂存缓冲",
+    "slot_bias": "槽相位（0/1）"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_OneshotLaunch.__call__": {
+   "summary": "@cute.jit 主机端入口：把参数原样交给 kernel，以 grid=(grid_x,1,1)、block=threads、cluster 1 在给定 stream 上启动。各 rank 必须用相同的 grid 与线程数，因为屏障按 CTA 号两两配对。",
+   "params": {
+    "peer_ptrs": "设备端 uint64 指针表（16 项）：各 rank 的 eager 槽或已注册输入地址；设备端选槽时为两张相邻的表",
+    "signal_ptrs": "设备端 uint64 指针表：各 rank 信号区地址",
+    "size_packs": "数据量，以 16 B pack 计",
+    "plain_region_packs": "TP2 推送：eager 槽中常规暂存区的 pack 数，LL 行区从其后开始",
+    "plain_capacity_packs": "TP2 推送：LL 区可容纳的 pack 数（最后一代清零的范围）",
+    "plain_local_slot0": "TP2 推送：本端 eager 槽 0 地址",
+    "plain_peer_slot0": "TP2 推送：对端 eager 槽 0 在本端的映射地址",
+    "plain_local_slot1": "TP2 推送：本端 eager 槽 1 地址",
+    "plain_peer_slot1": "TP2 推送：对端 eager 槽 1 的映射地址",
+    "stream": "启动所在的 CUDA stream"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_OneshotLaunch._multi_gpu_barrier": {
+   "summary": "跨 GPU 屏障，每个 CTA 各做一份：已暂存时先 sync_threads 让本 CTA 的暂存写都完成；线程 tidx（tidx < world_size）负责与 rank tidx 配对，算出本端计数器、对端信号区中本 rank 的标志、本端信号区中对端的标志三个地址后调用 pcie_arrive_and_wait；最后再 sync_threads，整个 CTA 才去读对端数据。",
+   "ret": "None"
+  },
+  "_OneshotLaunch.kernel": {
+   "summary": "plain all-reduce 的设备端主体。pull：每线程以 grid 跨步处理 pack，先把输入拷进本端 eager 槽，过跨 GPU 屏障，再从每个 rank（从自己开始轮转）的槽读同一个 16 B pack，FP32 求和后写本地输出；设备端选槽时由 epoch 选表、结束时推进 epoch。TP2 推送：每个 pack 作为两条带代号的 LL 行写进对端，再轮询本地收到的行，代号全对即与本地输入相加；最后一代先排空再清零。",
+   "params": {
+    "plain_region_packs": "LL 行区在 eager 槽内的起始 pack 偏移",
+    "plain_capacity_packs": "LL 区容量（pack）",
+    "plain_peer_slot0": "对端 eager 槽 0（映射地址）",
+    "plain_peer_slot1": "对端 eager 槽 1（映射地址）"
+   },
+   "ret": "None"
+  },
+  "_FusedOneshotLaunch": {
+   "summary": "all-reduce + 残差相加 + RMSNorm 的融合 kernel 定义：写出 residual_out = Σinput + residual 与 out = RMSNorm(residual_out) × weight。一行 hidden 由一个或多个 CTA 处理（多 CTA 时用信号区中的每行到达计数和代号汇总平方和）；数据搬运有 registered / stage_pull / stage_push / stage_remote_push / stage_tp8_owner 五种模式。",
+   "params": {
+    "dtype_name": [
+     "str",
+     "数据类型名"
+    ],
+    "world_size": [
+     "int",
+     "TP 组大小"
+    ],
+    "rank": [
+     "int",
+     "本端 rank"
+    ],
+    "mode": [
+     "str",
+     "搬运模式"
+    ],
+    "single_cta": [
+     "bool",
+     "每行只用一个 CTA"
+    ],
+    "register_normalize": [
+     "bool",
+     "每线程至多 3 个 pack，归约结果留在寄存器里直接归一化"
+    ],
+    "device_slot_selection": [
+     "bool",
+     "是否设备端选槽"
+    ],
+    "slot_bias": [
+     "int",
+     "槽相位"
+    ],
+    "threads": [
+     "int",
+     "每个 CTA 的线程数"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "_FusedOneshotLaunch.__init__": {
+   "summary": "校验模式及其约束（remote push 只支持 TP2/TP4；tp8_owner 只支持 TP8 且为 FP16/BF16）并保存编译期配置。tp8_owner 的屏障使用 rank+8 的列（_barrier_rank_offset），与 C1 走的普通暂存协议分开计数。",
+   "params": {
+    "mode": "registered / stage_pull / stage_push / stage_remote_push / stage_tp8_owner",
+    "single_cta": "每行一个 CTA，省去跨 CTA 汇总",
+    "slot_bias": "槽相位，只取最低位"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_FusedOneshotLaunch.__call__": {
+   "summary": "@cute.jit 主机端入口：把参数交给融合 kernel，以 grid=(grid_x,1,1)、block=threads 在给定 stream 上启动。grid_x 等于 rows × ctas_per_row。",
+   "params": {
+    "input_ptr": "本端 all-reduce 输入 [rows, hidden]",
+    "residual_ptr": "残差输入 [rows, hidden]",
+    "weight_ptr": "RMSNorm 权重 [hidden]",
+    "output_ptr": "归一化输出 [rows, hidden]",
+    "residual_output_ptr": "新残差输出 [rows, hidden]",
+    "hidden_packs": "每行 pack 数 = hidden / pack_elems",
+    "rows": "行数（token 数）",
+    "ctas_per_row": "每行的 CTA 数",
+    "shard_packs": "eager 槽中每个分片的 pack 数",
+    "epsilon": "RMSNorm 的 eps",
+    "grid_x": "CTA 总数",
+    "stream": "启动所在的 CUDA stream"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_FusedOneshotLaunch._pair_arrive_and_wait": {
+   "summary": "调用线程与 peer_rank 做一次两两屏障：列号取 peer_rank + _barrier_rank_offset，地址算法与 _OneshotLaunch._multi_gpu_barrier 相同（本端计数器、对端槽中本 rank 的列、本端槽中对端的列）。融合 kernel 的全体屏障、岛内屏障、owner 配对屏障都由它组合而成。",
+   "params": {
+    "peer_rank": "配对的对端 rank"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_FusedOneshotLaunch._multi_gpu_barrier": {
+   "summary": "融合 kernel 的全体屏障：非 registered 模式先 sync_threads（本 CTA 的暂存写完成），线程 tidx < world_size 与 rank tidx 配对，最后 sync_threads。registered 模式没有核内暂存写，所以省掉前一次同步。",
+   "ret": "None",
+   "helper": true
+  },
+  "_FusedOneshotLaunch._tp8_island_barrier": {
+   "summary": "TP8 owner 模式中 4 卡岛内的屏障：rank 0-3 与 rank 4-7 各为一岛，线程 0-3 各与岛内一个 rank 配对（跳过自己）。用在第一阶段暂存之后和第三阶段发布最终结果之后。",
+   "ret": "None",
+   "helper": true
+  },
+  "_FusedOneshotLaunch._tp8_owner_pair_barrier": {
+   "summary": "两个岛中负责同一块的 owner（rank 与 rank^4）之间的配对屏障，只由线程 0 执行，位于发布 FP32 局部和之后、读取对方局部和之前。它必须双向，使两个 owner 至多相差一次调用；配合 eager 槽在调用间交替，这一相差落在不同存储上。",
+   "ret": "None",
+   "helper": true
+  },
+  "_FusedOneshotLaunch._stage_pack": {
+   "summary": "融合 kernel 第一阶段，按模式暂存一个 pack：stage_pull 拷进本端槽（本地）；stage_push / stage_remote_push 写进每个对端槽中属于本 rank 的分片（跨 PCIe 的 posted 写，之后归约只读本地）；stage_tp8_owner 只写给负责该块的岛内 owner。registered 模式什么也不做。",
+   "params": {
+    "peer_ptrs": "本次选中的 eager 槽指针表",
+    "index": "全局 pack 下标 = 行偏移 + 列",
+    "total_packs": "rows × hidden_packs，TP8 按它分 4 块"
+   },
+   "ret": "None"
+  },
+  "_FusedOneshotLaunch._tp8_publish_local_partial": {
+   "summary": "TP8 第二阶段：若本 rank 是该 pack 所在块的 owner，就把岛内 4 个 rank 暂存来的贡献按 FP32 相加，得到 8 个 FP32 = 32 B 的局部和，拆成两个 16 B 半块（放在分片 rank 与 rank^1）写进自己和另一岛 owner（rank^4）的槽。非 owner 直接返回。",
+   "params": {
+    "peer_ptrs": "eager 槽指针表",
+    "total_packs": "总 pack 数（分块用）"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_FusedOneshotLaunch._tp8_publish_final": {
+   "summary": "TP8 第三阶段：owner 把自己的局部和与另一岛 owner 送来的局部和按 FP32 相加得到全局和，再写进本岛 4 个 rank 的槽（分片 owner 与 owner^1），之后各 rank 只需本地读取最终 FP32。非 owner 直接返回。",
+   "params": {
+    "peer_ptrs": "eager 槽指针表"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_FusedOneshotLaunch._reduce_pack": {
+   "summary": "第二阶段取数求和，结果为 FP32 的 Σinput + residual：tp8_owner 从本地槽直接取 owner 发布的 FP32 全局和；stage_remote_push / stage_push 用本端输入加本地槽里其他 rank 的分片（全是本地读，二者只差求和次序）；stage_pull / registered 从各 rank 的槽轮转远端读取。最后都加上本端 residual。",
+   "params": {
+    "residual_base": "本端 residual 基址",
+    "accumulator": "输出：FP32 寄存器 [pack_elems]"
+   },
+   "ret": "None"
+  },
+  "_FusedOneshotLaunch._block_reduce": {
+   "summary": "CTA 内求和：每个 warp 先 shuffle 归约，lane 0 写共享内存 warp_sums，同步后 warp 0 再归约一次。只有线程 0 拿到完整结果，后续也只由线程 0 使用。",
+   "params": {
+    "value": "本线程的平方和",
+    "warp_sums": "共享内存 FP32 [32]，每个 warp 一项"
+   },
+   "ret": "Float32：线程 0 上为整个 CTA 的和"
+  },
+  "_FusedOneshotLaunch.kernel": {
+   "summary": "融合 kernel 主体：由 bidx 求出行与行内 CTA；暂存 → 屏障（TP8 为三段）→ 每个 pack 求 Σinput + residual、写 residual_out 并累加平方和 → CTA 内归约；一行多 CTA 时经信号区里的每行部分和、到达计数和代号汇总 → 1/RMS → 乘 weight 写 out。register_normalize 时 FP32 和留在寄存器里直接归一化，否则从 residual_out 重新读回。",
+   "params": {
+    "residual_ptr": "残差输入",
+    "weight_ptr": "RMSNorm 权重",
+    "output_ptr": "归一化输出",
+    "residual_output_ptr": "新残差输出",
+    "epsilon": "RMSNorm 的 eps"
+   },
+   "ret": "None"
+  },
+  "_dummy": {
+   "summary": "构造一个数值为 16、带指定对齐假设的假全局指针，只在编译时描述参数类型，从不解引用。",
+   "params": {
+    "dtype": [
+     "cutlass 数值类型",
+     "指针元素类型"
+    ],
+    "alignment": "假定的对齐字节数"
+   },
+   "ret": "cute.Pointer：仅供编译的占位指针",
+   "helper": true
+  },
+  "_oneshot_process_key": {
+   "summary": "把 plain launcher 的配置归一化成进程内键（类型统一；未启用设备端选槽时 slot_bias 记为 0），供已准备集合登记与查询。",
+   "ret": "tuple：进程内准备键",
+   "helper": true
+  },
+  "is_oneshot_launcher_prepared": {
+   "summary": "查询该配置的 plain launcher 是否已在本进程编译并加载。pcie_oneshot.py 在 CUDA graph 捕获期间先查它，没准备过就报错（cold capture not allowed），让调用方在捕获前先 prepare。",
+   "ret": "bool：已准备为 True",
+   "helper": true
+  },
+  "get_oneshot_launcher": {
+   "summary": "按配置构造 _OneshotLaunch，用 b12x_compile 编译（编译缓存键含 pdl 标志，spec 为 comm.pcie.oneshot 版本 5），返回一个接收整数地址的 run 闭包，并把进程键加入已准备集合。functools.cache 保证同一配置只编译一次；若运行时已冻结 kernel 解析，raise_if_kernel_resolution_frozen 抛错而不是现场编译。",
+   "params": {
+    "device_index": "CUDA 设备号（只进缓存键和准备键）"
+   },
+   "ret": "Callable：run 闭包（附带编译产物信息）"
+  },
+  "get_oneshot_launcher.run": {
+   "summary": "每次调用的薄包装：把各地址包成带对齐假设的 CuTe 指针（指针表 8 B、数据 16 B），连同标量和当前 CUDA stream 交给已编译 kernel。没有任何主机端同步，可以直接被 CUDA graph 捕获。",
+   "params": {
+    "peer_table_address": "设备端 uint64 指针表地址（eager 表或已注册表）",
+    "input_address": "本端输入地址",
+    "output_address": "本端输出地址",
+    "plain_region_packs": "TP2 推送 LL 区起点",
+    "plain_capacity_packs": "TP2 推送 LL 区容量",
+    "plain_peer_slot0": "对端 eager 槽 0 映射地址",
+    "plain_peer_slot1": "对端 eager 槽 1 映射地址"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_fused_oneshot_process_key": {
+   "summary": "把融合 launcher 的配置归一化成进程内键（未启用设备端选槽时 slot_bias 记为 0），供已准备集合登记与查询。",
+   "ret": "tuple：进程内准备键",
+   "helper": true
+  },
+  "is_fused_oneshot_launcher_prepared": {
+   "summary": "查询该配置的融合 launcher 是否已在本进程编译并加载；捕获期间未准备的特化会被 pcie_oneshot.py 拒绝。",
+   "ret": "bool：已准备为 True",
+   "helper": true
+  },
+  "get_fused_oneshot_launcher": {
+   "summary": "按配置构造 _FusedOneshotLaunch 并编译（spec 为 comm.pcie.oneshot_fused_rmsnorm 版本 1），返回 run 闭包并登记已准备键；同样受 functools.cache 与冻结检查保护。",
+   "ret": "Callable：run 闭包（附带编译产物信息）",
+   "helper": true
+  },
+  "get_fused_oneshot_launcher.run": {
+   "summary": "融合 kernel 每次调用的薄包装：地址包成 CuTe 指针（表 8 B 对齐、数据 16 B 对齐），连同 hidden_packs、rows、ctas_per_row、shard_packs、epsilon 和当前 stream 交给已编译 kernel。",
+   "params": {
+    "peer_table_address": "eager 或已注册指针表地址",
+    "input_address": "输入地址",
+    "residual_address": "残差输入地址",
+    "weight_address": "RMSNorm 权重地址",
+    "output_address": "归一化输出地址",
+    "residual_output_address": "新残差输出地址",
+    "epsilon": "RMSNorm 的 eps",
+    "grid_x": "CTA 总数"
+   },
+   "ret": "None",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 58,
+   "needle": "_FLAG_STRIDE = 32",
+   "title": "每标志 128 B",
+   "body": "32 个 u32 = 128 B：每个对端的标志独占一条行，不同对端的 posted 写落在不同行，轮询方也不和别的标志共享行。"
+  },
+  {
+   "line": 59,
+   "needle": "_SELF_COUNTER_BYTES = _MAX_BLOCKS",
+   "title": "本端计数器",
+   "body": "36 × 16 个 u32 = 2,304 B，每个（CTA, 对端）一个，只由负责该对端的线程用普通读写维护，记录已过的屏障次数。"
+  },
+  {
+   "line": 61,
+   "needle": "_PEER_COUNTER_BYTES = 2",
+   "title": "两个奇偶槽",
+   "body": "对端标志区有两份（各 73,728 B），按计数器奇偶交替使用，连续两次屏障不会写同一个槽。"
+  },
+  {
+   "line": 65,
+   "needle": "_GRAPH_EPOCH_OFFSET = ",
+   "title": "借用空闲字",
+   "body": "第一个标志记录（CTA 0、列 0、槽 0）只用第 0 字；第 1-4 字放两组 epoch 与到达计数，不增加信号区大小。"
+  },
+  {
+   "line": 69,
+   "needle": "_PLAIN_GRAPH_LAST_EPOCH = 0xFFFFFFFD",
+   "title": "最后一代",
+   "body": "TP2 推送的标签 = epoch + 2，最大到 0xFFFFFFFF，不会绕回保留的 0 和 1；它是奇数，绕回 0 后选槽的奇偶交替不断。"
+  },
+  {
+   "line": 71,
+   "needle": "_RMS_GEN_OFFSET = 150_016",
+   "title": "RMSNorm 区",
+   "body": "每行到达计数（149,760 起）、每行代号（150,016 起）、每 CTA 部分和（150,272 起）各 36 个 4 B 字，末端 150,416 B，在信号区 150,528 B 之内。"
+  },
+  {
+   "line": 75,
+   "needle": "_DTYPE_PACK_ELEMS = {",
+   "title": "一个 pack",
+   "body": "16 B 向量 = 4 个 FP32 或 8 个 FP16/BF16；所有地址都是 pack 下标乘 16，要求张量 16 B 对齐。"
+  },
+  {
+   "line": 256,
+   "needle": "if tidx < Int32(self._world_size):",
+   "title": "一线程一对端",
+   "body": "线程 tidx 负责与 rank tidx 的两两屏障；tidx 等于本 rank 时写的和等的是同一个本地槽，立即通过。"
+  },
+  {
+   "line": 319,
+   "needle": "slot = (generation + Uint32(self._slot_bias)) % Uint32(2)",
+   "title": "设备端选槽",
+   "body": "graph 重放时主机代码不运行，只能由本端 epoch 奇偶加上首次捕获时冻结的 slot_bias 在设备上选双缓冲槽。"
+  },
+  {
+   "line": 321,
+   "needle": "peer_ptrs = peer_ptrs + Int64(slot)",
+   "title": "相邻两张表",
+   "body": "rank_data 中两张 16 项指针表紧挨着，选槽 1 只需把表指针后移 16 项（128 B）。"
+  },
+  {
+   "line": 327,
+   "needle": "plain_graph_epoch_arrive(",
+   "title": "开工即到达",
+   "body": "推送路径在干活之前就推进 epoch：上一行的 sync_threads 已保证本 CTA 全部线程读过本次 epoch，最后到达的 CTA 推进，下一个 kernel 才看到新值。"
+  },
+  {
+   "line": 348,
+   "needle": "griddepcontrol_launch_dependents",
+   "title": "提前放行",
+   "body": "PDL 打开时，过屏障后即允许下游 kernel 启动；下游在核内等本 grid 完成才读输出，所以只隐藏启动延迟。默认关闭。"
+  },
+  {
+   "line": 355,
+   "needle": "peer_rank = (self._rank + peer_index) % self._world_size",
+   "title": "轮转起点",
+   "body": "第 i 步读 rank + i：先读自己（本地），再依次读不同对端，同一时刻各 rank 不会挤向同一块 GPU；代价是各 rank 求和次序不同。"
+  },
+  {
+   "line": 359,
+   "needle": "peer_base + Int64(index) * Int64(16),",
+   "title": "远端 16 B 读",
+   "body": "对端槽地址落在对端 BAR1 窗口内，这次向量读就是 PCIe non-posted 读（MRd 等 CplD 返回）；每个 pack 要读 world_size-1 次远端。"
+  },
+  {
+   "line": 387,
+   "needle": "expected_generation = generation + Uint32(2)",
+   "title": "线上标签",
+   "body": "0 是清零后内存的内容，0 和 1 都保留；同一槽隔一次调用才复用，那时标签已变，旧行必然被拒。"
+  },
+  {
+   "line": 400,
+   "needle": "line_base = peer_write_base",
+   "title": "LL 行地址",
+   "body": "一个 16 B pack 对应 32 B：两条 16 B 行，所以下标乘 32；目标在对端显存。"
+  },
+  {
+   "line": 436,
+   "needle": "line0 = ld_relaxed_sys_global_v4_u32(line_address)",
+   "title": "轮询本地",
+   "body": "接收方只读自己显存里的行（本地读，不过 PCIe），4 个代号字都等于期望值才算到齐，就绪信号跟数据一起到。"
+  },
+  {
+   "line": 453,
+   "needle": "peer_words = (line0[0]",
+   "title": "取出数据",
+   "body": "偶数字是 payload，奇数字是代号；随后与本地输入直接做 BF16/FP16 打包相加，两数相加可交换，两个 rank 结果位级一致。"
+  },
+  {
+   "line": 473,
+   "needle": "if generation == Uint32(_PLAIN_GRAPH_LAST_EPOCH):",
+   "title": "绕回前清场",
+   "body": "两次屏障夹着清零：先确认对端同号 CTA 已读完，再清掉本端两个槽整个 LL 区，最后确认清零对系统可见后对端才能发下一代。"
+  },
+  {
+   "line": 533,
+   "needle": "self._barrier_rank_offset = 8",
+   "title": "错开屏障列",
+   "body": "tp8_owner 的屏障用列 8-15，与 C1 走的普通暂存协议（列 0-7）各自计数；同一 graph 通道交替两种形状时互不干扰。"
+  },
+  {
+   "line": 669,
+   "needle": "destination_rank = (self._rank + peer_index) % self._world_size",
+   "title": "推送暂存",
+   "body": "把本端 pack 写进每个对端槽中属于本 rank 的分片：普通 st.global，但地址在对端 BAR1，是 posted 写；可见性由随后屏障里的 fence.sc.sys 保证。"
+  },
+  {
+   "line": 738,
+   "needle": "(Int64(self._rank ^ 1) * shard_packs + index)",
+   "title": "借邻居分片",
+   "body": "8 个 FP32 局部和有 32 B，放不进一个 16 B 槽位，高半块借用分片 rank^1 的同一位置；该位置在 owner 读完贡献后才被覆盖。"
+  },
+  {
+   "line": 956,
+   "needle": "row_generation = ld_relaxed_gpu_u32(",
+   "title": "先读旧代号",
+   "body": "在本 CTA 到达之前读本行代号，保证读到的一定是推进前的值；若到达后才读，可能错过推进而永远自旋。"
+  },
+  {
+   "line": 1074,
+   "needle": "prior = atomic_add_global_u32(arrive_address",
+   "title": "行内到达",
+   "body": "部分和已写好并经 fence.sc.gpu 排序后才计数；旧值等于 ctas_per_row - 1 的 CTA 是最后到达者，负责复位与推进代号。"
+  },
+  {
+   "line": 1262,
+   "needle": "raise_if_kernel_resolution_frozen(",
+   "title": "冻结时拒编",
+   "body": "若进程已冻结 kernel 解析（不允许再编译或加载新特化），这里抛错而不是在热路径上现场编译。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    56,
+    75
+   ],
+   "title": "信号区布局",
+   "html": "<p>每个 rank 有一块经 IPC 共享的信号区（pcie_oneshot.py 中 _SIGNAL_BYTES = 150,528 B）。偏移 <b>0-2,303</b>：本端计数器 [36 CTA × 16 列] u32。<b>2,304 起</b>：两个奇偶槽，每槽 [36 CTA × 16 列] 个 128 B 标志记录（73,728 B），对端用 posted 写写进属于它的那一列。<b>149,760 / 150,016 / 150,272 起</b>：RMSNorm 的每行到达计数、每行代号、每 CTA 平方和部分和，各 36 个 4 B 字。</p><p>graph epoch 和到达计数不另占空间，借用第一个标志记录未用的第 1-4 字：pull 与融合共用一组（它们交替同一对 eager 槽），TP2 推送另用一组，因为 LL 行的生命周期不同。列 8-15 只给 TP8 owner 模式用。</p>"
+  },
+  {
+   "lines": [
+    251,
+    286
+   ],
+   "title": "屏障：一个线程一条对端连线",
+   "html": "<p>每个 CTA 独立做屏障，CTA b 只和各 rank 的 CTA b 配对，所以各 rank 必须用同样的 grid。这样做足够，因为 CTA b 读取的 pack 下标恰好就是各 rank 的 CTA b 暂存的那些。线程 <code>tidx</code>（&lt; world_size）负责 rank tidx，算出三个地址：</p><p><b>self_counter</b>：本端 [bidx, tidx] 计数器（本地，只有这个线程碰它）；<b>peer_slot0</b>：对端信号区中 [bidx, 本 rank] 的标志（远端，写它就是一次 posted 写）；<b>wait_slot0</b>：本端信号区中 [bidx, tidx] 的标志（对端会写到这里，本地轮询）。随后交给 <code>pcie_arrive_and_wait</code>。前一次 <code>sync_threads</code> 让本 CTA 的暂存写都排在栅栏之前，后一次让全 CTA 等到所有对端都到达。</p>"
+  },
+  {
+   "lines": [
+    333,
+    374
+   ],
+   "title": "pull：暂存 → 屏障 → 远端读求和",
+   "html": "<p>TP4 默认路径。每线程以 <code>stride</code> = CTA 数 × 线程数跨步处理 16 B pack：① 把本端输入拷进本端 eager 槽（两头都在本地显存）；② 跨 GPU 屏障，确认每个 rank 的同号 CTA 都已暂存完；③ 对每个 pack 依次从 rank、rank+1、… 的槽读同一位置并 FP32 累加，除第一个外都是对端 BAR1 内的地址，即 PCIe non-posted 读；④ 舍入后写本地输出。设备端选槽时，每个 CTA 的线程 0 最后调用 <code>graph_epoch_arrive</code>（屏障里的同步已保证本 CTA 全部线程读过 epoch）。</p><p>没有结束屏障：对端下一次暂存写的是另一个槽，再下一次才回到这个槽，而那要先通过下一次屏障，此时本端早已读完。以 8 行 × 10 KiB = 80 KiB 为例，pcie_oneshot.py 默认 256 线程、8 个 CTA，每个 rank 要远端读 3 × 80 KiB。</p>"
+  },
+  {
+   "lines": [
+    389,
+    415
+   ],
+   "title": "TP2 推送：发布 LL 行",
+   "html": "<p>非 stream 变体先把本线程负责的全部 pack 发出去，再开始收。每个 16 B pack 变成两条 16 B 行：<code>{w0, tag, w1, tag}</code> 和 <code>{w2, tag, w3, tag}</code>，tag 即 <code>expected_generation</code>。每 8 B 都是 4 B 数据 + 4 B 代号，接收方即使看到被撕裂的行，也能逐 8 B 判断是否到齐（NCCL LL 的做法）。</p><p>写用 <code>st_relaxed_sys_global_v4_u32</code> 直接写进对端显存：posted 写，没有单独的标志，也没有屏障；代价是线上字节翻倍（16 B 有效数据占 32 B）。</p>"
+  },
+  {
+   "lines": [
+    417,
+    471
+   ],
+   "title": "TP2 推送：轮询与相加",
+   "html": "<p>stream 变体（<code>tp2_remote_push_stream</code>）把“发一个 pack、等对端同一 pack”交错进行，其余相同。接收方读自己显存里的两条行（<code>local_poll_base</code>，本地读），4 个代号字分别与期望值异或后取或，全为 0 才继续，否则重读。就绪信号随数据一同到达，省掉一次 PCIe 往返。</p><p>偶数字取出对端数据后，用 <code>add_bf16x2</code> / <code>add_f16x2</code> 与本地输入直接相加（不经 FP32，舍入一次），写本地输出。槽的复用安全靠数据依赖：对端要写回同一槽，得先等到本端下一次发来的行，而那发生在本端读完之后。</p>"
+  },
+  {
+   "lines": [
+    918,
+    939
+   ],
+   "title": "行与 CTA 的映射、选槽",
+   "html": "<p>grid = rows × <code>ctas_per_row</code>（不超过 36）。CTA <code>bidx</code> 负责第 bidx // ctas_per_row 行中的第 bidx % ctas_per_row 份，线程从 <code>col0</code> 起以 <code>col_stride</code> 跨步扫这一行的 pack；<code>index</code> = 行偏移 + 列，是整个 [rows, hidden] 中的 pack 下标。</p><p>以 DS4.1 hidden 5120 BF16 为例，<code>hidden_packs</code> = 640：8 行时 pcie_oneshot.py 给每行 1 个 CTA（每线程至多 3 个 pack，走寄存器归一化）；1 行时给 3 个 CTA。设备端选槽与 pull 相同。</p>"
+  },
+  {
+   "lines": [
+    983,
+    1007
+   ],
+   "title": "TP8 owner：三段屏障",
+   "html": "<p>仅 TP8（两个 4 卡岛：rank 0-3、4-7），由 pcie_oneshot.py 限定 2-8 行、hidden 4096/6144。全部 pack 按下标均分 4 块，块 c 由岛内 rank island_base + c 负责。① 暂存：各 rank 把每个 pack 写给岛内 owner（分片 = 本 rank）；岛内屏障。② owner 把 4 份贡献按 FP32 相加，32 B 局部和写给自己和另一岛的 owner（rank^4）；owner 配对屏障。③ owner 把两岛局部和相加，把 FP32 全局和写给本岛 4 个 rank；岛内屏障。之后 <code>_reduce_pack</code> 只做本地读。</p><p>所有跨卡搬运都是写；跨岛只交换 owner 之间的局部和。</p>"
+  },
+  {
+   "lines": [
+    1059,
+    1105
+   ],
+   "title": "1/RMS：单 CTA 与多 CTA",
+   "html": "<p>每个 CTA 先用 <code>_block_reduce</code> 求本 CTA 的平方和。单 CTA 一行时，线程 0 直接算 rsqrt(sum / hidden + eps)。多 CTA 时是一次只涉及本行 CTA 的本 GPU 内屏障：线程 0 把部分和按 bidx 写进信号区，<code>threadfence_gpu</code> 后原子加本行到达计数；最后到达者清零计数、栅栏、把本行代号加一；其余 CTA 用 acquire 读自旋，直到代号不等于开头读到的 <code>row_generation</code>。</p><p>随后每个 CTA 的 warp 0 以相同次序读本行全部部分和再求和，各 CTA 算出同一个 1/RMS，经共享内存 <code>inv_rms_smem</code> 广播给全 CTA。这要求同一行的 CTA 同时驻留（grid 至多 36 个 CTA）。</p>"
+  }
+ ],
+ "vars": {
+  "_MAX_BLOCKS": [
+   "int",
+   "36 个 CTA",
+   "每次集合通信最多 36 个 CTA；信号区按 CTA 号分配计数器与标志，融合 kernel 的行数上限也是它"
+  ],
+  "_MAX_RANKS": [
+   "int",
+   "16 列",
+   "每张指针表 16 项、信号区每个 CTA 16 列；TP8 owner 模式用列 8-15"
+  ],
+  "_FLAG_STRIDE": [
+   "int",
+   "32 个 u32 = 128 B",
+   "一个对端标志记录的跨度，每个标志独占一条 128 B 行"
+  ],
+  "_SELF_COUNTER_BYTES": [
+   "int",
+   "2,304 B",
+   "本端计数器区 [36 CTA × 16 列] u32，位于信号区开头"
+  ],
+  "_PEER_SLOT_BYTES": [
+   "int",
+   "73,728 B",
+   "一个奇偶槽的大小：[36 × 16] 个 128 B 标志记录"
+  ],
+  "_PEER_COUNTER_BYTES": [
+   "int",
+   "147,456 B",
+   "两个奇偶槽合计"
+  ],
+  "_GRAPH_EPOCH_OFFSET": [
+   "int",
+   "B（2,308）",
+   "pull / 融合共用的 graph epoch 字，借用第一个标志记录的第 1 字"
+  ],
+  "_GRAPH_ARRIVED_OFFSET": [
+   "int",
+   "B（2,312）",
+   "该 epoch 的 CTA 到达计数"
+  ],
+  "_PLAIN_GRAPH_EPOCH_OFFSET": [
+   "int",
+   "B（2,316）",
+   "TP2 推送专用 epoch 字"
+  ],
+  "_PLAIN_GRAPH_ARRIVED_OFFSET": [
+   "int",
+   "B（2,320）",
+   "TP2 推送 epoch 的到达计数"
+  ],
+  "_PLAIN_GRAPH_LAST_EPOCH": [
+   "int",
+   "0xFFFFFFFD",
+   "TP2 推送 epoch 的最后一代；之后绕回 0，该代 kernel 负责排空并清零"
+  ],
+  "_RMS_ARRIVE_OFFSET": [
+   "int",
+   "B（149,760）",
+   "RMSNorm 每行 CTA 到达计数 [36] u32"
+  ],
+  "_RMS_GEN_OFFSET": [
+   "int",
+   "B（150,016）",
+   "RMSNorm 每行代号 [36] u32"
+  ],
+  "_RMS_PARTIAL_OFFSET": [
+   "int",
+   "B（150,272）",
+   "每个 CTA 的平方和部分和 [36] f32，按 bidx 存放"
+  ],
+  "_REG_PACKS": [
+   "int",
+   "pack / 线程",
+   "寄存器内归一化时每线程最多持有 3 个 pack"
+  ],
+  "_DTYPE_PACK_ELEMS": [
+   "dict[str, int]",
+   "元素 / 16 B",
+   "每个 pack 的元素数：FP32 为 4，FP16/BF16 为 8"
+  ],
+  "_PREPARED_ONESHOT_LAUNCHERS": [
+   "set[tuple]",
+   "—",
+   "本进程已编译加载的 plain launcher 键；捕获前查询"
+  ],
+  "_PREPARED_FUSED_ONESHOT_LAUNCHERS": [
+   "set[tuple]",
+   "—",
+   "本进程已编译加载的融合 launcher 键"
+  ],
+  "_ONESHOT_PDL": [
+   "bool",
+   "—",
+   "环境变量 B12X_PCIE_ONESHOT_PDL 非 0 时为真（默认关），允许 pull 过屏障后提前放行下游 kernel"
+  ],
+  "_barrier_rank_offset": [
+   "int",
+   "列",
+   "融合屏障的列偏移：tp8_owner 为 8，其余为 0"
+  ],
+  "peer_ptrs": [
+   "cute.Pointer → uint64[16]",
+   "地址表",
+   "各 rank 的 eager 槽（或已注册输入）地址；设备端选槽时后移 16 项即为另一张表"
+  ],
+  "signal_ptrs": [
+   "cute.Pointer → uint64[16]",
+   "地址表",
+   "各 rank 信号区地址（IPC 映射）"
+  ],
+  "size_packs": [
+   "Int32",
+   "16 B pack",
+   "plain all-reduce 的数据量"
+  ],
+  "generation": [
+   "Uint32",
+   "代",
+   "kernel 开头读到的本端 epoch，决定选槽与 TP2 标签"
+  ],
+  "slot": [
+   "Uint32",
+   "0/1",
+   "本次使用的双缓冲槽 = (epoch + slot_bias) mod 2"
+  ],
+  "expected_generation": [
+   "Uint32",
+   "标签",
+   "TP2 推送 LL 行的代号 = epoch + 2"
+  ],
+  "peer_write_base": [
+   "Int64",
+   "地址",
+   "对端 eager 槽中 LL 行区的起点（远端，写入目标）"
+  ],
+  "local_poll_base": [
+   "Int64",
+   "地址",
+   "本端 eager 槽中 LL 行区的起点（本地，轮询对象）"
+  ],
+  "stride": [
+   "Int32",
+   "pack",
+   "grid 跨步 = CTA 数 × 线程数"
+  ],
+  "accumulator": [
+   "cute.Tensor Float32",
+   "[pack_elems]",
+   "一个 pack 的 FP32 累加寄存器"
+  ],
+  "waiting": [
+   "Uint32",
+   "位掩码",
+   "4 个代号字与期望值异或再取或，非 0 表示行还没到齐"
+  ],
+  "shard_packs": [
+   "Int64",
+   "pack",
+   "eager 槽中每个分片的大小 = eager_buffer_bytes / 16"
+  ],
+  "hidden_packs": [
+   "Int32",
+   "pack",
+   "每行 pack 数；DS4.1 hidden 5120 BF16 为 640"
+  ],
+  "ctas_per_row": [
+   "Int32",
+   "CTA",
+   "每行使用的 CTA 数"
+  ],
+  "row_generation": [
+   "Uint32",
+   "代",
+   "线程 0 在 kernel 开头读到的本行 RMS 代号，等待它变化"
+  ],
+  "values": [
+   "cute.Tensor Float32",
+   "[3, pack_elems]",
+   "寄存器内归一化时保留的 FP32 和"
+  ],
+  "inv_rms": [
+   "Float32",
+   "—",
+   "本行 1/RMS，经共享内存广播"
+  ],
+  "warp_sums": [
+   "cute.Tensor Float32（共享内存）",
+   "[32]",
+   "块内归约时每个 warp 的部分和"
+  ],
+  "process_key": [
+   "tuple",
+   "—",
+   "进程内准备键（含设备号）"
+  ],
+  "cache_key": [
+   "tuple",
+   "—",
+   "编译缓存键（不含设备号；plain 版含 pdl 标志）"
+  ]
+ }
+}

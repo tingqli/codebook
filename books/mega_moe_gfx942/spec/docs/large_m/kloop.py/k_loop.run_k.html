@@ -1,0 +1,16 @@
+<pre class="algo" title="\code{run_k}：一个 K block 的 4 个 stage">\Input{K block $\v{lm.kb}$；上一 block 已把 $\v{lm.kb}$ 的 A packet 0–2 写进 $\v{lm.LA}$、整个 B 写进 $\v{lm.LB}$，packet 3 还在 $\v{lm.sS}$}
+\State $\v{lm.kn} \gets \min(\v{lm.kb} + 1, \v{lm.KB} - 1)$ \Comment{最后一个 block 重复取最后一块：保持在循环体内}
+\State \Call{RetireTail}{} \Comment{per_token 不需要：MFMA 直接累加进 accum}
+\For{stage $s = 0, 1, 2, 3$} \Comment{编译期展开}
+\If{$s = 0$}
+\State $\v{lm.LA}[3] \gets \v{lm.sS}[3]$ \Comment{本 block 的 packet 3}
+\Else
+\State $\v{lm.LA}[s - 1] \gets \v{lm.sS}[s - 1]$；$\v{lm.LB}[s - 1] \gets$ 解码 $\v{lm.hS}$（$s = 3$ 再写 packet 3） \Comment{下一 block 的：本 block 的这一块已经用完}
+\EndIf
+\If{$s = 0$} $\v{lm.held} \gets \v{lm.LB}$ \Comment{整个 B 读进寄存器，腾出 $\v{lm.LB}$ 给下一 block}
+\State 从 $\v{lm.LA}[s]$ 读 A slice $2s$、$2s + 1$
+\State 预取：下一 stage 的 $\v{lm.sa}$；$\v{lm.sS}[s] \gets$ $\v{lm.kn}$ 的 A packet $s$；$\v{lm.hS} \gets$ $\v{lm.kn}$ 的 B packet \Comment{只发出 load：延迟藏在本 stage 的 MFMA 之下}
+\State wait lgkmcnt $= 0$；barrier
+\State s_setprio 3；\Call{IssuePairs}{$s$}；s_setprio 0 \Comment{$s &gt; 0$ 且有效行 $\le 64s$ 时跳过：packet $s$ 是 block 的第 $[64s, 64s + 64)$ 行}
+\State barrier
+\EndFor</pre>

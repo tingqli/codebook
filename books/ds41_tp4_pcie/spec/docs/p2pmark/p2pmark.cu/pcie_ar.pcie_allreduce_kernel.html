@@ -1,0 +1,1 @@
+<p>拉取式 one-shot 的最简形态：一次屏障、ngpus 次 16 B 读、FP32 求和、一次写。与 B12X 的 <a class="line-jump" data-jump="b12x/comm/pcie/_oneshot_cute.py::_OneshotLaunch.kernel"><code>_OneshotLaunch.kernel</code></a> 对照：B12X 多了“先把输入暂存进 IPC 槽”和双缓冲。</p>

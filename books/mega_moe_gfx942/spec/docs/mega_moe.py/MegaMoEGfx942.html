@@ -1,0 +1,82 @@
+<p><code>MegaMoEGfx942</code> 是一张卡上的 <b>EP4 / EP8 a8w4 MoE 层</b>（gfx942：MI300X / MI325X 304 CU，MI308X 80 CU）。它把
+<b>All2All Dispatch → GEMM1（gate/up + SiLU）→ GEMM2（down）→ All2All Combine</b> 融合成 GPU 自己驱动的 P2P 流水：跨卡数据经
+MORI 对称堆直写对端显存，没有 Host 同步、没有 RCCL collective。为了同时照顾 Decode 的延迟和 Prefill 的吞吐，它有三条执行路径，每次
+<code>forward</code> 按各卡行数挑一条：</p>
+<table>
+<tr><th>路径</th><th>launch</th><th>Dispatch 寻址</th><th>跨卡信号</th><th>Combine</th><th>何时走</th></tr>
+<tr><td><b>small_M</b></td><td>1 个持久核</td><td>每 expert 预留 <code>TMAX</code> 行固定槽，对端原子抢 <code>run[e]</code></td><td><code>done</code> → <code>cflag</code></td><td>写回源卡 <code>cin[tok][slot]</code>，按 slot 顺序求和：<b>bitwise 可复现</b></td><td>最忙卡 ≤ 256~320 行（需 <code>small_m_mtprs</code>）；要求整卡常驻</td></tr>
+<tr><td><b>hybrid</b></td><td>5 个</td><td>prep 交换计数算紧凑行号，plan 按对端需要的先后排发送表</td><td><code>CFLAG</code> → <code>ARRIVED[block]</code> → <code>FFLAG</code></td><td>BF16 原子加进源卡 <code>out</code>（顺序不定）</td><td>其余调用：满 256 行走 large_M 任务，其余走 main 任务</td></tr>
+<tr><td><b>main</b></td><td>5 个</td><td>同 hybrid</td><td>同 hybrid</td><td>同 hybrid</td><td>最忙卡占比 ≥ 75%（单卡 prefill）或 ≤ 448~512 行</td></tr>
+</table>
+<div class="diagram-box">
+      <svg class="diagram" viewBox="0 0 880 340" width="880" height="340">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff"/></marker>
+          <marker id="arr-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#2da44e"/></marker>
+          <marker id="arr-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#d29922"/></marker>
+        </defs>
+        <rect x="300" y="12" width="280" height="50" rx="8" fill="#1f6feb" fill-opacity="0.14" stroke="#1f6feb" stroke-width="1.6"/>
+        <text x="440" y="33" text-anchor="middle" font-size="13.5" font-weight="700" fill="currentColor">mega_moe.py · MegaMoEGfx942</text>
+        <text x="440" y="51" text-anchor="middle" font-size="11" fill="#59636e">公共入口 · 权重绑定 · 容量校验 · 路由选择</text>
+
+        <rect x="20" y="16" width="215" height="44" rx="8" fill="#a371f7" fill-opacity="0.14" stroke="#a371f7" stroke-width="1.5"/>
+        <text x="127" y="35" text-anchor="middle" font-size="12.5" font-weight="700" fill="currentColor">weights.py (离线一次)</text>
+        <text x="127" y="51" text-anchor="middle" font-size="10.5" fill="#59636e">a16w4 preshuffle → fd2 + predelta</text>
+        <line x1="235" y1="38" x2="298" y2="38" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arr)"/>
+
+        <rect x="645" y="16" width="215" height="44" rx="8" fill="#2da44e" fill-opacity="0.14" stroke="#2da44e" stroke-width="1.5"/>
+        <text x="752" y="35" text-anchor="middle" font-size="12.5" font-weight="700" fill="currentColor">routes.py · host.py</text>
+        <text x="752" y="51" text-anchor="middle" font-size="10.5" fill="#59636e">RoutePolicy · MORI 堆 · RowBuffers</text>
+        <line x1="580" y1="38" x2="643" y2="38" stroke="#2da44e" stroke-width="1.5" marker-end="url(#arr-g)"/>
+
+        <path d="M 350 62 L 150 108" stroke="#d29922" stroke-width="1.6" fill="none" marker-end="url(#arr-o)"/>
+        <path d="M 440 62 L 440 108" stroke="#58a6ff" stroke-width="1.6" fill="none" marker-end="url(#arr)"/>
+        <path d="M 530 62 L 710 108" stroke="#2da44e" stroke-width="1.6" fill="none" marker-end="url(#arr-g)"/>
+
+        <rect x="20" y="112" width="250" height="74" rx="8" fill="#d29922" fill-opacity="0.12" stroke="#d29922" stroke-width="1.6"/>
+        <text x="145" y="133" text-anchor="middle" font-size="13" font-weight="700" fill="currentColor">small_m.py (Decode 路径)</text>
+        <text x="145" y="151" text-anchor="middle" font-size="11" fill="#59636e">单次 Launch 全融合（无需 prep/plan）</text>
+        <text x="145" y="168" text-anchor="middle" font-size="11" fill="#59636e">固定 TMAX 槽 · 需全卡 Co-residency</text>
+
+        <rect x="305" y="112" width="555" height="52" rx="8" fill="#1f6feb" fill-opacity="0.10" stroke="#1f6feb" stroke-width="1.5"/>
+        <text x="582" y="133" text-anchor="middle" font-size="13" font-weight="700" fill="currentColor">comm.py + mega.py (Extend 公共框架：Main &amp; Hybrid 共享)</text>
+        <text x="582" y="151" text-anchor="middle" font-size="11" fill="#59636e">quant/zero → prep (计数交换) → plan (发送排序) → mega_kernel (8-XCD 持久化调度) → finish (epoch 推进)</text>
+
+        <rect x="305" y="186" width="255" height="60" rx="8" fill="#58a6ff" fill-opacity="0.12" stroke="#58a6ff" stroke-width="1.5"/>
+        <text x="432" y="207" text-anchor="middle" font-size="13" font-weight="700" fill="currentColor">main.py (128-row 任务)</text>
+        <text x="432" y="225" text-anchor="middle" font-size="11" fill="#59636e">每 16 行 ROWV 变体 · W 流式进 VGPR</text>
+        <text x="432" y="240" text-anchor="middle" font-size="10.5" fill="#59636e">单卡 prefill 占比高 / 中小 batch 最优</text>
+
+        <rect x="590" y="186" width="270" height="60" rx="8" fill="#2da44e" fill-opacity="0.12" stroke="#2da44e" stroke-width="1.5"/>
+        <text x="725" y="207" text-anchor="middle" font-size="13" font-weight="700" fill="currentColor">hybrid.py → large_m/ (256-row)</text>
+        <text x="725" y="225" text-anchor="middle" font-size="11" fill="#59636e">满 256 行走 large_M · 尾块走 main</text>
+        <text x="725" y="240" text-anchor="middle" font-size="10.5" fill="#59636e">A/B 双 32 KiB LDS · 大 batch 吞吐最高</text>
+
+        <line x1="432" y1="164" x2="432" y2="184" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#arr)"/>
+        <line x1="725" y1="164" x2="725" y2="184" stroke="#2da44e" stroke-width="1.5" marker-end="url(#arr-g)"/>
+
+        <rect x="20" y="272" width="440" height="52" rx="8" fill="#8b949e" fill-opacity="0.12" stroke="#8b949e" stroke-width="1.3"/>
+        <text x="240" y="294" text-anchor="middle" font-size="12.5" font-weight="700" fill="currentColor">tasks.py → kloop.py (Main &amp; Small_M 共享计算核)</text>
+        <text x="240" y="311" text-anchor="middle" font-size="11" fill="#59636e">128-K scale ratio 动态缩放 · PF=2 权重预取 · 延迟 MFMA</text>
+
+        <rect x="485" y="272" width="375" height="52" rx="8" fill="#8b949e" fill-opacity="0.12" stroke="#8b949e" stroke-width="1.3"/>
+        <text x="672" y="294" text-anchor="middle" font-size="12.5" font-weight="700" fill="currentColor">底层原语层：hw.py · atomic.py · mem.py · cvt.py · protocol.py</text>
+        <text x="672" y="311" text-anchor="middle" font-size="11" fill="#59636e">cache policy · agent/sys atomic · V# buffer · fd2 LUT</text>
+
+        <line x1="145" y1="186" x2="145" y2="270" stroke="#d29922" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#arr-o)"/>
+        <line x1="380" y1="246" x2="350" y2="270" stroke="#58a6ff" stroke-width="1.4" marker-end="url(#arr)"/>
+      </svg>
+      <div class="diagram-caption">图 0-1：模块全景（左侧导读树按这个结构展开）</div>
+    </div>
+<h4>三条路径共用的跨卡约定</h4>
+<ul>
+<li><b>MORI 对称堆 + peer 表</b>：跨卡读写的缓冲都在 MORI 对称堆上集体分配（<a class="line-jump" data-jump="host.py::symmetric">symmetric</a>），每张卡把各 rank 的 P2P 地址存进
+<code>int64 [world_size]</code> 的 <a class="line-jump" data-jump="host.py::peer_table">peer_table</a>；GPU 线程按目标 rank 查表拼出远端地址，经 xGMI 直接 store / atomic。</li>
+<li><b>单调递增的 epoch</b>：一次调用的跨卡标志写 <code>epoch = calls[0] + 1</code>，只有本次调用的最后一个 kernel 推进 <code>calls[0]</code>，标志位从不清零。
+代价：<b>同一实例的调用必须在一条 stream 上串行</b>，重叠的 batch 要各建实例。</li>
+<li><b>发布三步</b>：数据写穿（<code>sc0|sc1</code>，越过本卡 L2）→ <code>s_waitcnt vmcnt(0)</code> 等 store 落地 → 才写 system-scope 标志。等标志的一方只失效
+L1（<code>buffer_inv sc0</code>），依赖本地显存默认 <code>MTYPE_RW</code> 下 L2 由探测保持一致（<code>amdgpu.mtype_local=0</code>，构造时检查）。</li>
+</ul>
+<p>一层的生命周期：<a class="line-jump" data-jump="mega_moe.py::MegaMoEGfx942.prepare_weights">prepare_weights</a>（离线一次，转成 fd2 权重）→ 构造（集体操作，所有 rank 以同样顺序建同样的实例）→ 每次
+<a class="line-jump" data-jump="mega_moe.py::MegaMoEGfx942.forward">forward</a>。左侧导读树从这里往下展开：先看构造与选路，再分别进入 small_M 与 main / hybrid 两套跨卡协议；
+不在树上的小函数在代码里折叠成 <code>⋯</code> 胶囊，常用的辅助函数集中在导读树末尾的「辅助 / 公共小函数」。</p>

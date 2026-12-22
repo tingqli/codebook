@@ -1,0 +1,1 @@
+<p>每个 lane 读一个路由的专家号，dest_pe = expert / experts_per_rank。同一个 token 发往同一个 peer 的路由只要发一次 payload：对每个 (token 槽, peer) 做一次 ballot，mbcnt_lo 数出比自己低的同组 lane，最低的那个 keep。wave32 上一个 wave 装 32 / topk 个 token；token 少时 etpi 把它们摊到整个 grid。</p>

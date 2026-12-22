@@ -1,0 +1,105 @@
+{
+ "mod_doc": "Main 路径在 Mega Kernel 中的任务定义：基于 `tasks.py`（W 流式进 VGPR）的 128-row GEMM1 与 GEMM2。`gemm1(b, n)` 等 `arrived[b]` 到齐后写穿 `a2` 并递增 `done[b]`；`gemm2(b, n)` 等 `done[b] == I/128` 后乘以路由权重并用 BF16 原子加累加到源卡 `out[token]`。",
+ "func_docs": {
+  "tasks": {
+   "summary": "构建 Main 路径的 GEMM 任务集合 → `SimpleNamespace(name, shared, setup, gemm1, gemm2, gate_tiles, down_tiles)` 供 `mega_kernel` 使用。`bcm1`/`bcm2` 为 GEMM1/2 权重加载缓存修饰符（2=nt）；`wide=True` 时 A 与 `a2` 按块用 64-bit 基址；`split=True` 时所有 ratio load 先于 store；`a1_token=True` 表示 x 为 per-token scale。",
+   "ret": ""
+  },
+  "tasks.Shared": {
+   "summary": "Main/Hybrid 共享的 64 KiB LDS 结构体（ab: Int32[16384]）。",
+   "ret": "fx.struct"
+  },
+  "tasks.setup": {
+   "summary": "初始化 Main 路径的 task_context（绑定 LDS 指针与 GEMM 维度常量）。",
+   "ret": "SimpleNamespace"
+  },
+  "tasks.task": {
+   "summary": "提取任务所需的 `(tasks.py 参数字典, 线程坐标, 有效行数, 起始行号, 总行容量)`。",
+   "ret": ""
+  },
+  "tasks.next_ticket": {
+   "summary": "返回 `(slot, after_k)`：`after_k` 在 K-loop 刚结束时调用 `t.prefetch_hook` 抢下一个 ticket，把原子延迟藏在 epilogue 下；`slot` 用于跨 ROWV 分支保存该 ticket。",
+   "ret": ""
+  },
+  "tasks.next_ticket.after_k": {
+   "summary": "K-loop 刚结束时调用的回调：触发 prefetch_hook 抢下一个 ticket 并存入寄存器槽 slot。",
+   "ret": "None"
+  },
+  "tasks.gemm1": {
+   "summary": "Main 路径 GEMM1 任务入口：等 arrived[block] → 调 tasks.gemm1_task → 完成后递增 done[block] 并返回预取 ticket。",
+   "ret": "fx.Int32 (预取 ticket)"
+  },
+  "tasks.gemm1.row_base16": {
+   "summary": "计算 block 内第 row 行在 GEMM1 输入 A 中的 16B 单元索引（padding 行越界读 0；wide 时相对块首）。",
+   "ret": "fx.Int32"
+  },
+  "tasks.gemm1.srow_of": {
+   "summary": "计算 block 内第 rr 行在 recv_scale 中的起始索引（padding 行越界读 0）。",
+   "params": {
+    "rr": [
+     "fx.Int32",
+     "block 内行号"
+    ]
+   },
+   "ret": "fx.Int32"
+  },
+  "tasks.gemm1.wait": {
+   "summary": "wave 0 自旋等待 ws.ARRIVED[block] >= n_valid（system scope），随后全 WG barrier。",
+   "ret": "None"
+  },
+  "tasks.gemm1.done": {
+   "summary": "GEMM1 写穿 a2 后由 wave 0 原子递增 sched.done[block]。",
+   "ret": "None"
+  },
+  "tasks.gemm2": {
+   "summary": "Main 路径 GEMM2 任务入口：等 done[block] >= NG → 调 tasks.gemm2_task 与 BF16 原子 scatter → 返回预取 ticket。",
+   "ret": "fx.Int32 (预取 ticket)"
+  },
+  "tasks.gemm2.row_base16": {
+   "summary": "计算 block 内第 row 行在 GEMM2 输入 a2 中的 16B 单元索引（wide 时相对块首）。",
+   "ret": "fx.Int32"
+  },
+  "tasks.gemm2.wait": {
+   "summary": "wave 0 自旋等待 sched.done[block] >= NG（agent scope），随后全 WG barrier。",
+   "ret": "None"
+  },
+  "tasks.gemm2.weights": {
+   "summary": "加载本 lane 负责的第 `mi` 个 16 行块内 4 行 `(L//16)*4 + v` 的路由权重。",
+   "ret": ""
+  },
+  "tasks.gemm2.scatter": {
+   "summary": "将 LDS 中的 `[R, NO]` BF16 结果按每 pass 每行 128 B 发射 BF16x2 原子加，写回每条路由源卡的 `out[token]`。",
+   "ret": ""
+  },
+  "build_kernel": {
+   "summary": "构建 Main 路径的 Mega Kernel launcher（参数同 `tasks`）。",
+   "params": {
+    "shape": [
+     "**kwargs",
+     "mega_kernel 的层参数"
+    ]
+   },
+   "ret": ""
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 36,
+   "needle": "ROWV = (16, 32, 48, 64, 80, 96, 112, 128)",
+   "title": "每 16 行的 ROWV 精细分派",
+   "body": "根据 block 实际有效行数 <code>n_valid</code> 选择最小变体，在 256–1024 行/卡区间比 32/64/128 档位快 1–13%。"
+  },
+  {
+   "line": 119,
+   "needle": "def gemm1(",
+   "title": "Main GEMM1 任务包装",
+   "body": "wave 0 轮询 <code>ws.ARRIVED[block] &gt;= n_valid</code>（system scope）等待 Producer 送达数据 → 调用 <code>tasks.gemm1_task</code> → 完成后递增 <code>sched.done[block]</code>。"
+  },
+  {
+   "line": 173,
+   "needle": "def gemm2(",
+   "title": "Main GEMM2 任务包装 + BF16 原子 Combine",
+   "body": "wave 0 轮询 <code>sched.done[block] &gt;= NG</code>（agent scope）等待本块全部 GEMM1 完成 → 调用 <code>tasks.gemm2_task</code> → 在 <code>scatter</code> 中把 LDS 中的 <code>[R, NO]</code> BF16 按 128B/行发射 <code>atomic_add(bf16x2, syncscope='agent')</code> 到源卡 <code>out</code>。"
+  }
+ ]
+}

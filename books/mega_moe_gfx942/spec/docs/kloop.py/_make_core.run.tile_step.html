@@ -1,0 +1,18 @@
+<p>一个 K-tile 的排程。barrier 之前只碰寄存器（取 W、解码第一步的 B）；barrier 之后马上发 LDS 读，并用上一 tile 推迟的那一步 MFMA 掩盖它；下一批 W 与下一 tile 的 A 插在 MFMA step 之间。</p><pre class="algo" title="\Call{TileStep}{$\v{k}, \v{u}, \v{p}$}：一个 K-tile 的排程">\Input{tile $\v{k}$：W 在 $\v{W}_{\v{u},\v{p}}$，A 在 LDS 槽 $\v{L}_{\v{k} \bmod 2}$（上一 tile 写入）}
+\State $\v{sL} \gets \v{k} \bmod 2$
+\State $\v{w}, \v{Lambda} \gets$ \Call{ReadW}{$\v{W}_{\v{u},\v{p}}$}；$\v{B} \gets$ \Call{DecodeB}{$\v{w}, \v{Lambda}, 0$} \Comment{barrier 前只碰寄存器}
+\State wait $\v{lgkm} = 0$；barrier \Comment{$A(\v{k})$ 可见；$\v{L}_{1-\v{sL}}$ 已无人读}
+\State $\v{alpha}_{\v{m}} \gets \v{L}_{\v{sL}}[\v{m};\ 0{:}2]$，$\forall \v{m}$ \Comment{每个行块一条 \code{ds_read_b128}}
+\State \Call{MFMA}{$\v{Ahat}, \v{Bhat}$} \Comment{上一 tile 推迟的最后一步，掩盖这次 LDS 读}
+\For{$\v{s} = 0, \dots, \v{S}-1$} \Comment{编译期展开}
+\If{$\v{s} = 0$} $\v{W}_{\v{u},1-\v{p}} \gets \v{Wg}[\v{k}+\v{P}]$ \Comment{$\v{P}$ 个 tile 之后的 W（若 $\v{k}+\v{P} &lt; \v{KT}$）}
+\If{$\v{s} = \v{S}/2$} $\v{L}_{1-\v{sL}} \gets \v{a}$；$\v{a} \gets \v{Ag}[\v{k}+2]$ \Comment{写下一 tile 的 A，再取下下个}
+\State $\v{As} \gets \v{alpha}[\v{s} \bmod 2]$
+\If{$\v{s}$ 为奇数 $\wedge\ \v{s}+1 &lt; \v{S}$} $\v{alpha}_{\v{m}} \gets \v{L}_{\v{sL}}[\v{m};\ \v{s}{+}1{:}\v{s}{+}3]$ \Comment{提前一步读下一对 A}
+\State \code{hook}$(\v{acc}, \v{k}, \v{s})$
+\If{$\v{s}+1 &lt; \v{S}$}
+\State $\v{Bn} \gets$ \Call{DecodeB}{$\v{w}, \v{Lambda}, \v{s}+1$}；\Call{MFMA}{$\v{As}, \v{B}$}；$\v{B} \gets \v{Bn}$ \Comment{B 的解码提前一步}
+\Else
+\State $\v{Ahat}, \v{Bhat} \gets \v{As}, \v{B}$ \Comment{推迟到下一 tile 的 barrier 之后}
+\EndIf
+\EndFor</pre><p>末尾几个 tile 关掉越界的那几步（\(\v{k}+\v{P} \ge \v{KT}\) 不再预取 W，\(\v{k}+1 \ge \v{KT}\) 不再写、\(\v{k}+2 \ge \v{KT}\) 不再取 A）。每次 MFMA 之后的 <code>_sched_fence</code>（sched_barrier 0）固定它与解码的相对位置，防止调度器把解码堆到一起；<code>hook</code>（ratio 重缩放）只在每个 128-K 组开头的 step 动作。</p>

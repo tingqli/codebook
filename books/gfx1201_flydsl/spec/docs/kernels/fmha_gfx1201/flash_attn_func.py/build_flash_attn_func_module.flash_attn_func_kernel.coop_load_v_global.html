@@ -1,0 +1,1 @@
+<p>V 的全局读走 OOB_SELECT = 3 的 V#：最后一拍的预取读到切片外也只返回 0。多出的线程把行号回绕进 tile（读到的值不写）。softmax 之后 coop_store_v_lds 把寄存器里的 V 行优先写进 LDS。</p>

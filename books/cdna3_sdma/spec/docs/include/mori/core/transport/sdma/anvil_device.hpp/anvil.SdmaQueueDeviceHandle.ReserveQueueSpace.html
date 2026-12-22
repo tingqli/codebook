@@ -1,0 +1,8 @@
+<p>预留是无锁的：读 W、算好新值、CAS，失败（别人抢先）就重来。三个细节——</p><ul><li><b>回绕补齐</b>：一组包必须连续放在环里，引擎不会把一个包拆在环尾和环首。放不下时把剩下的 o 字节也一并预留，<a class="line-jump" data-jump="include/mori/core/transport/sdma/anvil_device.hpp::anvil::SdmaQueueDeviceHandle::placePacket">placePacket</a> 往里填 NOP。所以调用方要把一起提交的几个包合成一次预留（<a class="line-jump" data-jump="include/mori/core/transport/sdma/anvil_device.hpp::anvil::putWithSignal">putWithSignal</a> 就预留 28 + 32 字节）。</li><li><b>留一个空位</b>：新 W 必须满足 W − r &lt; S，否则写满一圈后 wptr 与 rptr 在环内同位，引擎无法区分满与空。</li><li><b>缓存的 rptr</b>：rptr 在主机内存里，每次读都要穿过 PCIe；所以先用寄存器里缓存的 r̂ 判断，只有看似满时才去读真值。</li></ul><pre class="algo" title="\Call{Reserve}{$\v{h}, \v{n}$}：在环上预留 n 字节">\Input{要预留的字节数 $\v{n}$（几个包的长度之和，放在一起不被回绕拆开）}
+\Output{起点 $\v{b}$ 与回绕补齐 $\v{o}$：区间 $[\v{b}, \v{b} + \v{o} + \v{n})$ 归本线程}
+\While{true}
+\State $\v{b} \gets \v{W}$ \Comment{agent 域原子读}
+\If{$(\v{b} \bmod \v{S}) + \v{n} &gt; \v{S}$} $\v{o} \gets \v{S} - (\v{b} \bmod \v{S})$，否则 $\v{o} \gets 0$ \Comment{放不下整包：跳到环首}
+\If{\Call{CanWrite}{$\v{b} + \v{o} + \v{n}$} 且 \Call{CAS}{$\v{W}, \v{b}, \v{b} + \v{o} + \v{n}$}} \Return $\v{b}, \v{o}$
+\State 重试次数加 1，超过 $2^{34}$ 则 trap \Comment{绝不返回没预留到的下标}
+\EndWhile</pre><p>正确性：W 只经 CAS 单调增长，CAS 成功的那一刻 [b, b + o + n) 就唯一归本线程；CanWrite 用的 r̂ ≤ r，只可能误判为满（多读一次），不会误判为空。预留失败不持有任何东西，所以环满时的自旋不会挡住别的生产者发布——发布推进 r 之后它自然成功。</p>

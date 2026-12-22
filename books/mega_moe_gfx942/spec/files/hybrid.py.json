@@ -1,0 +1,39 @@
+{
+ "mod_doc": "Hybrid 路径的 Mega Kernel：每个 expert 每满 256 行（及超过 `tail_min` 的尾块）跑 256-row `large_M` 任务（跨 2 个 128-row block），其余跑 128-row `main` 任务（每 16 行一变体），全部融合在同一个持久化内核中。`prep`/`plan` 写出任务列表，`mega_kernel` 负责调度；两类任务拥有相同的 `I/128` GEMM1 和 `H/256` GEMM2 tile 数，因此 pair 与 lag 调度完全一致。",
+ "func_docs": {
+  "build_kernel": {
+   "summary": "构建 Hybrid Mega Kernel launcher（参数同 `main.tasks`；`bcm1`/`bcm2` 仅作用于其中的 main 任务）。",
+   "ret": ""
+  },
+  "build_kernel.gate": {
+   "summary": "分发任务的 GEMM1 tile（`task = first_block * 2 + is_large`），返回 epilogue 中预取的下一个 ticket（-1 表示未预取）。",
+   "ret": ""
+  },
+  "build_kernel.down": {
+   "summary": "Hybrid 路径 GEMM2 (Down) 任务分发闭包：按 task 最低位 1 bit 路由到 large_down 或 main_down。",
+   "ret": "fx.Int32 (预取 ticket 或 -1)"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 21,
+   "needle": "PARAMS = kernel_params(",
+   "title": "双引擎统一参数表",
+   "body": "Hybrid 同时持有 Main 的行优先 <code>pA2Scale</code> 和 Large_M 的转置 <code>pRecvScaleT / pA2ScaleT</code>。"
+  },
+  {
+   "line": 54,
+   "needle": "def gate(",
+   "title": "1-bit 动态分派 Main / Large_M",
+   "body": "<code>task = first_block * 2 + is_large</code>。因为两个引擎的 <code>gate_tiles</code>、<code>down_tiles</code> 和 64 KiB LDS 结构体完全一致，<code>mega_kernel</code> 无需感知差异。"
+  }
+ ],
+ "vars": {
+  "lds": [
+   "fx.StructPtr (LDS)",
+   "64 KiB",
+   "Main 与 Large_M 共享同一 64 KiB LDS 结构体，由任务动态复用。",
+   "lds_large"
+  ]
+ }
+}

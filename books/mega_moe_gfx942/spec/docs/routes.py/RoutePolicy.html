@@ -1,0 +1,11 @@
+<p>三条路径的行数阈值（frozen dataclass，除 <code>small_max</code> 外只能按关键字传）：</p>
+<table>
+<tr><th>字段</th><th>含义</th></tr>
+<tr><td><code>small_max</code></td><td>最忙卡行数 ≤ 它（且 ≤ small_M 容量）走 small_M</td></tr>
+<tr><td><code>hybrid</code></td><td>其余调用走 hybrid（False：走 main）</td></tr>
+<tr><td><code>hybrid_main_pct</code></td><td>最忙卡占全部行数 ≥ 这个百分比时只跑 main 任务（单卡 prefill：其它卡的 combine 全挤到一张卡的链路上，main 任务回传更早）</td></tr>
+<tr><td><code>hybrid_main_max</code></td><td>最忙卡 ≤ 这么多行时也只跑 main 任务（大 expert 的一个 large_M 任务会拉长短调用）</td></tr>
+</table>
+<p>阈值由 <code>bench_mega_moe_gfx942.py --tune</code> 按 (CU, EP, H, I, 每卡 expert, top-k) 实测：<a class="line-jump" data-jump="routes.py::68">_TUNED</a> 是 MI308X DeepSeek-V4.1-Flash 4 卡的结果
+（small_M ≤ 320、单卡 ≥ 75% 或 ≤ 512 行走 main），<a class="line-jump" data-jump="routes.py::104">_DEFAULT</a> 是两种设备的默认值。large_M 不单独成路：只在 hybrid 里当任务跑，
+单独跑只在所有 expert 行数一样且很多时才略快。</p>

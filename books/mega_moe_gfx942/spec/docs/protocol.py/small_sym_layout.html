@@ -1,0 +1,12 @@
+<p>一个 rank 的对称堆按区域排开（每区 256 B 对齐），其它 rank 通过 peer 表直接写这些区域：</p>
+<table>
+<tr><th>区域</th><th>大小</th><th>写者 → 读者</th></tr>
+<tr><td><code>rx</code></td><td><code>E_LOCAL·TMAX × H</code> B</td><td>各卡 Producer 写 FP8 行 → 本卡 GEMM1 的 A</td></tr>
+<tr><td><code>rs</code></td><td><code>E_LOCAL·TMAX × H/128 × 4</code></td><td>行的 x scale</td></tr>
+<tr><td><code>rw / rid</code></td><td>每行 4 B</td><td>路由权重 / 源 id <code>(slot&lt;&lt;24)|(src&lt;&lt;16)|token</code> → GEMM2 epilogue 与回传</td></tr>
+<tr><td><code>run</code></td><td><code>E_LOCAL</code> × 64 B</td><td>各卡原子加抢槽；本卡 plan 读出每个 expert 的行数</td></tr>
+<tr><td><code>done</code></td><td><code>NPES</code> × 64 B</td><td>源卡 s 发完后加（每个 Producer 加 <code>DONE_UNIT/P</code>，epoch k 时累计到 k·64）</td></tr>
+<tr><td><code>cin</code></td><td><code>TMAX·topk × H × 2</code></td><td>各卡 GEMM2 把 bf16 结果写回到源卡的 <code>[token, slot]</code></td></tr>
+<tr><td><code>cflag</code></td><td><code>NPES</code> × 64 B</td><td>rank s 的结果全部回传后写 epoch</td></tr>
+</table>
+<p>每个跨卡计数器 / 标志独占一条 64 B 行（<code>SMALL_LINE</code>），避免不同写者共享缓存行。</p>

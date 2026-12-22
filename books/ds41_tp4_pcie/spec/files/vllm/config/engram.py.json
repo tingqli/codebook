@@ -1,0 +1,255 @@
+{
+ "mod_doc": "vLLM 的 Engram 配置：表存放在显存 / 映射主机内存 / 磁盘的选择、RAM 预算检查（不回落）、并行拓扑与加载格式的校验。",
+ "func_docs": {
+  "_default_cpu_offload": {
+   "summary": "读环境变量 VLLM_PLE_CPU_OFFLOAD，作为旧选项 cpu_offload 的默认值。V4.1 原生 Engram 的表放在哪里由 table_memory 决定，与 cpu_offload 无关（见字段说明）。",
+   "ret": "bool：环境变量给出的默认值",
+   "helper": true
+  },
+  "model_has_engram_layers": {
+   "summary": "按架构名在 _NGRAM_LAYER_FIELDS 里查出存放 n-gram 层号的字段（V4.1 为 engram_layer_ids），该字段非空才算有 Engram 层。model_config 为 None 或架构不在表里时返回 False。",
+   "ret": "bool：模型是否带 n-gram 嵌入层",
+   "helper": true
+  },
+  "_ram_table_nbytes": {
+   "summary": "计算全部 Engram 表打包后的总字节数：每张表按 ceil(rows/TP)×TP 行计（含 TP 填充），每行 256 B E4M3 权重 + 8 B E8M0 标度。代入两张表 384,006,168 与 384,016,682 行、TP4，得 768,022,852 行 × 264 B = 202,758,032,928 B = 188.83 GiB，与手册一致；这是所有 TP rank 合计、整台主机要锁住的内存。",
+   "params": {
+    "hf_config": [
+     "HF text config",
+     "带 engram_num_embeddings（每张表的全局行数）的模型配置"
+    ],
+    "tp_size": "TP 大小，决定每张表的 ceil 填充"
+   },
+   "ret": "int：打包表的总字节数"
+  },
+  "EngramConfig": {
+   "summary": "Engram 表的存放与分片配置。table_memory 选 device（显存，默认）/ ram（映射的锁页主机内存）/ disk（NVMe + io_uring 暂存）；disk_resident_scales 让 disk 模式的 E8M0 标度常驻主机内存（V4.1 约 5.72 GiB）；projection_tp 把 WKV 投影按列分到 TP。cpu_offload、embedding_across_dp、dp_shared_memory 属于旧的 CPU 卸载与 DP 共享路径。预检通过的 RAM 字节数记在 _ram_budget_checked_nbytes，随配置带到 worker。",
+   "params": {
+    "cpu_offload": [
+     "bool",
+     "旧的 UVA 卸载开关，默认取 VLLM_PLE_CPU_OFFLOAD"
+    ],
+    "embedding_across_dp": [
+     "bool",
+     "把表跨 TP×DP 分片"
+    ],
+    "dp_shared_memory": [
+     "bool",
+     "同节点 DP 副本共享 CPU 卸载的表"
+    ],
+    "table_memory": [
+     "Literal['device','ram','disk']",
+     "V4.1 原生表的存放位置"
+    ],
+    "disk_resident_scales": [
+     "bool",
+     "disk 模式下标度常驻映射主机内存"
+    ],
+    "projection_tp": [
+     "bool",
+     "WKV 投影按 TP 切列后 gather"
+    ]
+   },
+   "ret": "—"
+  },
+  "EngramConfig._validate_shared_memory": {
+   "summary": "pydantic 的 after 校验器：dp_shared_memory 只对 CPU 卸载的表有意义，所以要求 cpu_offload=True，否则报错。",
+   "ret": "Self：通过校验的配置本身",
+   "helper": true
+  },
+  "EngramConfig.verify_model_config": {
+   "summary": "确认模型确实有 Engram 层且平台是 CUDA，然后按存放方式做主机内存预检：ram 模式预检整表，disk 加常驻标度时只预检标度；disk_resident_scales 用在非 disk 模式上直接报错。device 与纯 disk 模式不检查主机内存。",
+   "params": {
+    "tp_size": "TP 大小（关键字参数，默认 1），用于计算 ceil 填充后的表大小"
+   },
+   "ret": "None；不合法时抛 ValueError",
+   "helper": true
+  },
+  "EngramConfig._verify_ram_budget": {
+   "summary": "RAM 预算预检：要锁住的字节数（整表，或 scales_only 时只算标度）加 4 GiB 余量，与本机可用内存比较，不够就抛 ValueError，RAM 模式从不回退到 disk 或显存。通过后把字节数记进 _ram_budget_checked_nbytes，worker 或草稿模型再校验同一大小时直接跳过，免得把已锁住内存的其它 rank 再扣一次。拿不到可用内存数字时只记 warning 并照样放行。",
+   "params": {
+    "hf_config": [
+     "HF text config",
+     "带 engram_num_embeddings 的模型配置"
+    ],
+    "tp_size": "TP 大小",
+    "scales_only": "只预算 E8M0 标度（disk_resident_scales）"
+   },
+   "ret": "None；内存不足时抛 ValueError"
+  },
+  "EngramConfig.verify_parallel_config": {
+   "summary": "拒绝不支持的并行拓扑：独立 DP 不能跨 DP 分片或共享内存；dp_shared_memory 要求 DP 大于 1 且不支持 elastic EP；跨 DP 分片在 DP 大于 1 时也不支持 elastic EP。",
+   "ret": "None；不支持时抛 ValueError",
+   "helper": true
+  },
+  "EngramConfig.verify_load_config": {
+   "summary": "dp_shared_memory 依赖加载器逐参数调用 weight_loader 回调，因此只允许 auto / safetensors / pt 三种加载格式。",
+   "params": {
+    "load_config": [
+     "LoadConfig",
+     "加载配置"
+    ]
+   },
+   "ret": "None；格式不支持时抛 ValueError",
+   "helper": true
+  },
+  "EngramConfig.get_parallel_size": {
+   "summary": "给出 Engram 分片组的大小：默认等于 TP 大小；开启 embedding_across_dp 且 DP 大于 1 时为 TP×DP。",
+   "ret": "int：分片组的 rank 数",
+   "helper": true
+  },
+  "EngramConfig.compute_hash": {
+   "summary": "对影响执行与图结构的设置求哈希（编译缓存键），排除预检状态 _ram_budget_checked_nbytes。",
+   "ret": "str：配置哈希",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 44,
+   "needle": "_RAM_RESERVE_GIB = 4",
+   "title": "4 GiB 余量",
+   "body": "预算检查时在表之外再留 4 GiB 主机内存给系统与进程本身。"
+  },
+  {
+   "line": 52,
+   "needle": "* tp_size * (256 + 8)",
+   "title": "ceil 行填充",
+   "body": "每张表按 ceil(rows/TP)×TP 行计，每行 256 B E4M3 + 8 B E8M0。TP4 下两张表共 768,022,852 行 × 264 B = 188.83 GiB，与手册一致。"
+  },
+  {
+   "line": 76,
+   "needle": "table_memory: Literal[",
+   "title": "默认 device",
+   "body": "默认把分片放在显存；ram（映射的锁页主机内存）与 disk（NVMe + io_uring）要显式选择。"
+  },
+  {
+   "line": 82,
+   "needle": "Requires about 5.72 GiB",
+   "title": "5.72 GiB",
+   "body": "= 768,022,852 行 × 8 B = 6,144,182,816 B（TP4），即预检里 planned // 264 * 8。"
+  },
+  {
+   "line": 137,
+   "needle": "planned // 264 * 8",
+   "title": "只算标度",
+   "body": "常驻标度时只有 E8M0 字节占主机内存：总字节数换回行数再乘 8 B。"
+  },
+  {
+   "line": 138,
+   "needle": "if self._ram_budget_checked_nbytes == planned",
+   "title": "不重复扣账",
+   "body": "同一大小已检查过就返回：worker 或草稿模型再校验时，其它 rank 已锁住内存，再比一次会误报不足。"
+  },
+  {
+   "line": 143,
+   "needle": "except (OSError, ValueError) as exc",
+   "title": "测不到则放行",
+   "body": "拿不到可用内存时只记 warning，不报错，并照样记下 planned，此时预检等于跳过。"
+  },
+  {
+   "line": 154,
+   "needle": "if planned + reserve > available",
+   "title": "不足即失败",
+   "body": "表 + 4 GiB 余量超过可用内存就抛 ValueError；RAM 模式从不回退到 disk 或显存。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    119,
+    126
+   ],
+   "title": "按存放方式选预检",
+   "html": "<p><code>disk_resident_scales</code> 只在 disk 模式下合法。<b>ram</b> 预检整表（TP4 下 188.83 GiB），disk 加常驻标度只预检标度（约 5.72 GiB）；<b>device</b> 与纯 disk 模式不检查主机内存。</p>"
+  },
+  {
+   "lines": [
+    135,
+    165
+   ],
+   "title": "RAM 预算：要么够，要么失败",
+   "html": "<p><code>planned</code> 是全部 TP rank 合计的字节数，与本机可用内存减 4 GiB 余量比较，即默认所有 TP rank 在同一台主机上（TP4 正是如此）。不够就抛 <code>ValueError</code>，RAM 模式从不回退。</p><p>结果写进 <code>_ram_budget_checked_nbytes</code>：worker 拿到序列化的配置后发现同一大小已检查过就跳过，否则先分配的 rank 已锁住内存，后检查的会误判不足。拿不到可用内存数字时只记 warning，照样放行。</p>"
+  },
+  {
+   "lines": [
+    167,
+    188
+   ],
+   "title": "DP 拓扑限制",
+   "html": "<p>独立 DP 不支持跨 DP 分片或共享内存；<code>dp_shared_memory</code> 要求 DP&gt;1 且不支持 elastic EP。本书收录的 V4.1 模型代码（<code>EngramLayout</code>）只读 <code>table_memory</code>、<code>disk_resident_scales</code>、<code>projection_tp</code>，分片组就是 TP 组。</p>"
+  }
+ ],
+ "vars": {
+  "_NGRAM_LAYER_FIELDS": [
+   "dict[str, str]",
+   "架构名 → 字段名",
+   "哪些架构有 n-gram 层，以及 HF 配置里存层号的字段（V4.1：engram_layer_ids）"
+  ],
+  "_RAM_RESERVE_GIB": [
+   "int",
+   "GiB",
+   "RAM 预算之外保留的主机内存：4"
+  ],
+  "_RAM_RESERVE_BYTES": [
+   "int",
+   "B",
+   "同上换算成字节（4 << 30）"
+  ],
+  "cpu_offload": [
+   "bool",
+   "—",
+   "旧的 UVA 卸载开关，默认取 VLLM_PLE_CPU_OFFLOAD；与 table_memory 无关"
+  ],
+  "embedding_across_dp": [
+   "bool",
+   "—",
+   "把表跨 TP×DP 分片；默认每个 DP 副本各有一份 TP 分片"
+  ],
+  "dp_shared_memory": [
+   "bool",
+   "—",
+   "同节点 DP 副本经 /dev/shm 共享 CPU 卸载的表；要求 cpu_offload"
+  ],
+  "table_memory": [
+   "Literal['device','ram','disk']",
+   "—",
+   "V4.1 原生表的存放：显存 / 映射的锁页主机内存 / NVMe io_uring 暂存；默认 device"
+  ],
+  "disk_resident_scales": [
+   "bool",
+   "—",
+   "disk 模式下 E8M0 标度常驻映射主机内存（约 5.72 GiB），权重仍走 io_uring"
+  ],
+  "projection_tp": [
+   "bool",
+   "—",
+   "WKV 投影按输出列分到 TP，再 gather BF16 结果；默认关闭"
+  ],
+  "_ram_budget_checked_nbytes": [
+   "int | None",
+   "B",
+   "已通过预检的字节数，随配置带到 worker，避免重复扣账"
+  ],
+  "planned": [
+   "int",
+   "B",
+   "要锁住的主机内存：整表（TP4 下 188.83 GiB）或只算标度（5.72 GiB）"
+  ],
+  "reserve": [
+   "int",
+   "B",
+   "4 GiB 余量"
+  ],
+  "available": [
+   "int",
+   "B",
+   "_get_available_ram_bytes() 给出的本机可用内存"
+  ],
+  "size": [
+   "int",
+   "rank 数",
+   "Engram 分片组大小：TP，或 TP×DP"
+  ]
+ }
+}

@@ -33,7 +33,7 @@ python3 skills/codebook/scripts/codebook.py serve books --port 8080
 > curl -fsSL https://gh.io/copilot-install | bash
 > copilot   # 进入后输入 /login 完成授权
 > ```
-> 如需指定模型，可在 `serve` 后追加 `--model <模型名>`。`serve` 按 `books/<name>/<name>_book.html` + `spec.json` 识别每本书，有 `spec.json` 的书即可在网页中编辑。
+> 如需指定模型，可在 `serve` 后追加 `--model <模型名>`。`serve` 识别 `books/` 下两种格式的书：`src/` + `spec/`（打开时在本地渲染到 `_site/`，编辑只改 `spec/` 里的文件），以及旧的 `<name>_book.html` + `spec.json`；两种都可以在网页中编辑。
 >
 > 问答需要源码以外的资料（官方文档、ISA 手册、LLVM 文档、论文、GitHub……）时，Copilot 会自己上网查（CLI 的 web_fetch，只读公网页面，回环、内网地址它自己就拒绝），答案里注明出处，末尾列出查阅过的网页；目录顶部的状态显示「+ 联网」。不想让它上网，在 `serve` 后追加 `--no-web`。
 
@@ -125,12 +125,15 @@ codebook/
 ├── .claude-plugin/plugin.json        # VS Code / Claude Code Agent Plugin 清单
 ├── skills/codebook/
 │   ├── SKILL.md                      # Agent 自动生成 codebook 的固定工作流规范
-│   ├── scripts/codebook.py           # 零依赖 CLI：inventory / render / check / site / serve
-│   └── scripts/assets/katex/         # KaTeX 0.19.1（MIT）：书里写了公式或算法时连同字体内嵌进页面
+│   ├── scripts/codebook.py           # 零依赖 CLI：inventory / render / check / site / migrate / serve
+│   └── scripts/assets/               # book.js / book.css / tvlayout.js，KaTeX 0.19.1（MIT）；site 复制到站点根目录
 └── books/
     └── mega_moe_gfx942/
-        ├── spec.json                 # 结构化配置（导读树与设计说明、段落注释、辅助函数、精注、函数/变量说明）
-        └── mega_moe_gfx942_book.html # 单文件离线 HTML
+        ├── src/                      # 源码快照
+        ├── snapshot.json             # 上游出处、包名、书外导入的名字（签名、docstring、出处）
+        ├── access.json               # （可选）FlyDSL 内核访存指令的 TV layout
+        ├── spec/                     # 人写的内容：book.json（章节、导读树）、docs/（设计说明）、files/（逐文件注释）、shared.json、ext_zh.md
+        └── tools/                    # （可选）这本书专用的脚本，如生成 access.json 用的 IR dump 脚本
 ```
 
 ---

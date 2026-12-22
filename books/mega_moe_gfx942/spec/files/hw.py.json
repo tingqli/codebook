@@ -1,0 +1,89 @@
+{
+ "mod_doc": "内核依赖的 gfx942 硬件常量及 wave/XCD 相关辅助函数。按 CU 数配置 grid 的内核（持久化内核、全卡栅栏）需要独占整张 GPU：空闲 CU 不足时不会变慢，而是直接死锁。",
+ "func_docs": {
+  "_readlane": {
+   "summary": "通过 `v_readlane` 将 wave-uniform 运行时编号 `lane` 的 i32 值 `v` 读入 SGPR。",
+   "ret": "",
+   "helper": "<code>v_readlane</code>：取 wave-uniform 的运行时 lane 的值到 SGPR。稳定 API <code>shuffle_idx</code> 只在 lane 为编译期常量时才生成 readlane，否则是 <code>ds_bpermute</code> 进 VGPR。"
+  },
+  "_sleep": {
+   "summary": "发射 `s_sleep n`（约 `64 * n` 周期），用于自旋等待循环两次轮询之间的退避。",
+   "params": {
+    "n": [
+     "int",
+     "s_sleep 的参数（约 64·n 周期）"
+    ]
+   },
+   "ret": "",
+   "helper": "<code>s_sleep n</code>（约 64·n 周期）：自旋等待两次轮询之间的退避，减轻对显存与 L2 的轮询压力。"
+  },
+  "_sched_fence": {
+   "summary": "插入 `sched_barrier 0`，禁止编译器跨此边界重排任何指令。",
+   "ret": "",
+   "helper": "<code>sched_barrier 0</code>：调度器不能把任何指令移过这一点。K-loop 用它固定 MFMA 与解码 / 退休 FMA 的相对位置。"
+  },
+  "_opaque_tx": {
+   "summary": "在 tile 体开始前通过带副作用的内联汇编 `v_mov_b32` 复制 `tx` 并重新推导 `(tx, lane, wave)`：阻止 LLVM 把 tile 内每 lane 地址计算 hoist 到循环外或核函数开头，消除长活跃区间导致的严重寄存器 spill（main 核 VGPR spill 84→0）。",
+   "ret": "",
+   "helper": "用带副作用的 <code>v_mov_b32</code> 复制 tid 再推 (tx, lane, wave)：LLVM 看不穿，不会把 tile 体内每 lane 的地址计算提到循环外（否则 main 核溢出 84 VGPR / 67 SGPR）。"
+  },
+  "_with_params": {
+   "summary": "为 `fn(**kwargs)` 动态绑定 `params` 函数签名：FlyDSL 据此确定内核参数名、类型与 kernarg 布局顺序。",
+   "ret": ""
+  },
+  "kernel_launcher": {
+   "summary": "把运行 `body`（每 WG `threads` 线程）的 FlyDSL 内核封装为 launcher：按签名接收内核参数、grid 大小（若未固定）和 stream，`attrs` 用于传递 LLVM 函数属性。",
+   "params": {
+    "body": [
+     "Callable",
+     "内核体：带注解参数的函数，或配合 params 的 body(**args)"
+    ],
+    "threads": [
+     "int",
+     "每 WG 线程数（known_block_size）"
+    ],
+    "grid": [
+     "int | str | None",
+     "固定 grid、存放 grid 的参数名，或 None（launcher 多一个 i32_grid 参数）"
+    ]
+   },
+   "ret": "",
+   "helper": "把 <code>body</code> 包成 FlyDSL kernel + launcher：参数从签名或 <code>params</code> 取，grid 固定或取自某个参数，<code>arg_names</code> 供 <code>launch_named</code> 按名传参。"
+  },
+  "kernel_launcher.launch": {
+   "summary": "由 kernel_launcher 生成的 JIT 启动闭包：按 grid/block/stream 发射编译好的 FlyDSL 内核。",
+   "ret": "None"
+  },
+  "reload_kernargs": {
+   "summary": "通过不透明 `s_mov_b64` 基址从 kernarg 段重新加载所有参数返回字典：若直接用循环不变量参数，LLVM 会把持久化内核所有任务分支的地址计算 hoist 出大循环导致寄存器耗尽（main 核 SGPR spill 151→9）。",
+   "params": {
+    "like": [
+     "dict | None",
+     "原参数字典：指针参数按其中同名值的类型还原"
+    ]
+   },
+   "ret": "",
+   "helper": "经不透明基址从 kernarg 段重新 load 全部参数：持久核的任务循环里参数是循环不变量，LLVM 会把各任务分支的地址计算全部提到循环外而溢出寄存器（SGPR spill 9→151）。"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 34,
+   "needle": "NO_PACKED_FP32 =",
+   "title": "禁用 Packed FP32：提速 4–6%",
+   "body": "gfx942 硬件上 <code>v_pk_{fma,mul,add}_f32</code> 永远无法与 MFMA co-issue。通过 <code>-packed-fp32-ops</code> 禁用后，scale 乘法改为标量 <code>v_mul_f32</code>，可与 MFMA 并发。"
+  },
+  {
+   "line": 58,
+   "needle": "def _opaque_tx(",
+   "title": "防止 LLVM Hoist 地址计算",
+   "body": "带副作用的 <code>v_mov_b32</code> 拷贝 <code>tid</code>，让每个 tile 内部重新推导 lane/wave 地址，把 main kernel 的 VGPR spill 从 84 降到 0！"
+  },
+  {
+   "line": 115,
+   "needle": "def reload_kernargs(",
+   "title": "重读 Kernarg 降低 SGPR Spill",
+   "body": "通过 <code>s_mov_b64</code> opaque 基址重新从 kernarg 段读取参数，把 main kernel 的 SGPR spill 从 151 降到 9！"
+  }
+ ]
+}

@@ -1,0 +1,216 @@
+{
+ "mod_doc": "MegaMoE dispatch 用的 TDM 原语：从原始 64 位地址（对端的对称缓冲）直接拼 GROUP0 / GROUP1 描述符，以及按 128 B 块拆分拷贝的规划。",
+ "func_docs": {
+  "_i32": {
+   "summary": "把可能置第 31 位的 Python 整数位型转为有符号 32 位常量（≥ 2^31 时减 2^32），用于描述符常量字。",
+   "params": {
+    "v": "Python int 位型（可置第 31 位）"
+   },
+   "ret": "fx.Int32 常量",
+   "helper": true
+  },
+  "tdm_group1": {
+   "summary": "按编译期 tile 几何打包 2D TDM 描述符的 GROUP1（8 个 i32）：s0 第 17:16 位 data_size=log2(elem_bytes)，tensor_dim 与 tile_dim 取同值（越界检查关闭），s5 为行间距 stride，s6/s7 的 tensor_dim1_stride 设为 dim1（dim1=1 且该字段为 0 会挂死引擎）。三个参数都是编译期常量，整组折叠成 8 个 SGPR 常量。",
+   "params": {
+    "dim0": "每行连续元素数（最内维，1..0xFFFF）",
+    "dim1": "行数（1..0xFFFF）",
+    "elem_bytes": "元素字节数，1/2/4/8",
+    "stride": "行间距（元素），默认 dim0 即密排"
+   },
+   "ret": "Vector[8×i32] IR 值：GROUP1",
+   "helper": true
+  },
+  "tdm_group1_rows_4b": {
+   "summary": "tdm_group1 的运行时版：4 字节元素、每行 32 个（128B）、密排的 GROUP1，只有行数 rows 是运行时值（经 readfirstlane 进 SGPR），8 个字里只有 s2、s4、s6 不是常量。",
+   "params": {
+    "rows": "行数（wave 统一，1..0xFFFF），每行 32 个 4 字节元素"
+   },
+   "ret": "Vector[8×i32] IR 值：GROUP1",
+   "helper": true
+  },
+  "tdm_plan_xfer_4b": {
+   "summary": "把一段 dword 拷贝拆成标量头、128B 对齐的 TDM 行主体和标量尾：要求源/目的地址低 7 位相位相同、dword 对齐、主体至少 2 行，否则整段交给调用者手工搬。依据是 TDM 以整 128B 块提交全局内存，部分覆盖会改写块内其余字节。",
+   "params": {
+    "src_addr": "i64 源起始地址（真实地址）",
+    "dst_addr": "i64 目的起始地址（真实地址）",
+    "n_elems": "要搬的 4 字节元素数"
+   },
+   "ret": "(head, rows)：fx.Int32 头部元素数与 32 元素行数；rows 为 0 表示整段手工搬",
+   "helper": true
+  },
+  "tdm_group0": {
+   "summary": "由 LDS 字节地址和原始 64 位全局地址（例如对端对称缓冲区的 lsa_ptr）打包 GROUP0：s0=1，s1=LDS 地址，s2/s3=全局地址低/高 32 位且 s3 第 31 位置 1（描述符类型）；三个运行时字都过 readfirstlane，保证在 SGPR。",
+   "params": {
+    "lds_addr_i32": "i32 LDS 字节地址（wave 统一）",
+    "global_addr_i64": "i64 全局地址（wave 统一，可为对端对称缓冲区地址）"
+   },
+   "ret": "Vector[4×i32] IR 值：GROUP0"
+  },
+  "tdm_load": {
+   "summary": "用 GROUP0/GROUP1 构造 TDMDescriptor2D，发出 2D 异步 global→LDS 拷贝（tensor_load_to_lds，group2-4 填零）；完成由 tdm_wait 观察。",
+   "helper": true
+  },
+  "tdm_store": {
+   "summary": "用 GROUP0/GROUP1 构造 TDMDescriptor2D，发出 2D 异步 LDS→global 拷贝（tensor_store_from_lds，group2-4 填零）。",
+   "helper": true
+  },
+  "tdm_wait": {
+   "summary": "发出 s_wait_tensorcnt count：等到在途 TDM 传输不多于 count 个。load 与 store 共用一个计数器、按发出顺序退役，无法只等 load。",
+   "params": {
+    "count": "允许仍在途的 TDM 传输数，0 为全部等完"
+   },
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 100,
+   "needle": "(stride >> 32) & 0xFFFF",
+   "title": "dim1 步长",
+   "body": "s6 高半写 dim1 作为 tensor_dim1_stride：上游留 0，但 dim1=1 的描述符遇 0 步长会挂死引擎。"
+  },
+  {
+   "line": 117,
+   "needle": "r = fx.Int32(readfirstlane",
+   "title": "强制 SGPR",
+   "body": "行数过 readfirstlane，保证描述符字来自 SGPR，而不是静默落到 VGPR 搬错字节。"
+  },
+  {
+   "line": 157,
+   "needle": "skew = (s_lo ^ d_lo)",
+   "title": "相位一致",
+   "body": "源和目的在 128B 块内的偏移必须相同，否则主体无法两端同时对齐到 128B。"
+  },
+  {
+   "line": 163,
+   "needle": "usable = (skew == 0)",
+   "title": "可用条件",
+   "body": "相位一致、dword 对齐且主体至少 2 行才走 TDM；否则 head=count、rows=0，整段手工搬。"
+  },
+  {
+   "line": 182,
+   "needle": "fx.Uint64(global_addr_i64) >> 32",
+   "title": "类型位",
+   "body": "高 32 位或上第 31 位（描述符类型字段）；地址来自原始 i64，可以是对端的对称缓冲区。"
+  },
+  {
+   "line": 213,
+   "needle": "tdm_ops.tensor_wait(count)",
+   "title": "共享计数",
+   "body": "s_wait_tensorcnt：load 与 store 共用一个计数器，按发出顺序退役。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    92,
+    104
+   ],
+   "title": "GROUP1 位布局",
+   "html": "<p>s0 第 17:16 位 data_size；s1 高半 tensor_dim0 低 16 位；s2 = dim0 高 16 位 | dim1 低 16 位左移 16；s3 = dim1 高 16 位 | tile_dim0（取 dim0）左移 16；s4 = tile_dim1（取 dim1）；s5 = 行间距 stride；s6 = stride 第 47:32 位 | tensor_dim1_stride 低 16 位（取 dim1）；s7 = 其高 16 位。tensor_dim 等于 tile_dim 即关闭越界检查，填充、原子屏障、多播位都保持 0。</p>"
+  },
+  {
+   "lines": [
+    153,
+    167
+   ],
+   "title": "128B 对齐拆分",
+   "html": "<p>TDM 以整 128B 块提交全局内存：<code>head</code> 是源地址到下一个 128B 边界的元素数，<code>rows</code> 是其后完整的 32 元素行。只有源/目的相位一致（<code>skew</code> 为 0）、dword 对齐且至少 2 行时才返回 (head, rows)，尾部 count − head − 32×rows 由调用者手工搬。</p>"
+  },
+  {
+   "lines": [
+    181,
+    193
+   ],
+   "title": "GROUP0 位布局",
+   "html": "<p>s0 = 1；s1 = LDS 字节地址；s2 = 全局地址低 32 位；s3 = 高 32 位 | 第 31 位（类型字段）。后三个字都经 <code>readfirstlane</code>：地址由 thread_idx 推出，虽按构造 wave 统一，仍强制进 SGPR。</p>"
+  }
+ ],
+ "vars": {
+  "TDM_MAX_DIM": [
+   "int",
+   "",
+   "0xFFFF：GROUP1 中 2D 描述符用到的维度/tile 字段宽度上限"
+  ],
+  "TDM_ROW_FLOOR_BYTES": [
+   "int",
+   "",
+   "128：行宽下限（带宽意义），也是全局提交块大小"
+  ],
+  "TDM_ROW_ELEMS_4B": [
+   "int",
+   "",
+   "32：128B 行的 4 字节元素数"
+  ],
+  "_TDM_ROW_LOG2_4B": [
+   "int",
+   "",
+   "5：log2(32)，元素数换行数的移位量"
+  ],
+  "ds": [
+   "int",
+   "",
+   "data_size 编码 log2(elem_bytes)"
+  ],
+  "stride": [
+   "int",
+   "",
+   "行间距（元素），默认 dim0"
+  ],
+  "r": [
+   "fx.Int32",
+   "",
+   "readfirstlane 后的行数（SGPR）"
+  ],
+  "r_hi": [
+   "fx.Int32",
+   "",
+   "行数左移 16 位，填 s2 与 s6 的高半"
+  ],
+  "row_mask": [
+   "int",
+   "",
+   "127：128B 块内偏移掩码"
+  ],
+  "skew": [
+   "fx.Int32",
+   "",
+   "源与目的地址在 128B 块内的相位差"
+  ],
+  "sub_dword": [
+   "fx.Int32",
+   "",
+   "地址非 4 字节对齐的低 2 位"
+  ],
+  "phase": [
+   "fx.Int32",
+   "",
+   "源地址在 128B 块内的元素偏移"
+  ],
+  "head": [
+   "fx.Int32",
+   "",
+   "到下一个 128B 边界的元素数（不超过 count）"
+  ],
+  "rows": [
+   "fx.Int32",
+   "",
+   "主体的 32 元素行数"
+  ],
+  "usable": [
+   "bool IR",
+   "",
+   "相位一致、dword 对齐且至少 2 行，才交给 TDM"
+  ],
+  "lo": [
+   "fx.Int32",
+   "",
+   "全局地址低 32 位"
+  ],
+  "hi": [
+   "fx.Int32",
+   "",
+   "全局地址高 32 位并置第 31 位（描述符类型）"
+  ]
+ }
+}

@@ -1,0 +1,12 @@
+
+    <svg viewBox="0 0 330 88" width="330" height="88">
+      <text x="6" y="13" font-size="10" font-weight="700" fill="#79c0ff">ds_read_b128 (16B = 4×i32 = 2 个连续 MFMA Step)</text>
+      <rect x="6" y="22" width="154" height="32" rx="4" fill="#2563eb" fill-opacity="0.30" stroke="#60a5fa"/>
+      <text x="83" y="36" text-anchor="middle" font-family="monospace" font-size="9.5" font-weight="700" fill="#e6edf3">Step s (even): [0, 1]</text>
+      <text x="83" y="48" text-anchor="middle" font-family="monospace" font-size="8.5" fill="#93c5fd">8×FP8 (k .. k+7)</text>
+      <rect x="168" y="22" width="156" height="32" rx="4" fill="#059669" fill-opacity="0.30" stroke="#34d399"/>
+      <text x="246" y="36" text-anchor="middle" font-family="monospace" font-size="9.5" font-weight="700" fill="#e6edf3">Step s+1 (odd): [2, 3]</text>
+      <text x="246" y="48" text-anchor="middle" font-family="monospace" font-size="8.5" fill="#6ee7b7">8×FP8 (k+8 .. k+15)</text>
+      <text x="6" y="70" font-family="monospace" font-size="8.8" fill="#9da7b3">配合 16B XOR swizzle 零 Bank Conflict</text>
+      <text x="6" y="83" font-family="monospace" font-size="8.8" fill="#fbbf24">比拆成两条 ds_read_b64 少一半冲突与指令</text>
+    </svg>

@@ -1,0 +1,17 @@
+<pre class="algo" title="\Call{PutThread}{$\v{X}, \v{Y}, \v{Lp}, \v{qi}$}：线程级 put 的三条路径">\If{$\v{qi} \ge \v{cn}$ 或 $\v{Lp} = 0$} \Return \Comment{越界队列、0 字节：什么也不做}
+\State $\v{Ac} \gets \Call{Ballot}{\textbf{true}}$
+\If{$|\v{Ac}| = 1$}
+\State \Call{Solo}{} \Comment{唯一的发送者}
+\Return
+\EndIf
+\If{SameQueue}
+\State 全部活动 lane 一组：最低 lane \Call{ReserveSlot}{$\v{U}(|\v{Ac}| + \v{ks})$}，各 lane 填一个单元，组长 \Call{SubmitC}{}
+\Return
+\EndIf
+\State $m \gets \Call{MatchAny}{\v{kq}}$ \Comment{与我同队列的 lane}
+\If{没有任何 lane 的 $|m| &gt; 1$}
+\State 各自 \Call{ReserveSlot}{$\v{U}(1 + \v{ks})$}，写 COPY 与信号
+\State \Call{ChainPub}{} \Comment{不能各自 submitPacket}
+\Else
+\State \Call{Grouped}{}
+\EndIf</pre><p>第一行就是 n = 0 时“什么也不搬”的原因，也是 0 字节拷贝不再变成 1 GiB 的原因。三条路径的共同点：<b>一个 wave 在任何时刻最多持有一个未发布的预留</b>——这是避免死锁的关键，下面两个子节点分别讲为什么。</p><table><tr><th>路径</th><th>什么时候</th><th>预留 / 门铃</th></tr><tr><td>postSolo</td><td>只有一个活动 lane（例 07、SdmaAllGatherOp 之外的大多数用法）</td><td>1 次 / 1 个</td></tr><tr><td>SameQueue</td><td>调用方承诺全部活动 lane 同一 (peer, q)</td><td>1 次 / 1 个，省掉 match_any</td></tr><tr><td>各一条队列</td><td>活动 lane 的队列两两不同</td><td>每 lane 1 次，并行写，按链分批发布</td></tr><tr><td>分组</td><td>有 lane 共享队列</td><td>每组 1 次 / 1 个，组按最低 lane 依次处理</td></tr></table><p>aggregate 时不敲门铃，但每个 lane 仍要 <code>ccoSdmaPublishStores</code>：敲门铃的 commit 可能来自别的 wave，它的 s_waitcnt 管不到我们的存储，不先落地就可能敲响半个包。</p>

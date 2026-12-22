@@ -1,0 +1,12 @@
+<p>构造是<b>集体操作</b>：MORI 对称堆的分配要求所有 rank 以相同顺序做相同的分配，所以每个 rank 必须用同样的参数建同样的实例。</p>
+<pre class="algo" title="\code{__init__}：集体构造三条路径">\Input{rank、world size、形状、w1 / w2 及 scale、max_tok_per_rank、small_m_mtprs、route_policy、x_quant}
+\Require 所有 rank 以相同参数、相同顺序调用 \Comment{MORI 对称堆的分配是集体操作}
+\State 校验 \Call{Eligible}{形状}，max_tok_per_rank $&gt; 0$，swiglu_limit $\ge 0$，x_quant $\in$ X_QUANTS
+\If{mtype_local $\ne 0$} 警告 \Comment{跨 XCD 的等待只失效 L1，要求本地显存 MTYPE_RW}
+\State policy $\gets$ route_policy 或 \Call{PolicyFor}{CU 数, world, 形状}；large_m_enabled = False 时关掉 hybrid
+\State layer $\gets$ \Call{Layer}{rank, world, 形状, CU / XCD 数, x_quant = per_token} \Comment{三条路径共用、不可变}
+\State $\v{Wd} \gets$ 校验并登记 w1 / w2 及 scale
+\State rows $\gets$ \Call{CheckCapacities}{layer, $\v{scap}$} \Comment{先查容量，再做任何集体分配}
+\State shared $\gets$ \Call{RowBuffers}{rows, …} \Comment{main 与 hybrid 共享：一次调用只走一条路径}
+\State main $\gets$ \Call{ExtendRuntime}{layer, main, shared}；若 large_m 开启：hybrid $\gets$ \Call{ExtendRuntime}{layer, hybrid, shared}
+\If{$\v{scap} &gt; 0$} small $\gets$ \Call{SmallMRuntime}{layer, world $\cdot\ \v{scap}$} \Comment{容量 world × max(small_m_mtprs) 个 token}</pre>

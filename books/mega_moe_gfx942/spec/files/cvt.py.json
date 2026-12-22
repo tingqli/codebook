@@ -1,0 +1,114 @@
+{
+ "mod_doc": "寄存器格式转换：f32 → fp8 (FNUZ) 打包，以及将 fd2 格式 MXFP4 权重解码为 FP8 MFMA 操作数与其每通道缩放因子。",
+ "func_docs": {
+  "_abs_bits": {
+   "summary": "取 f32 的 `|x|` 位模式作为 i32，用于可传播 NaN 的 amax：对这些整数做 `max` 再 bitcast 回 f32 即得最大绝对值，且任意输入为 NaN 时保持 NaN（NaN 的整数位大于 Inf），而 `maxnumf` 会丢弃 NaN。每元素仅需 1 条 `v_and` + 1 条整数 `max`，远少于 `maximumf` 的 `v_max + v_cmp + v_cndmask`。",
+   "ret": "",
+   "helper": "|x| 的 f32 位模式当 i32：整数 max 即最大绝对值，且 NaN 的位模式比 inf 大，NaN 会传播（maxnumf 会丢掉 NaN）。"
+  },
+  "_amax_floor": {
+   "summary": "将 `_abs_bits` 整数最大值还原为 f32 并施加下界 `2^-117`（NaN 保持 NaN）。低于该下界的组按此下界量化，确保任何正常 FP32 amax 的最大值仍落在正常 FP8 范围内。",
+   "params": {
+    "bits": [
+     "fx.Int32",
+     "_abs_bits 归约出的 amax 位模式"
+    ]
+   },
+   "ret": "",
+   "helper": "amax 位 → f32，并设下界 2⁻¹¹⁷：240/amax 在 2⁻¹²⁰ 以下溢出 FP32，amax/240 在 2⁻¹¹⁸ 以下成次正规数。"
+  },
+  "_fp8x4_pack": {
+   "summary": "将 4 个 f32 打包为 1 个 i32 内的 4 个 fp8 (FNUZ)：饱和截断到 `±240`、最近偶数舍入、并将舍入到零的负零映射为 `+0`（FNUZ 没有 -0，`0x80` 是 NaN）。使用 `minnumf/maxnumf`（各 1 条指令），因此 NaN 会打包成 240 (`0x7F`)，真正的 NaN 经由调用方的 `_abs_bits` amax 通过 scale 传播到输出；相比改用 NaN 传播的 `minimumf/maximumf`，可在 gemm1 中省下 324 条指令，且避免 `±Inf` 变成 `0 * Inf` 被下游 `maxnumf` 吞掉。",
+   "params": {
+    "c": [
+     "fx.Value",
+     "操作数 c"
+    ]
+   },
+   "ret": "",
+   "helper": "4 个 f32 → 4 个 FP8-FNUZ（一个 i32）：饱和到 ±240、最近偶数舍入、舍入成 -0 的改成 +0（FNUZ 的 0x80 是 NaN）。"
+  },
+  "_quant_fp8": {
+   "summary": "将本 lane 的 f32 列表 `vals`（4 的倍数）按对齐的 `lanes`（2 的幂）组内尺度量化为 `(fp8 字列表, f32 scale)`：scale 为 `max(amax, 2^-117) / 240`，全零组返回 1。",
+   "params": {
+    "vals": [
+     "list[fx.Float32]",
+     "本 lane 的 f32 值（4 的倍数个）"
+    ],
+    "lanes": [
+     "int",
+     "共享一个 scale 的对齐 lane 数（2 的幂：16 = 128 列组，64 = 整行）"
+    ]
+   },
+   "ret": "",
+   "helper": "lane 的 f32 值按 <code>lanes</code> 个 lane 的组量化：组内 shuffle_xor 归约 amax，scale = max(amax, 2⁻¹¹⁷)/240（全零组 1）。quant 内核与 small_M Producer 共用。"
+  },
+  "_perm_u32": {
+   "summary": "封装底层 rocdl.perm_b32 (v_perm_b32)：按 sel 的 4 个字节索引从 (hi, lo) 8 字节查找表中一次查出 4 字节。",
+   "params": {
+    "sel": [
+     "fx.Uint32",
+     "v_perm_b32 的 4 字节选择掩码"
+    ]
+   },
+   "ret": "fx.Uint32",
+   "helper": "<code>v_perm_b32</code>：按运行时选择子从 8 字节表里一次查 4 个字节。fd2 解码的 LUT 查表全靠它，移位和掩码做不到。"
+  },
+  "_fp4x8_to_fp8x8_fast": {
+   "summary": "极速将 1 个 fd2 dword（8 个 FP4 nibble）经 8 项 FP8 LUT 解码为 8 个带 32-K scale 的 FP8-FNUZ 向量。",
+   "ret": "Vector[8, Float8E4M3FNUZ]"
+  },
+  "_fp8_lut_predelta": {
+   "summary": "根据 32-K 组的 fd2 scale 字节（`min(max_code - code, 11) * 8`，已广播到 4 个字节）生成该组的 8 项 FP8 查找表 LUT。",
+   "params": {
+    "delta": [
+     "fx.Uint32",
+     "广播到 4 字节的相对指数差 min(max_code-code, 11)*8"
+    ]
+   },
+   "ret": ""
+  },
+  "_channel_factor": {
+   "summary": "以 f32 计算 `2^(exponent - 127 - 5)`（安全处理次正规数）。",
+   "params": {
+    "exponent": [
+     "fx.Int32",
+     "通道最大 e8m0 指数 max_code"
+    ]
+   },
+   "ret": ""
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 12,
+   "needle": "def _abs_bits(",
+   "title": "NaN 传播的极速 Amax",
+   "body": "把 <code>|x|</code> bitcast 为 <code>Int32</code> 后做整数 max：IEEE-754 中 NaN 的位模式大于 Inf，天然传播 NaN（而 <code>maxnumf</code> 会吞掉 NaN），且只需 <code>v_and + v_max_i32</code>。"
+  },
+  {
+   "line": 32,
+   "needle": "def _fp8x4_pack(",
+   "title": "4×FP32 → 4×FP8-FNUZ 打包与去 -0",
+   "body": "先饱和截断到 <code>±240</code>，用两条 <code>cvt_pk_fp8_f32</code> 打包进 1 个 i32，最后用无分支位运算 <code>(~(mag + 0x7F7F7F7F)) &amp; 0x80808080</code> 把所有 <code>-0 (0x80)</code> 清成 <code>+0 (0x00)</code>。"
+  },
+  {
+   "line": 98,
+   "needle": "def _fp4x8_to_fp8x8_fast(",
+   "title": "4 条指令解 8 个带 Scale 的 FP8",
+   "body": "用 <code>raw &amp; 0x07070707</code> 和 <code>(raw &gt;&gt; 4) &amp; 0x07070707</code> 作 selector 查 <code>v_perm_b32(hi, lo, sel)</code> 得到 8 个正数幅度，再直接把符号位 OR 上去！"
+  },
+  {
+   "line": 108,
+   "needle": "def _fp8_lut_predelta(",
+   "title": "神奇常量：把 2^(5-delta) 折进 LUT",
+   "body": "<code>0x6C686080</code> / <code>0x7C787470</code> 的 8 个字节正好是 FP4 正数 <code>{0, 0.5, 1, 1.5, 2, 3, 4, 6} × 2⁵</code> 的 FP8-FNUZ 编码。直接减去广播后的 <code>delta*8</code>，并把 byte 0 掩码归零，瞬间得到当前 32-K group 的完整 LUT！"
+  },
+  {
+   "line": 117,
+   "needle": "def _channel_factor(",
+   "title": "Epilogue 通道还原因子",
+   "body": "计算 $2^{\\text{max\\_code} - 127 - 5}$（安全处理次正规数），与 LUT 隐含的 $2^{5 - \\Delta}$ 相乘正好还原真实权重 scale $2^{\\text{code}-127}$。"
+  }
+ ]
+}

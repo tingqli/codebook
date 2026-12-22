@@ -1,0 +1,1 @@
+<p>写包用 agent 域的 32 位原子写，一次一个 dword：保证每个 dword 恰好是一次 32 位存储，不会被编译器合并、拆分或推迟；Q 是未缓存内存，写直接到显存，随后 submitPacket 的 <code>s_waitcnt 0</code> 等它们全部落地。回绕补齐写的是全 0 的 dword：引擎把它解码成 op = 0 的 NOP（count = 0，只占一个 dword）逐个跳过，所以环尾剩多少字节都能填满。<code>static_assert</code> 限制包不超过 64 个 dword（注释说“一个 warp 能写完”；这里实际由一个 lane 顺序写）。</p>

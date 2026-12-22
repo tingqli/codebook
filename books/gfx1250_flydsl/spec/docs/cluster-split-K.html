@@ -1,0 +1,1 @@
+<p>split-K 时 cluster = (1, split_k, 1)：每个 rank 用 BufferCopy128b（设备域缓存策略）把 FP32 累加器写进 workspace 中本 tile 的第 k_rank 个平面，<code>s_wait_storecnt(0)</code> 后过 cluster 屏障，rank 0 读出全部平面按 rank 顺序相加，再走普通尾声。</p>

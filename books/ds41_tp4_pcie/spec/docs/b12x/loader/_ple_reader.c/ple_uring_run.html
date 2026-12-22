@@ -1,0 +1,1 @@
+<p>先把所有空闲槽填满（<a class="line-jump" data-jump="b12x/loader/_ple_reader.c::ple_submit_wave"><code>ple_submit_wave</code></a>），然后循环：等完成 → 逐个 <a class="line-jump" data-jump="b12x/loader/_ple_reader.c::ple_scatter"><code>ple_scatter</code></a>（把这个任务覆盖的片段拷到暂存区）→ 归还槽 → 没有错误就再补一波。提交或等待失败会把读者标为不可用。</p>

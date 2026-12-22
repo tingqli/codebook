@@ -1,0 +1,1 @@
+<p>和 anvil 的 <a class="line-jump" data-jump="include/mori/core/transport/sdma/anvil_device.hpp::anvil::SdmaQueueDeviceHandle::submitPacket">submitPacket</a> 同一条链：等 C = b，然后写 wptr、门铃、C。区别是三次存储之间不再各做一次 s_waitcnt，只在开头 publish 一次包的内容，靠 <code>signal_fence</code> 防编译器重排，依赖三次写按序落地（注释特意说明与上游不同）。</p>

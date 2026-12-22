@@ -1,0 +1,2 @@
+<p><code>ws</code> 的区域偏移（i32）：<code>counts</code> 占 <code>NPES·E_GLOBAL</code>，随后 <code>CFLAG[NPES]</code>、<code>FFLAG[NPES]</code>、<code>ARRIVED[...]</code>。
+counts 的第 s 行由源卡 s 的 prep 写入；<code>CFLAG[s] / FFLAG[s]</code> 由 rank s 写 epoch；<code>ARRIVED[b]</code> 由各卡 Producer 原子加。</p>

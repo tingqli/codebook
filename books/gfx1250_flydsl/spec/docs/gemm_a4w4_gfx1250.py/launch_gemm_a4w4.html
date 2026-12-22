@@ -1,0 +1,1 @@
+<p>通用 MXFP4 GEMM：A、B 都是 E2M1（一行 K/2 字节），E8M0 scale 按 32×4 shuffle。权重放在 WMMA 的 A 位置，<code>v_wmma_scale_f32_32x16x128_f4</code> 一次算 32（N）× 16（M）× 128（K），累加器每 lane 16 个 f32。</p><p>约束：tile_k ∈ {128, 256, 512, 1024}，2–4 级；cluster_n · split_k ≤ 16。进入 kernel 先把整块 LDS 清零加屏障，K 尾的 tile 不会读到上一轮的残值。</p>

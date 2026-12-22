@@ -1,0 +1,368 @@
+{
+ "mod_doc": "MLA decode 与 MQA logits 共用的常量与小工具：wave 布局、FP8 WMMA atom、softmax 轮转、指令预取。",
+ "func_docs": {
+  "_instruction_prefetch": {
+   "summary": "用 inline asm 连发 num_pages 条 s_prefetch_inst_pc_rel，按 4 KiB 一页把当前 PC 之后的指令预取进指令缓存；在 kernel 开头调用，减少大 kernel 首次取指的停顿。",
+   "params": {
+    "num_pages": "预取页数（每页 0x1000 = 4 KiB）"
+   },
+   "helper": true
+  },
+  "_xor16_f32": {
+   "summary": "用 v_permlanex16_b32（两个恒等选择子）取 wave32 另一 16-lane 半区同号 lane（lane 异或 16）的 f32 值；用来合并两半 lane 各自的行最大值 / 行和。",
+   "params": {
+    "value": "本 lane 的 f32 值"
+   },
+   "ret": "fx.Float32：lane^16 上的 value",
+   "helper": true
+  },
+  "_concat_wmma_operand": {
+   "summary": "把 4 个 Vector[4×i32]（各一次 b128 读取，16 B）按 K 顺序拼成 16 dword，即 16×16×128 FP8 WMMA 每 lane 64 B 的操作数。",
+   "params": {
+    "chunks": "4 个 Vector[4×i32]，按 K 顺序"
+   },
+   "ret": "Vector[16×i32]",
+   "helper": true
+  },
+  "_concat_wmma_operand_k64": {
+   "summary": "把 2 个 Vector[4×i32] 拼成 8 dword，即 16×16×64 FP8 WMMA 每 lane 32 B 的操作数（RoPE 64 维部分）。",
+   "params": {
+    "chunks": "2 个 Vector[4×i32]，按 K 顺序"
+   },
+   "ret": "Vector[8×i32]",
+   "helper": true
+  },
+  "_concat_ds_tr8_b64": {
+   "summary": "把 4 次 ds_load_tr8_b64 的结果（各 2 dword，对应 4 个 16-token 子块）拼成 8 dword 的 V 操作数（16 维 × 64 token）。",
+   "params": {
+    "chunks": "4 个 Vector[2×i32]，按 16-token 子块顺序"
+   },
+   "ret": "Vector[8×i32]",
+   "helper": true
+  },
+  "_rmem_i32": {
+   "summary": "分配 n 个 i32 的寄存器张量（rmem）并写入 value，供 fx.gemm 当 WMMA 操作数使用。",
+   "params": {
+    "n": "dword 个数",
+    "value": "要放入的 Vector[n×i32]"
+   },
+   "ret": "rmem 张量（n×i32）",
+   "helper": true
+  },
+  "make_fp8_wmma_atom": {
+   "summary": "构造 16×16×k、E4M3 输入、F32 累加的 WMMA 原子：k=128 即 v_wmma_f32_16x16x128_fp8_fp8，k=64 即 16x16x64；paged MQA logits kernel 也复用它。",
+   "params": {
+    "k": "K 维长度（64 或 128）"
+   },
+   "ret": "MMA 原子",
+   "helper": true
+  },
+  "_pack_fp8x4": {
+   "summary": "用两次 v_cvt_pk_fp8_f32 把 values[base..base+3] 四个 f32 打包成一个 dword 的 4 个 FP8（先写低 16 位，再写高 16 位）；本页大小 1 的 kernel 不用它（改用 pk8 转换），供同目录其它 MLA kernel 使用。",
+   "params": {
+    "values": "f32 值序列",
+    "base": "起始下标（打包 base..base+3）"
+   },
+   "ret": "fx.Int32：4 个 fp8",
+   "helper": true
+  },
+  "_dwordx4_iter": {
+   "summary": "把指针重解释为 16 B 对齐的 i32 指针（保留原地址空间），便于按 dwordx4 访问。",
+   "params": {
+    "ptr": "原指针（任意地址空间）"
+   },
+   "ret": "重定型后的指针",
+   "helper": true
+  },
+  "make_global_load_b128": {
+   "summary": "返回闭包 load：用 UniversalCopy(128) 拷贝原子做一次 128 bit 读取到寄存器；本文件 kernel 不用，留给其它 kernel 共用。",
+   "ret": "函数 load(base, dword_offset)",
+   "helper": true
+  },
+  "make_global_load_b128.load": {
+   "summary": "从 base 加 dword_offset（以 i32 计）处读 4 个 dword 到寄存器张量并返回。",
+   "params": {
+    "base": "i32 指针",
+    "dword_offset": "dword 偏移"
+   },
+   "ret": "Vector[4×i32]",
+   "helper": true
+  },
+  "wave_layout": {
+   "summary": "决定 M 方向（头 × 查询位置）怎样切成 16 行组并分给 4 个 wave：头数大于 64 时每 item 只 1 个查询行，否则按 MTP 打包最多 128 个头行；组数超过 4 时每 wave 两组；剩余 wave 数用来切 512 个输出列。非法组合抛 ValueError。",
+   "params": {
+    "num_q_heads": "查询头数（16/32/64/96/128）",
+    "max_seqlen_q": "每请求最大查询行数（MTP，≤4）"
+   },
+   "ret": "(q_tile_rows, head_groups, groups_per_wave, m_waves, dv_waves)"
+  },
+  "_unhoisted": {
+   "summary": "用带副作用的 inline asm v_mov_b32 复制一个 i32 到 VGPR：编译器无法把基于它的计算提前或与循环前的同值合并（epilogue 里重取 lane 号用）。",
+   "params": {
+    "value": "要复制的 i32（如 lane_id）"
+   },
+   "ret": "fx.Int32（VGPR 副本）",
+   "helper": true
+  },
+  "_softmax_all": {
+   "summary": "softmax 生成器的总控：为 G 个 16 行组各建一个 softmax_group 生成器并轮转推进（每推进一步 yield 一次，好穿插到 PV WMMA 之间）；全部结束后用 ballot 合成全 wave 的 any_rescale，并按 max、sum、alpha、any_rescale、P 的顺序把结果写入 out。",
+   "params": {
+    "softmax_group": "单组 softmax 生成器函数（即 _softmax_group）",
+    "qk_accs": "每组 4 个 n-tile 的 QK 累加器",
+    "running_max": "每组运行最大值列表",
+    "running_sum": "每组运行和列表",
+    "out": "结果列表，函数把结果追加进去"
+   },
+   "ret": "生成器；结果写进 out",
+   "helper": true
+  },
+  "_round_robin": {
+   "summary": "轮转推进一组生成器：每轮对每个活跃生成器 next 一次，耗尽的移除；每推进一次自己也 yield 一次。",
+   "params": {
+    "steppers": "生成器列表"
+   },
+   "ret": "生成器",
+   "helper": true
+  },
+  "_drain": {
+   "summary": "把生成器一次跑完，不做任何穿插（首个 tile 的 softmax、收尾时剩余的 softmax 步骤）。",
+   "params": {
+    "stepper": "生成器"
+   },
+   "helper": true
+  },
+  "_min_u32": {
+   "summary": "无符号最小值 arith.minui。ring_slot_add 用它做 (slot+step) 取模 5：未回绕时 advanced−5 为负数，按无符号看是极大值。",
+   "params": {
+    "lhs": "i32（按无符号比较）",
+    "rhs": "i32（按无符号比较）"
+   },
+   "ret": "fx.Int32",
+   "helper": true
+  },
+  "_wait_scalars": {
+   "summary": "一条空 inline asm，用 's' 约束引用这些值：迫使它们此刻已在 SGPR 里，也就是让标量 buffer load（页号）在这一点等待完成。",
+   "params": {
+    "values": "i32 值列表（标量加载结果）"
+   },
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 11,
+   "needle": "_XOR16_SEL_HI = 0xFEDCBA98 - (1 << 32)",
+   "title": "XOR16 选择子",
+   "body": "permlanex16 本身从另一 16-lane 半区取值，两组选择子都是恒等排列，于是 lane l 拿到 lane l^16 的值。减 2^32 只是让常量落在有符号 i32 内。"
+  },
+  {
+   "line": 18,
+   "needle": "s_prefetch_inst_pc_rel",
+   "title": "指令预取",
+   "body": "每行预取 PC 之后一个 4 KiB 页的指令；kernel 开头用 4 页（16 KiB）。"
+  },
+  {
+   "line": 61,
+   "needle": "fx.rocdl.WMMA(",
+   "title": "FP8 WMMA 原子",
+   "body": "16×16×k 的 E4M3 WMMA，F32 累加；wave32 下每 lane 持 64 B（k=128）或 32 B（k=64）操作数、8 个 f32 累加值。"
+  },
+  {
+   "line": 133,
+   "needle": "q_tile_rows = 1 if num_q_heads * 2 > PLANNER_PACKED_Q_BUDGET",
+   "title": "打包预算",
+   "body": "头数大于 64 时每个 item 只放 1 个查询行（MTP 由规划器拆成多个 item）；否则一个 item 打包全部 max_seqlen_q 行。"
+  },
+  {
+   "line": 142,
+   "needle": "groups_per_wave = MAX_GROUPS_PER_WAVE if groups > NUM_WAVES",
+   "title": "每 wave 两组",
+   "body": "16 行组多于 4 个才让一个 wave 拿两组（同一查询位置的相邻头组），两组共用同一份 K/V 读取。"
+  },
+  {
+   "line": 163,
+   "needle": "\"v_mov_b32 $0, $1\"",
+   "title": "防止提升",
+   "body": "带副作用的 v_mov 让编译器把结果当作未知值：基于它的 lane 地址计算只能在 epilogue 原地生成，不会在 KV 循环外提前算好而长期占用寄存器。"
+  },
+  {
+   "line": 191,
+   "needle": "rocdl.ballot(T.i32",
+   "title": "wave 级投票",
+   "body": "ballot 把各 lane 的 needs_rescale 汇成 32 位掩码；非零则整个 wave 走一次统一的重缩放分支。"
+  },
+  {
+   "line": 222,
+   "needle": "arith.minui(",
+   "title": "无符号取小",
+   "body": "min(a, a−5) 按无符号比较：a 小于 5 时 a−5 回绕成大数，结果为 a；否则为 a−5，等价于取模 5。"
+  },
+  {
+   "line": 232,
+   "needle": "\",\".join([\"s\"] * len(values))",
+   "title": "强制落 SGPR",
+   "body": "每个值都用 's' 约束：汇编前它们必须就绪于 SGPR，编译器只能在此处插入对标量加载的等待。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    37,
+    56
+   ],
+   "title": "操作数拼接",
+   "html": "<p>WMMA 操作数在 FlyDSL 中是一个 i32 向量：<code>_concat_wmma_operand</code> 把 4 次 b128 读取拼成 16 dword（16×16×128 fp8），<code>_concat_wmma_operand_k64</code> 拼 8 dword（16×16×64），<code>_concat_ds_tr8_b64</code> 把 4 次 8 B 转置读拼成 8 dword。<code>_rmem_i32</code> 再把向量放进寄存器张量交给 <code>fx.gemm</code>。</p>"
+  },
+  {
+   "lines": [
+    126,
+    153
+   ],
+   "title": "wave 布局求解",
+   "html": "<p>M 方向按 16 行组切分：<b>行组 = 16 个头 × 1 个查询位置</b>。组数超过 4 时每 wave 两组（同一查询位置的相邻头组），<code>m_waves</code> 个 wave 分行组，剩下的倍数 <code>dv_waves</code> 把 512 列输出切开；例如 16 头单查询行时 4 个 wave 都算同一组 QK，各做 128 列 PV。</p>"
+  },
+  {
+   "lines": [
+    170,
+    198
+   ],
+   "title": "多组 softmax 交织",
+   "html": "<p>每组 softmax 是一个带 <code>yield</code> 的 Python 生成器，<code>_round_robin</code> 轮流推进它们；调用方在每条 PV WMMA 后 <code>next</code> 一次，于是 softmax 的指令在追踪阶段就被插到 WMMA 之间。全部完成后 <code>ballot</code> 求出 wave 级 any_rescale。</p>"
+  },
+  {
+   "lines": [
+    201,
+    216
+   ],
+   "title": "生成器工具",
+   "html": "<p><code>_round_robin</code> 每推进一个子生成器就 yield 一次，耗尽的移出；<code>_drain</code> 一次跑完（不穿插）；<code>_DONE</code> 是 <code>next</code> 的默认哨兵。</p>"
+  }
+ ],
+ "vars": {
+  "_XOR16_SEL_LO": [
+   "int",
+   "",
+   "permlanex16 低 8 个 lane 的选择子 0x76543210（恒等）"
+  ],
+  "_XOR16_SEL_HI": [
+   "int",
+   "",
+   "permlanex16 高 8 个 lane 的选择子 0xFEDCBA98（恒等），减 2^32 落入有符号 i32"
+  ],
+  "BLOCK_THREADS": [
+   "int",
+   "",
+   "每 WG 128 线程"
+  ],
+  "WAVE_SIZE": [
+   "int",
+   "",
+   "wave32"
+  ],
+  "NUM_WAVES": [
+   "int",
+   "",
+   "每 WG 4 个 wave"
+  ],
+  "HEADS_PER_GROUP": [
+   "int",
+   "",
+   "一个 16 行组 = 16 个头（WMMA 的 16 列）"
+  ],
+  "MAX_GROUPS_PER_WAVE": [
+   "int",
+   "",
+   "一个 wave 最多 2 个 16 行组"
+  ],
+  "SUPPORTED_NUM_Q_HEADS": [
+   "tuple",
+   "",
+   "支持的头数 16/32/64/96/128"
+  ],
+  "PLANNER_PACKED_Q_BUDGET": [
+   "int",
+   "",
+   "一个 work item 最多打包 128 个头行（头数 × 查询行）"
+  ],
+  "QK_NOPE_HEAD_DIM": [
+   "int",
+   "",
+   "QK 的 NoPE 部分 512 维"
+  ],
+  "QK_ROPE_HEAD_DIM": [
+   "int",
+   "",
+   "QK 的 RoPE 部分 64 维"
+  ],
+  "QK_HEAD_DIM": [
+   "int",
+   "",
+   "QK 总维度 576 = KV 行字节数（fp8）"
+  ],
+  "V_HEAD_DIM": [
+   "int",
+   "",
+   "V 维度 512（取 KV 行前 512 字节）"
+  ],
+  "PV_D_TILES": [
+   "int",
+   "",
+   "输出 512 列分成 32 个 16 列块"
+  ],
+  "q_tile_rows": [
+   "int",
+   "",
+   "每 work item 的查询行数：头数大于 64 时为 1，否则为 max_seqlen_q"
+  ],
+  "head_groups": [
+   "int",
+   "",
+   "头组数 = 头数/16"
+  ],
+  "q_slots": [
+   "int",
+   "",
+   "查询槽数 1/2/4（3 行也占 4 槽）"
+  ],
+  "groups": [
+   "int",
+   "",
+   "16 行组总数 = head_groups × q_slots"
+  ],
+  "groups_per_wave": [
+   "int",
+   "",
+   "每 wave 组数 G：组数超过 4 时为 2"
+  ],
+  "m_waves": [
+   "int",
+   "",
+   "负责不同行组的 wave 数"
+  ],
+  "dv_waves": [
+   "int",
+   "",
+   "同一行组在输出列方向切分的 wave 数（4 // m_waves）"
+  ],
+  "results": [
+   "list",
+   "G 个列表",
+   "每组 softmax 生成器的结果容器"
+  ],
+  "rescales": [
+   "fx 布尔",
+   "",
+   "各组 needs_rescale 的按 lane 或"
+  ],
+  "any_rescale": [
+   "fx 布尔",
+   "",
+   "ballot 后：wave 内是否有 lane 需要重缩放"
+  ],
+  "_DONE": [
+   "object",
+   "",
+   "生成器耗尽的哨兵值"
+  ]
+ }
+}

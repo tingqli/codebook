@@ -1,0 +1,44 @@
+<p>gfx942 没有 FP4 MFMA：W 在 K-loop 里解码成 FP8 再进 MFMA。离线把 preshuffle 格式改成 <b>fd2</b>，让运行时解码只要 4 条指令（含 2 条 <code>v_perm_b32</code>）就把一个 dword 变成
+8 个已乘好 32-K 组 scale 的 FP8-FNUZ：</p>
+<div class="diagram-box">
+      <svg class="diagram" viewBox="0 0 840 245" width="840" height="245">
+        <text x="20" y="24" font-size="13" font-weight="700" fill="currentColor">① Nibble 重排 (_fast_decode)：消灭解包交错 v_perm，把符号位直接对齐到 bit 7</text>
+        <rect x="20" y="38" width="350" height="52" rx="6" fill="#58a6ff" fill-opacity="0.10" stroke="#58a6ff"/>
+        <text x="195" y="58" text-anchor="middle" font-size="11.5" font-weight="600" fill="currentColor">原始 preshuffle 1 dword (8 个 FP4: k0..k7)</text>
+        <text x="195" y="78" text-anchor="middle" font-family="monospace" font-size="11" fill="#59636e">[k1|k0] [k3|k2] [k5|k4] [k7|k6]</text>
+        <text x="398" y="68" text-anchor="middle" font-size="18" fill="#58a6ff">→</text>
+        <rect x="425" y="38" width="395" height="52" rx="6" fill="#2da44e" fill-opacity="0.12" stroke="#2da44e"/>
+        <text x="622" y="58" text-anchor="middle" font-size="11.5" font-weight="600" fill="currentColor">fd2 1 dword：byte j = (k_{j+4} &lt;&lt; 4) | k_j，且 -0(0x8)→0</text>
+        <text x="622" y="78" text-anchor="middle" font-family="monospace" font-size="11" fill="#59636e">[k4|k0] [k5|k1] [k6|k2] [k7|k3]  (k4..k7 符号已在 bit7!)</text>
+
+        <text x="20" y="124" font-size="13" font-weight="700" fill="currentColor">② 指数折叠 (_predelta + _fp8_lut_predelta)：32-K group scale 变成 LUT 的单条减法</text>
+        <rect x="20" y="138" width="250" height="86" rx="6" fill="#a371f7" fill-opacity="0.12" stroke="#a371f7"/>
+        <text x="145" y="158" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">离线 _predelta</text>
+        <text x="145" y="177" text-anchor="middle" font-family="monospace" font-size="11" fill="currentColor">max_code = max_g(code[n, g])</text>
+        <text x="145" y="195" text-anchor="middle" font-family="monospace" font-size="11" fill="currentColor">delta = min(max_code - code, 11)</text>
+        <text x="145" y="213" text-anchor="middle" font-family="monospace" font-size="11" fill="#59636e">存 delta * 8 (步长=FP8 指数位)</text>
+        <text x="292" y="185" text-anchor="middle" font-size="18" fill="#a371f7">→</text>
+        <rect x="312" y="138" width="248" height="86" rx="6" fill="#d29922" fill-opacity="0.12" stroke="#d29922"/>
+        <text x="436" y="158" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">K-Loop 内生成 8 项 FP8 LUT</text>
+        <text x="436" y="177" text-anchor="middle" font-family="monospace" font-size="11" fill="currentColor">lo = (0x6C686080 - d8) &amp; ~0xFF</text>
+        <text x="436" y="195" text-anchor="middle" font-family="monospace" font-size="11" fill="currentColor">hi =  0x7C787470 - d8</text>
+        <text x="436" y="213" text-anchor="middle" font-size="10.5" fill="#59636e">每个有效 FP4 隐含乘了 2^(5-delta)</text>
+        <text x="582" y="185" text-anchor="middle" font-size="18" fill="#d29922">→</text>
+        <rect x="602" y="138" width="218" height="86" rx="6" fill="#1f6feb" fill-opacity="0.12" stroke="#1f6feb"/>
+        <text x="711" y="158" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">Epilogue 统一还原</text>
+        <text x="711" y="180" text-anchor="middle" font-family="monospace" font-size="11" fill="currentColor">_channel_factor(max_code)</text>
+        <text x="711" y="198" text-anchor="middle" font-family="monospace" font-size="11" fill="currentColor">= 2^(max_code - 127 - 5)</text>
+        <text x="711" y="215" text-anchor="middle" font-size="10.5" fill="#59636e">两项相乘 = 2^(code - 127) ✓</text>
+      </svg>
+      <div class="diagram-caption">图 2-1：fd2 权重位重排与运行时零乘法 Scale 折叠原理</div>
+    </div>
+<pre class="algo" title="\code{prepare_weights}：a16w4 preshuffle → fd2">\Input{$\v{W1}, \v{S1}$，$\v{W2}, \v{S2}$（同一块 GPU）}
+\Output{fd2 形式：W 形状不变；scale = fd2 scale 字节 $\|$ $\v{emax}$} \Comment{用时 \Call{TailExp}{scale} 切出 $\v{emax}$，epilogue 乘 \Call{ChannelFactor}{$\v{emax}$}}
+\ForAll{$(W, S) \in \{(\v{W1}, \v{S1}), (\v{W2}, \v{S2})\}$}
+\State 要求 $N \bmod 32 = 0$，$K \bmod 256 = 0$，每 32 个 K 一个 scale 字节
+\If{$\exists\, s = \texttt{0xFF}$} 拒绝 \Comment{e8m0 的 NaN；fd2 没有 NaN}
+\State $S&#x27;, \v{emax} \gets$ \Call{Predelta}{$W, S$} \Comment{比通道最大 scale 小 $2^{11}$ 以上又非零的组：拒绝}
+\State $W&#x27; \gets$ \Call{FastDecode}{$W$} \Comment{运行时 4 条指令解出 8 个已乘 scale 的 FP8}
+\State 输出 $W&#x27;$，$S&#x27; \,\|\, \v{emax}$
+\EndFor</pre>
+<p>拒绝：e8m0 0xFF（NaN）；比通道最大 scale 小 2¹¹ 以上却含非零值的组（解码会把它冲成 0）。</p>

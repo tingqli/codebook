@@ -1,0 +1,568 @@
+{
+ "mod_doc": "b12x Engram 的 Triton kernel：token 压缩、24 头 n-gram 哈希、FP8 行查表与反量化，以及包装成 torch 自定义算子。",
+ "func_docs": {
+  "_compress": {
+   "summary": "程序 i 处理一个 token：把原始 token id 经 token_map 映射到分词器归一化后的压缩词表 id。越界 id（<0 或 ≥V）、token_mask 为 False 或 i 超出 num_tokens 的位置写 -1，后续哈希把 -1 当作阻断。",
+   "params": {
+    "ids": [
+     "int64*",
+     "原始 token id [max_tokens]"
+    ],
+    "token_mask": [
+     "bool*",
+     "[max_tokens]，False=排除"
+    ],
+    "token_map": [
+     "int64*",
+     "[V] 原始 id → 压缩 id"
+    ],
+    "num_tokens": [
+     "int32*",
+     "设备端活跃 token 数"
+    ],
+    "compressed": [
+     "int64*",
+     "输出 [max_tokens] 压缩 id，-1=阻断"
+    ],
+    "V": "原始词表大小 vocab_size"
+   },
+   "ret": "None（写 compressed）",
+   "helper": true
+  },
+  "_hash": {
+   "summary": "程序 (t, head) 算一个 token 一个头的全局行号：order = head // 8 + 2（头 0–7 为 2-gram，8–15 为 3-gram，16–23 为 4-gram），对 lag < order 从本块或请求已提交历史取压缩 id，遇到 -1 后该 lag 及更远的全换成 PAD，乘以本层该 lag 的奇数乘子后异或，再对该头素数取模并加上该头在本层拼接表中的偏移。不活跃 token 写 -1。",
+   "params": {
+    "compressed": [
+     "int64*",
+     "[max_tokens] 压缩 id，-1=阻断"
+    ],
+    "starts": [
+     "int32*",
+     "query_start_loc：各请求在本批的首个 token"
+    ],
+    "slots": [
+     "int32*",
+     "request_slots：请求 → committed_history 行"
+    ],
+    "history": [
+     "int64*",
+     "[max_requests, 3] 每个请求最近 3 个已提交 token 的压缩 id"
+    ],
+    "num_tokens": [
+     "int32*",
+     "设备端活跃 token 数"
+    ],
+    "request_ids": [
+     "int32*",
+     "每个 token 所属请求，-1=无"
+    ],
+    "multipliers": [
+     "int64*",
+     "[4] 本层各 lag 的乘子"
+    ],
+    "primes": [
+     "int64*",
+     "[24] 各头素数（子表大小）"
+    ],
+    "offsets": [
+     "int64*",
+     "[24] 各头子表起始行"
+    ],
+    "hashes": [
+     "int64*",
+     "输出 [max_tokens, 24] 全局行号"
+    ],
+    "PAD": "PAD 的压缩 id"
+   },
+   "ret": "None（写 hashes）"
+  },
+  "_lookup": {
+   "summary": "程序 (t, head) 读一行 256 个 FP8 E4M3 字节和 8 个 E8M0 scale 字节（每 32 个值一个），反量化成 BF16 写到 out[t, head*256 : +256]。行号不在本 rank 分片 [START, END) 内（属于其他 TP rank）或 token 不活跃时写 0，之后 TP all-reduce 把各 rank 的结果加在一起。weight 指针可以是显存、映射的锁页主机内存（RAM 模式，每次读都跨 PCIe），或磁盘模式的映射暂存缓存。",
+   "params": {
+    "weight": [
+     "float8_e4m3fn*",
+     "行平面：本分片 [shard_rows, 256]，或紧凑暂存 [max_tokens*24, 256]"
+    ],
+    "scales": [
+     "uint8*",
+     "E8M0 scale 字节，每行 8 个"
+    ],
+    "hashes": [
+     "int64*",
+     "[max_tokens, 24] 全局行号"
+    ],
+    "num_tokens": [
+     "int32*",
+     "设备端活跃 token 数"
+    ],
+    "out": [
+     "bfloat16*",
+     "输出 [max_tokens, 6144]"
+    ],
+    "prepared_tokens": [
+     "int",
+     "grid 上界，不做特化"
+    ],
+    "T": "max_tokens，num_tokens 的合法上限",
+    "ROWS": "本层全表行数",
+    "START": "本 rank 分片首行 tp_rank*shard_rows",
+    "END": "分片尾后一行 (tp_rank+1)*shard_rows",
+    "COMPACT": "True=磁盘暂存行，按 t*24+head 索引",
+    "RESIDENT_SCALES": "True=scale 整分片常驻映射主机内存，按 row-START 索引"
+   },
+   "ret": "None（写 out）"
+  },
+  "hash_op": {
+   "summary": "torch custom op b12x::engram_hash：按 plan 句柄找回准备态，用临时属性对象拼出绑定后调用 _State.run。声明 hashes / compressed / request_ids 为被修改参数，torch.compile 与 CUDA graph 据此排序依赖。",
+   "params": {
+    "plan_handle": "计划句柄，plan_from_handle 找回 Plan",
+    "ids": "token_ids int64 [max_tokens]",
+    "token_mask": "bool [max_tokens]",
+    "starts": "query_start_loc int32 [max_seqs+1]",
+    "slots": "request_slots int32 [max_seqs]",
+    "history": "committed_history int64 [max_requests, 3]",
+    "num_seqs": "int32 [1]",
+    "num_tokens": "int32 [1]",
+    "hashes": "输出 int64 [max_tokens, 24]",
+    "compressed": "scratch：压缩 id",
+    "request_ids": "scratch：token 所属请求"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_hash_fake": {
+   "summary": "hash_op 的 fake 实现：没有返回值、只原地修改入参，torch.compile 追踪时不必运行 kernel。",
+   "params": {
+    "args": [
+     "tuple",
+     "hash_op 的位置参数"
+    ],
+    "kwargs": [
+     "dict",
+     "hash_op 的关键字参数"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "lookup_op": {
+   "summary": "torch custom op b12x::engram_lookup：按 plan 句柄找回查表准备态并调用 _State.run_lookup；只声明 out 被修改，权重、scale 与行号都是只读输入。",
+   "params": {
+    "plan_handle": "计划句柄",
+    "weight": "float8_e4m3fn 行平面",
+    "scale_bytes": "uint8 E8M0 scale",
+    "hashes": "int64 [max_tokens, 24]",
+    "num_tokens": "int32 [1]",
+    "out": "bf16 [max_tokens, 6144] 输出",
+    "clear_tail": "是否清零 out[prepared_tokens:]"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_lookup_fake": {
+   "summary": "lookup_op 的 fake 实现：没有返回值，供 torch.compile 追踪。",
+   "params": {
+    "args": [
+     "tuple",
+     "lookup_op 的位置参数"
+    ],
+    "kwargs": [
+     "dict",
+     "lookup_op 的关键字参数"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 8,
+   "needle": "_request_ids_kernel, _source_token",
+   "title": "复用 PLE 哈希",
+   "body": "token→请求的二分查找和取第 lag 个 token 的逻辑与 PLE 哈希共用。"
+  },
+  {
+   "line": 18,
+   "needle": "in_vocab = (raw >= 0) & (raw < V)",
+   "title": "越界保护",
+   "body": "越界 id 不去读 token_map 之外的内存，而是当作排除。"
+  },
+  {
+   "line": 20,
+   "needle": "value = tl.load(token_map + raw, live & in_vocab & included, -1)",
+   "title": "-1 即阻断",
+   "body": "越界、被 mask 或超出 num_tokens 的位置写 -1。"
+  },
+  {
+   "line": 29,
+   "needle": "live = (t < tl.load(num_tokens)) & (req >= 0)",
+   "title": "活跃 token",
+   "body": "grid 按 prepared 发射，设备端 num_tokens 决定哪些真正计算。"
+  },
+  {
+   "line": 34,
+   "needle": "order = head // 8 + 2",
+   "title": "头→阶",
+   "body": "头 0–7 为 2-gram，8–15 为 3-gram，16–23 为 4-gram。"
+  },
+  {
+   "line": 36,
+   "needle": "source = _source_token(",
+   "title": "取 t-lag",
+   "body": "位置在本块内读 compressed，否则读该请求 committed_history 的 3 个已提交 token。"
+  },
+  {
+   "line": 38,
+   "needle": "blocked |= source == -1",
+   "title": "阻断累积",
+   "body": "从 lag 0 往远处，一旦遇到 -1，之后所有 lag 都视为阻断。"
+  },
+  {
+   "line": 39,
+   "needle": "value = tl.where(blocked, PAD, source)",
+   "title": "换成 PAD",
+   "body": "n-gram 不跨越被排除的 token，越过的位置一律用 PAD。"
+  },
+  {
+   "line": 41,
+   "needle": "mixed ^= tl.where(lag < order, value * multiplier, 0)",
+   "title": "乘法-异或",
+   "body": "只混入本阶的 lag；同阶 8 个头的 mixed 相同，只靠素数区分。"
+  },
+  {
+   "line": 43,
+   "needle": "remainder = mixed % prime",
+   "title": "按素数取模",
+   "body": "乘子上界使乘积不溢出，mixed 非负；下一行的负数修正只是防御。"
+  },
+  {
+   "line": 45,
+   "needle": "result = remainder + tl.load(offsets + head)",
+   "title": "加子表偏移",
+   "body": "得到本层拼接大表中的全局行号。"
+  },
+  {
+   "line": 46,
+   "needle": "tl.where(live, result, -1)",
+   "title": "死 token=-1",
+   "body": "不活跃的 token 写 -1，查表时落在任何分片之外，输出 0。"
+  },
+  {
+   "line": 49,
+   "needle": "do_not_specialize=[\"prepared_tokens\"]",
+   "title": "不特化",
+   "body": "prepared_tokens 每步不同，不让 Triton 按取值重新编译。"
+  },
+  {
+   "line": 67,
+   "needle": "live = (t < nt) & (t < prepared_tokens)",
+   "title": "活跃判定",
+   "body": "同时检查 0 ≤ nt ≤ T，防止损坏的 num_tokens 越界。"
+  },
+  {
+   "line": 69,
+   "needle": "local = live & (row >= START)",
+   "title": "本 rank 分片",
+   "body": "其他 rank 的行完全不读内存：每 rank 平均只读 24/TP 个头的行。"
+  },
+  {
+   "line": 71,
+   "needle": "local_row = t.to(tl.int64) * 24 + head",
+   "title": "紧凑行号",
+   "body": "磁盘暂存按 hash_ids 展平顺序存放，第 t*24+head 行就是这次查找。"
+  },
+  {
+   "line": 73,
+   "needle": "local_row = tl.where(local",
+   "title": "分片内行号",
+   "body": "驻留模式 weight 只存本分片，下标减去 START。"
+  },
+  {
+   "line": 74,
+   "needle": "quant = tl.load(weight + local_row * 256",
+   "title": "读 256 B 行",
+   "body": "RAM 与磁盘模式下 weight 在映射主机内存，这是跨 PCIe 的 non-posted 读。"
+  },
+  {
+   "line": 81,
+   "needle": "scale_row * 8 + (col // 32)",
+   "title": "每 32 值一 scale",
+   "body": "256 列共 8 个 scale 字节；被屏蔽时缺省 127，即 1.0。"
+  },
+  {
+   "line": 84,
+   "needle": "(exponent << 23)",
+   "title": "E8M0→fp32",
+   "body": "指数字节放进 fp32 指数位，得到 2^(e-127)。"
+  },
+  {
+   "line": 85,
+   "needle": "2.0**-127",
+   "title": "字节 0",
+   "body": "位拼接会得到 0.0，E8M0 的 0 应是 2^-127，单独修正。"
+  },
+  {
+   "line": 86,
+   "needle": "float(\"nan\")",
+   "title": "字节 255",
+   "body": "255 在 E8M0 中表示 NaN，位拼接会得到 inf，单独修正。"
+  },
+  {
+   "line": 88,
+   "needle": "* 6144 + head * 256 + col",
+   "title": "写 out 切片",
+   "body": "每头 256 列；非本分片写 0，all-reduce 后各 rank 的头拼成完整 6144 列。"
+  },
+  {
+   "line": 98,
+   "needle": "state.run(type(\"_Binding\"",
+   "title": "临时绑定",
+   "body": "用匿名类实例把张量按 Binding 的属性名交给 _State.run。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    12,
+    21
+   ],
+   "title": "压缩 token",
+   "html": "<p>每个 token 一个程序。原始 id 先检查是否在 <code>[0, V)</code>，再看 <code>token_mask</code>；三项任一不满足时 <code>tl.load</code> 被屏蔽并返回 -1。超出 <code>num_tokens</code> 的位置同样写 -1，所以整段 <code>compressed</code> 每步都被完整覆盖。</p>"
+  },
+  {
+   "lines": [
+    35,
+    46
+   ],
+   "title": "n-gram 混合与取模",
+   "html": "<p>对 lag 0..3 静态展开：取 t-lag 处的压缩 id，阻断后用 <code>PAD</code> 替换，只有 <code>lag &lt; order</code> 的项参与异或，即 2-gram 混合当前与前 1 个 token，4-gram 混合当前与前 3 个。乘子按 lag 而不是按头取，同阶 8 个头的 <code>mixed</code> 相同，各头对不同素数取模、加上不同偏移，落到 24 张互不重叠的子表中。</p>"
+  },
+  {
+   "lines": [
+    64,
+    73
+   ],
+   "title": "定位行",
+   "html": "<p>每个程序 256 列，对应一行。<code>local</code> 同时要求 token 活跃、行号在本 rank 分片 <code>[START, END)</code> 内且小于 <code>ROWS</code>；不满足的程序不发出任何内存读。紧凑布局（磁盘）用查找序号 <code>t*24+head</code> 作行号，驻留布局用 <code>row-START</code>。</p>"
+  },
+  {
+   "lines": [
+    74,
+    88
+   ],
+   "title": "反量化与写回",
+   "html": "<p>读 256 个 FP8 E4M3 字节转 fp32，再读 8 个 E8M0 字节（常驻 scale 时按分片内行号取）。E8M0 解码为 <code>2^(e-127)</code>，字节 0 和 255 单独修正为 2^-127 与 NaN。乘积转 BF16 写到 <code>out</code> 中本头的 256 列；非本分片写 0，TP all-reduce 求和后每个头只有一个 rank 贡献非零值。</p>"
+  },
+  {
+   "lines": [
+    92,
+    103
+   ],
+   "title": "hash_op 包装",
+   "html": "<p>custom op 的参数只能是张量与标量，所以准备态由整数 <code>plan_handle</code> 找回；<code>mutates_args</code> 列出三个被写的张量，torch.compile 据此保留写依赖。op 内部临时拼一个带同名属性的对象交给 <code>_State.run</code>。</p>"
+  }
+ ],
+ "vars": {
+  "ids": [
+   "int64*",
+   "[max_tokens]",
+   "原始 token id"
+  ],
+  "token_map": [
+   "int64*",
+   "[V]",
+   "原始 id → 压缩 id"
+  ],
+  "V": [
+   "constexpr int",
+   "token id",
+   "原始词表大小"
+  ],
+  "raw": [
+   "int64",
+   "token id",
+   "当前 token 的原始 id"
+  ],
+  "in_vocab": [
+   "int1",
+   "—",
+   "原始 id 在 [0, V) 内"
+  ],
+  "included": [
+   "int1",
+   "—",
+   "token_mask 值"
+  ],
+  "compressed": [
+   "int64*",
+   "[max_tokens]",
+   "压缩 id，-1=阻断"
+  ],
+  "request_ids": [
+   "int32*",
+   "[max_tokens]",
+   "token 所属请求，-1=无"
+  ],
+  "req": [
+   "int32",
+   "请求",
+   "本 token 的请求下标"
+  ],
+  "start": [
+   "int32",
+   "token",
+   "本请求在本批的首 token 下标"
+  ],
+  "slot": [
+   "int32",
+   "行",
+   "本请求在 committed_history 中的行"
+  ],
+  "blocked": [
+   "int1",
+   "—",
+   "从 lag 0 起是否已遇到 -1；一旦为真更远的 lag 都用 PAD"
+  ],
+  "mixed": [
+   "int64",
+   "—",
+   "各 lag 的 值×乘子 的异或"
+  ],
+  "order": [
+   "int32",
+   "n-gram 阶",
+   "head // 8 + 2：2、3 或 4"
+  ],
+  "lag": [
+   "constexpr int",
+   "token",
+   "距当前 token 的距离 0..3"
+  ],
+  "source": [
+   "int64",
+   "压缩 id",
+   "t-lag 处的 token（本块或已提交历史）"
+  ],
+  "PAD": [
+   "constexpr int",
+   "压缩 id",
+   "阻断位置的替代 id"
+  ],
+  "multiplier": [
+   "int64",
+   "—",
+   "本层该 lag 的奇数乘子"
+  ],
+  "prime": [
+   "int64",
+   "行",
+   "本头子表大小（素数）"
+  ],
+  "remainder": [
+   "int64",
+   "行",
+   "mixed 对素数取模，子表内行号"
+  ],
+  "result": [
+   "int64 / bf16",
+   "行 / 值",
+   "_hash 中为全局行号，_lookup 中为 BF16 反量化值"
+  ],
+  "hashes": [
+   "int64*",
+   "[max_tokens, 24]",
+   "全局行号"
+  ],
+  "live": [
+   "int1",
+   "—",
+   "token 在活跃范围内（且有请求）"
+  ],
+  "col": [
+   "int32 向量",
+   "[256]",
+   "行内列号"
+  ],
+  "nt": [
+   "int32",
+   "token",
+   "设备端活跃 token 数"
+  ],
+  "row": [
+   "int64",
+   "行",
+   "本 token 本头的全局行号"
+  ],
+  "local": [
+   "int1",
+   "—",
+   "行落在本 rank 分片内；为假时不读内存、写 0"
+  ],
+  "local_row": [
+   "int64",
+   "行",
+   "weight 平面中的行：紧凑为 t*24+head，否则 row-START"
+  ],
+  "quant": [
+   "fp32 向量",
+   "[256]",
+   "FP8 E4M3 值转成 fp32"
+  ],
+  "scale_row": [
+   "int64",
+   "行",
+   "scale 平面中的行"
+  ],
+  "exponent": [
+   "uint32 向量",
+   "[256]",
+   "E8M0 指数字节，每 32 列一个"
+  ],
+  "scale": [
+   "fp32 向量",
+   "[256]",
+   "2^(exponent-127)"
+  ],
+  "T": [
+   "constexpr int",
+   "token",
+   "max_tokens"
+  ],
+  "ROWS": [
+   "constexpr int",
+   "行",
+   "本层全表行数"
+  ],
+  "START": [
+   "constexpr int",
+   "行",
+   "本 rank 分片首行"
+  ],
+  "END": [
+   "constexpr int",
+   "行",
+   "本 rank 分片尾后一行"
+  ],
+  "COMPACT": [
+   "constexpr bool",
+   "—",
+   "磁盘暂存的紧凑行布局"
+  ],
+  "RESIDENT_SCALES": [
+   "constexpr bool",
+   "—",
+   "scale 整分片常驻映射主机内存"
+  ],
+  "prepared_tokens": [
+   "int",
+   "token",
+   "grid 上界"
+  ],
+  "plan_handle": [
+   "int",
+   "—",
+   "计划句柄"
+  ]
+ }
+}

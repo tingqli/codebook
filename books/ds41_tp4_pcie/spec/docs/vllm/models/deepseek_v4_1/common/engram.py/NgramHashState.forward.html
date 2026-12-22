@@ -1,0 +1,9 @@
+<p>行号在 GPU 上算（<a class="line-jump" data-jump="vllm/models/deepseek_v4_1/common/engram.py::NgramHashState.run_native"><code>run_native</code></a> → <a class="line-jump" data-jump="b12x/sequence/engram/_impl.py::run"><code>run</code></a>：压缩 token → 请求号 → 哈希，三个 Triton kernel）。每个请求的“已提交历史”里保存最近 3 个压缩 token，与本块的 token 拼起来取 n-gram：</p><pre class="algo" title="\Call{Hash}{}：每个 token 的 24 个行号（一个 Engram 层）">\ForPar{程序 $(t, h)$，$h = 0..23$}
+\State $o \gets \lfloor h/8 \rfloor + 2$ \Comment{头 0–7：2-gram，8–15：3-gram，16–23：4-gram}
+\State $m \gets 0$
+\For{$\ell = 0$ \textbf{to} $3$}
+\State $u \gets \v{eg.c}$ 中第 $t - \ell$ 个 token（本请求的历史 + 本块；之前有缺口则为 PAD）
+\If{$\ell &lt; o$} $m \gets m \oplus (u \cdot \v{eg.M}_\ell)$
+\EndFor
+\State $\v{eg.H}[t, h] \gets (m \bmod \v{eg.pr}_h) + \v{eg.off}_h$
+\EndFor</pre><p>几何由 <a class="line-jump" data-jump="b12x/sequence/engram/geometry.py::build_geometry"><code>build_geometry</code></a> 生成：每层 3 个阶数 × 8 个头 = 24 个素数，从 1,600 万起找、全局不重复，按顺序累加得到偏移；第 1 层的 24 个素数之和正是 config 里的 384,006,168 行。同一阶数的 8 个头哈希值相同、只是模的素数不同——8 个不同的“桶划分”降低碰撞的影响。tokenizer 先做 NFKC/去重音/小写/合并空白的归一化，129,280 个 token 压成 99,092 个键（<a class="line-jump" data-jump="b12x/sequence/engram/geometry.py::build_compressed_token_map"><code>build_compressed_token_map</code></a>）。</p>

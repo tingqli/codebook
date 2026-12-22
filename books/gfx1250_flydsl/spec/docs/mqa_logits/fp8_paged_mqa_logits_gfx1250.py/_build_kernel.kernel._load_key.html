@@ -1,0 +1,1 @@
+<p>预洗牌的缓存页里，lane n + 16·hh 要的维 kc·32 + 16·hh + [0, 16) 恰好连续：缓存布局已经就是 wave32 FP8 WMMA 的 B 操作数布局，所以 key 直接 4 次 16 B buffer load 进 VGPR，不经 LDS。fp32 的 scale 在页尾，页号来自 kv_indices。</p>

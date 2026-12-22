@@ -1,0 +1,62 @@
+{
+ "mod_doc": "Workgroup 间的原子操作以及用于轮询/发布同步数据的一致性读写：全局内存采用 agent scope（跨 XCD L2）或 system scope（跨卡内存）的 monotonic 语义，LDS 采用 workgroup scope；`one-as` 表示仅排序单一地址空间。",
+ "func_docs": {
+  "_latomic_add": {
+   "summary": "LDS 原子加：`old = lds[idx] += val`（i32 LDS 指针），workgroup scope。",
+   "ret": "",
+   "helper": "LDS 原子加（workgroup scope），返回旧值：WG 内领 chunk、直方图计数、名次。"
+  },
+  "_inv_l1": {
+   "summary": "仅失效当前 CU 的 L1 缓存（用于读取等待标志之前已写穿到内存的数据）。",
+   "ret": "",
+   "helper": "只失效本 CU 的 L1（<code>buffer_inv sc0</code>）：等到的数据已写穿到 L2，本地显存 MTYPE_RW 下 L2 是一致的，不必走 scoped acquire 的整 L2 失效。"
+  },
+  "spin_ge": {
+   "summary": "以 `scope` 对应的 monotonic 读轮询 `addr` 处的 i32，直到值 `>= target`，随后仅失效 L1：本地显存默认映射为 MTYPE_RW（`amdgpu.mtype_local=0`），其 L2 缓存行由硬件 probe 保持跨 XCD 一致；若用 scoped acquire 反而会遍历 L2 清理非本地（MTYPE NC）行。`SPIN_TIMEOUT_ITERS > 0` 时超过该轮询次数触发 trap。",
+   "params": {
+    "scope": [
+     "str",
+     "内存一致性作用域 ('agent-one-as' | 'one-as')"
+    ]
+   },
+   "ret": "",
+   "helper": "自旋直到 <code>*addr ≥ target</code>（agent 或 system scope 的 monotonic load），之后只失效 L1。设 <code>AITER_MEGA_GFX942_SPIN_TIMEOUT_ITERS</code> 可在超时后 trap，避免对端没启动时挂死。"
+  },
+  "lane0_add": {
+   "summary": "仅由 lane 0 执行 agent scope 原子加：旧值返回在 lane 0，其余 lane 为 0。地址叠加了一个不透明 VGPR 0，防止 LLVM 的 atomic optimizer 对 uniform 地址生成 64 步 lane 求和归约与广播。",
+   "ret": "",
+   "helper": "只由 lane 0 做的 agent-scope 原子加：地址加一个不透明的 VGPR 0，防止 LLVM 的 atomic optimizer 把它改成 64 步的 lane 归约循环。"
+  },
+  "_home_queue": {
+   "summary": "当前 workgroup 优先服务的 8 条 per-XCD 任务队列编号：8 XCD 时 1 对 1 对应自身 XCD；4 XCD（MI308X，按 `block_idx % 4` 轮询派发）时每隔一轮派发切到该 XCD 的第二条队列，确保 8 条队列均有 WG 服务。",
+   "ret": "",
+   "helper": "本 WG 优先服务的队列：8 XCD 时就是自己的 XCD 号；MI308X（4 XCD、按 <code>block_idx % 4</code> 轮流派发）时奇偶轮分别服务本 XCD 的两条队列。"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 30,
+   "needle": "SPIN_TIMEOUT_ITERS =",
+   "title": "防挂死调试开关",
+   "body": "设置环境变量 <code>AITER_MEGA_GFX942_SPIN_TIMEOUT_ITERS=N</code> 后，任何自旋轮询超过 N 次会触发 <code>s_trap 2</code> 立刻中止，避免单卡异常导致整机卡死。"
+  },
+  {
+   "line": 47,
+   "needle": "def spin_ge(",
+   "title": "跨 XCD / 跨卡轮询 + L1-only 失效",
+   "body": "轮询间隔 <code>s_sleep 2</code>（~128 cycles），退出后仅执行 <code>buffer_inv sc0</code> 失效 CU L1（依赖 <code>MTYPE_RW</code> 硬件 L2 一致性）。"
+  },
+  {
+   "line": 70,
+   "needle": "def lane0_add(",
+   "title": "避免 LLVM 64-lane 归约优化",
+   "body": "通过 opaque <code>v_mov_b32 0</code> 把地址转成 VGPR，阻止 LLVM 的 atomic optimizer 插入多余的 <code>mbcnt/bcnt/readfirstlane</code> 归约指令（省 10/24 条指令）。"
+  },
+  {
+   "line": 86,
+   "needle": "def _home_queue(",
+   "title": "4-XCD (MI308X) 与 8-XCD (MI300X) 队列映射",
+   "body": "8 XCD 时 1 对 1 映射；4 XCD 时利用轮询调度轮次 <code>block_idx.x // 4</code> 交替服务每个 XCD 的两条队列，保证 8 条队列都有 WG。"
+  }
+ ]
+}

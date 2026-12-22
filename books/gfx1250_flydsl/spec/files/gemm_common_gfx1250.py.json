@@ -1,0 +1,411 @@
+{
+ "mod_doc": "gfx1250 GEMM 的公共件：LDS 读写与 flush、grid 计算、指令预取、workgroup / 流水屏障、尾声激活函数。",
+ "func_docs": {
+  "get_flush_lds_size": {
+   "summary": "算 flush_lds_store 需要的 LDS 暂存字节数：5 个 lane 相距 256 B（64 bank×4 B），每个 wave 偏移一个私有 dword，即 4×256 + num_waves×4，再向上取整到 16 B。",
+   "params": {
+    "num_waves": "每个 WG 的 wave 数（1 到 64）"
+   },
+   "ret": "int：字节数（16 B 对齐）",
+   "helper": true
+  },
+  "flush_lds_store": {
+   "summary": "gfx1250 wave32 的 LDS 写回刷新：一段内联汇编把 exec_lo 设成 0x1f，5 个 lane 向相距 256 B 的同一 bank 各写一个 0（ds_store_b32，故意 bank 冲突），再读回（ds_load_b32），恢复 exec 后 s_wait_dscnt 0。用在 payload 写 LDS 之后、把 LDS 交给 TDM store 的屏障之前；只是工作假设下的规避，不代替跨 wave 同步。",
+   "params": {
+    "flush_addr": "wave 统一的 LDS 字节地址，4 B 对齐；其后 0/256/512/768/1024 偏移的 5 个 dword 必须空闲且与其他 wave 不重叠"
+   },
+   "helper": true
+  },
+  "make_lds_copy_ops": {
+   "summary": "建一次 layout 与 UniversalCopy(bits) 拷贝原子，返回一对可复用的 LDS 读/写函数（32/64/128 位，即 1/2/4 个 i32）。",
+   "params": {
+    "bits": "每次读写的位宽：32、64 或 128"
+   },
+   "ret": "(load, store)：两个闭包"
+  },
+  "make_lds_copy_ops._view": {
+   "summary": "把 LDS 基址加字节偏移的 i32 地址 inttoptr 成带对齐的 shared 指针，再包成 elem_count 个 i32 的视图。",
+   "ret": "fx.Tensor：LDS 视图",
+   "helper": true
+  },
+  "make_lds_copy_ops.load": {
+   "summary": "从 LDS 读 bits 位到寄存器张量并取出向量（一次 LDS 读）。",
+   "ret": "Vector[elem_count×i32]：读到的数据",
+   "helper": true
+  },
+  "make_lds_copy_ops.store": {
+   "summary": "把向量写进寄存器张量，再用同一拷贝原子写到 LDS（一次 LDS 写）。",
+   "params": {
+    "data": "要写入的 i32 向量（bits/32 个）"
+   },
+   "helper": true
+  },
+  "make_gemm_grid": {
+   "summary": "算 GEMM 的 grid：M 方向 tile 行数先向上补齐到 cluster_m 的整数倍；非融合 split-K 时，若行数大于 32、其最大 2 的幂因子至少 8 且（截到 32 后）能被 cluster_m 整除，就让 grid.x 只放这么多行，其余整段 M 放到 grid.z，tile 不重复。融合 split-K 时 grid.z 只放 K 切分。",
+   "params": {
+    "M": "矩阵行数（运行时）",
+    "N": "矩阵列数（运行时）",
+    "tile_m": "每个 WG 的 M tile 大小",
+    "tile_n": "每个 WG 的 N tile 大小",
+    "cluster_m": "cluster 在 M 方向的 WG 数",
+    "split_k": "K 切分数，乘进 grid.z",
+    "persistent_n_tiles": "每个 WG 连续处理的 N tile 数，grid.y 除以它",
+    "fused_splitk": "True 时 grid.z 只给 K 切分，不再分 M 段"
+   },
+   "ret": "(grid_x, grid_y, grid_z)：x 为一段的 M tile 行数，y 为 N tile 数除以 persistent_n_tiles，z 为 M 段数×split_k"
+  },
+  "make_sgpr_opaque": {
+   "summary": "用一条空内联汇编（约束 \"=s,s\"）把值原样传出，使其失去已知定义、无法常量折叠：常量展开区里的 LDS 级基址因此留在 SGPR，ds_load 可用基址寄存器加 16 位 offset 立即数，而不是每次 load 一条 v_add。不产生指令。",
+   "params": {
+    "val_i32": "要隐藏的 i32 值（通常是 LDS 级基址）"
+   },
+   "ret": "ir.Value（i32，SGPR）：与输入相同的值",
+   "helper": true
+  },
+  "_kernel_code_span": {
+   "summary": "求本 kernel 代码的起始地址和长度：在标签 .Lkprefetch{func_index} 处放 s_getpc_b64（结果减 4 即标签地址），长度用汇编器常量 .Lfunc_end{func_index} 减标签算出（FlyDSL 没有取 PC 或代码大小的接口）。",
+   "params": {
+    "func_index": "kernel 在其模块中按定义顺序的函数序号，用于拼 .Lfunc_end 标签"
+   },
+   "ret": "(fx.Int64 起始地址, fx.Int32 到函数末尾的字节数)",
+   "helper": true
+  },
+  "_kernel_code_span.asm": {
+   "summary": "发一条无操作数、有副作用的内联汇编并返回其结果。",
+   "params": {
+    "res": "结果类型（i64 或 i32）",
+    "text": "汇编文本",
+    "constraints": "约束串，默认 \"=s\"（SGPR 输出）"
+   },
+   "ret": "ir.Value：汇编输出",
+   "helper": true
+  },
+  "prefetch_kernel_code": {
+   "summary": "kernel 入口把自身代码预取进指令缓存：先 s_setreg 置 MODE.SCALAR_PREFETCH_EN（第 24 位），再按 4 KiB 一块、各 wave 轮流认领，每块一条 s_prefetch_inst（最多 32 行×128 B），总量封顶 56 KiB。避免被其他大 kernel 挤出的代码在序言/尾声里逐行重取。",
+   "params": {
+    "num_waves": "每个 WG 的 wave 数，决定各 wave 认领哪些 4 KiB 块",
+    "func_index": "kernel 在模块中的函数序号，默认 0"
+   }
+  },
+  "_lds_ptr": {
+   "summary": "由预先取出的 LDS 字节基址加偏移生成带对齐的 shared 指针（inttoptr）。",
+   "params": {
+    "element_type": "指针元素类型",
+    "alignment": "对齐字节数"
+   },
+   "ret": "LDS 指针",
+   "helper": true
+  },
+  "lds_load_b128_raw": {
+   "summary": "按 16 B 对齐从 LDS 读 4 个 i32（一条 128 位 LDS 读）。",
+   "params": {
+    "byte_offset": "字节偏移（16 B 对齐）"
+   },
+   "ret": "ir.Value：Vector[4×i32]",
+   "helper": true
+  },
+  "lds_load_b32_raw": {
+   "summary": "按 4 B 对齐从 LDS 读一个 i32。",
+   "params": {
+    "byte_offset": "字节偏移（4 B 对齐）"
+   },
+   "ret": "ir.Value：i32",
+   "helper": true
+  },
+  "lds_store_b128_raw": {
+   "summary": "按 16 B 对齐向 LDS 写 16 字节（一条 128 位 LDS 写）。",
+   "params": {
+    "byte_offset": "字节偏移（16 B 对齐）",
+    "data": "Vector[4×i32] 数据"
+   },
+   "helper": true
+  },
+  "workgroup_barrier": {
+   "summary": "LDS 可见性屏障：cluster 模式发 cluster.cluster_barrier()（WG 屏障 + wave 0 发 cluster 信号 + 等 cluster），否则发普通 gpu.barrier()，调用处统一当成“LDS 已可读”的栅栏。"
+  },
+  "pipeline_fence": {
+   "summary": "多级缓冲流水线的 READY+REUSE 合并栅栏：s_wait_tensorcnt(outstanding) 等本 wave 的 TDM 搬运落地，再发 workgroup_barrier。",
+   "params": {
+    "outstanding": "允许仍在途的 TDM 操作数（s_wait_tensorcnt 的计数）"
+   }
+  },
+  "pipeline_fence_signal": {
+   "summary": "拆分栅栏的前半：s_wait_tensorcnt(outstanding) 后发 s_barrier_signal(-1)（WG 屏障），cluster 模式再由 wave 0 发 cluster 屏障信号；信号与等待之间 wave 可做无关工作。",
+   "params": {
+    "outstanding": "允许仍在途的 TDM 操作数",
+    "use_cluster": "True 时同时发 cluster 屏障信号"
+   },
+   "helper": true
+  },
+  "pipeline_fence_wait": {
+   "summary": "拆分栅栏的后半：s_barrier_wait(-1) 等 WG 屏障，cluster 模式再 s_barrier_wait 等 cluster 屏障。",
+   "params": {
+    "use_cluster": "True 时同时等 cluster 屏障"
+   },
+   "helper": true
+  },
+  "fmin_f32": {
+   "summary": "标量 f32 取小（v_min_num_f32）。",
+   "params": {
+    "a": "f32 操作数",
+    "b": "f32 操作数"
+   },
+   "ret": "fx.Float32",
+   "helper": true
+  },
+  "fclamp_f32": {
+   "summary": "标量 f32 夹取，一条 v_med3_num_f32。",
+   "params": {
+    "x": "被夹取的 f32",
+    "lo": "下界",
+    "hi": "上界"
+   },
+   "ret": "fx.Float32",
+   "helper": true
+  },
+  "_fma_f32": {
+   "summary": "一次融合乘加 a×b+c（f32）。",
+   "params": {
+    "a": "乘数",
+    "b": "乘数",
+    "c": "加数"
+   },
+   "ret": "fx.Float32",
+   "helper": true
+  },
+  "fused_silu_swiglu_elem": {
+   "summary": "单个 (gate, up) 对的融合 silu / swiglu（gpt-oss 夹取：gate 只截上界，up 截两侧）；用 sigmoid(x)=0.5×(1+tanh(x/2)) 改成一条 v_tanh_f32（1 个 TRANS），代替 exp2+rcp（2 个 TRANS）。",
+   "params": {
+    "swiglu": "True 为 swiglu（sigmoid(1.702g) 且 up+1），False 为 silu"
+   },
+   "ret": "fx.Float32：激活值",
+   "helper": true
+  },
+  "_tanh_f32": {
+   "summary": "tanh(x/beta) 经 tanh(z)=2×sigmoid(2z)−1 计算为 2×rcp(1+exp2(x×tanh_mul))−1，一次 exp2 + 一次 rcp；大参数靠 exp2 饱和到 inf 或 0 自然得到 ∓1，无需分支。",
+   "params": {
+    "x": "输入（f32）",
+    "tanh_mul": "调用方提出的乘数 −2·log2(e)/beta"
+   },
+   "ret": "fx.Float32：tanh 值",
+   "helper": true
+  },
+  "situv2_consts": {
+   "summary": "每个 kernel 一次，把 SiTUv2 的两个 beta 折成循环不变的乘数 −2·log2(e)/beta（各一条 v_rcp_f32），少传两个 kernel 参数，内循环保持每元素 3 exp2 + 3 rcp。",
+   "params": {
+    "beta": "gate 分支的 beta（f32）",
+    "linear_beta": "up 分支的 beta（f32）"
+   },
+   "ret": "SituV2Consts：(beta, gate_tanh_mul, linear_beta, up_tanh_mul)",
+   "helper": true
+  },
+  "fused_situv2_elem": {
+   "summary": "单个 (gate, up) 对的 SiTUv2（Kimi-K3 的 situ）：beta·tanh(g/beta)·sigmoid(g) · linear_beta·tanh(u/linear_beta)，无夹取。",
+   "ret": "fx.Float32：激活值",
+   "helper": true
+  },
+  "batched_situv2": {
+   "summary": "成批 SiTUv2：先算全部 3N 个 exp2 参数，再分阶段发全部 exp2、全部 1+exp、全部 rcp，阶段间 sched_barrier(0)，让 TRANS 单元连续忙碌而不是逐对等依赖。",
+   "ret": "list[fx.Float32]：与 pairs 等长的激活值",
+   "helper": true
+  },
+  "batched_silu_swiglu": {
+   "summary": "成批 silu / swiglu：先夹取全部对，再每 4 个一组发 v_tanh_f32，组后 sched_barrier(0)，并在下一组 tanh 的延迟里消费上一组（加一、乘半、乘积），最后排空最后一组。",
+   "params": {
+    "swiglu": "True 为 swiglu，False 为 silu"
+   },
+   "ret": "list[fx.Float32]：与 pairs 等长的激活值"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 129,
+   "needle": "divisor = rows & -rows",
+   "title": "最大 2 的幂因子",
+   "body": "x 与 −x 按位与取最低置位，即 rows 能整除的最大 2 的幂；只有能整除才能把 M 切成等长段放进 grid.z。"
+  },
+  {
+   "line": 152,
+   "needle": "constraints=\"=s,s\"",
+   "title": "空汇编挡折叠",
+   "body": "汇编串为空，不产生指令；输出没有已知定义，后端无法把常量级基址折进每条 ds_load。"
+  },
+  {
+   "line": 165,
+   "needle": "_HWREG_MODE_SCALAR_PREFETCH_EN = 1 | (24 << 6)",
+   "title": "MODE 第 24 位",
+   "body": "hwreg 编码：寄存器号 1（HW_REG_MODE）、位偏移 24、宽度字段 0 即 1 位；s_setreg 写 1 打开标量预取。"
+  },
+  {
+   "line": 186,
+   "needle": "s_getpc_b64 $0",
+   "title": "取当前 PC",
+   "body": "s_getpc_b64 返回下一条指令地址；它本身 4 字节，所以返回值减 4 正好是标签地址。"
+  },
+  {
+   "line": 217,
+   "needle": "lines = (lines < 32)",
+   "title": "计数字段减一",
+   "body": "一条 s_prefetch_inst 最多 32 行；传给指令的是行数减一。"
+  },
+  {
+   "line": 275,
+   "needle": "WGP_BARRIER_ID = -1",
+   "title": "WG 屏障号",
+   "body": "−1 指本 WG 的硬件屏障；cluster 屏障在 flydsl 中是 −3。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    55,
+    76
+   ],
+   "title": "LDS 写刷新汇编",
+   "html": "<p>保存 <code>exec_lo</code> 后只开 5 个 lane，<code>v_mbcnt_lo_u32_b32</code> 得 lane 号，左移 8 位即相距 256 B，5 个地址落在同一 bank：<code>ds_store_b32</code> 写 0 后立刻 <code>ds_load_b32</code> 读回，恢复 exec，<code>s_wait_dscnt 0</code> 排空。</p><p>内联汇编里 LLVM 不会插等待，所以每个 VALU 结果被用作地址前都显式写了 <code>s_wait_alu depctr_va_vdst(0)</code>；<code>~{memory}</code> 让 LLVM 把它当内存栅栏排序。</p>"
+  },
+  {
+   "lines": [
+    200,
+    224
+   ],
+   "title": "代码预取循环",
+   "html": "<p><code>s_setreg</code> 先打开 MODE.SCALAR_PREFETCH_EN（只有程序在 WGP 上的第一个 wave 启动时带此位，所以显式设置）。</p><p>预取范围封顶 56 KiB、切成 14 个 4 KiB 块；第 i 轮 wave w 取块 i×num_waves+w，块偏移超过末行时夹到最后一行。每块一条 <code>s_prefetch_inst</code>，行数 = 剩余字节按 128 B 向上取整、最多 32，再减一。</p>"
+  },
+  {
+   "lines": [
+    470,
+    499
+   ],
+   "title": "tanh 分组流水",
+   "html": "<p>每组发 4 条 <code>v_tanh_f32</code>，随后 <code>sched_barrier(0)</code>，再消费上一组的结果（0.5×(1+tanh) 与乘积），使 VALU 工作填进下一组 TRANS 的延迟；循环结束后单独排空最后一组。</p>"
+  }
+ ],
+ "vars": {
+  "FLUSH_LANES": [
+   "int",
+   "",
+   "刷新序列使用的 lane 数（5）"
+  ],
+  "STRIDE_BYTES": [
+   "int",
+   "",
+   "lane 间地址间距 256 B = 64 bank×4 B，使 5 个 lane 落在同一 bank"
+  ],
+  "BANKS": [
+   "int",
+   "",
+   "LDS bank 数（64）"
+  ],
+  "INST_PREFETCH": [
+   "bool",
+   "",
+   "环境变量 AITER_FLYDSL_INST_PREFETCH（默认开）；开时 kernel 入口预取代码且名字带 _ipf"
+  ],
+  "KERNEL_PREFETCH_MAX_BYTES": [
+   "int",
+   "",
+   "预取上限 56 KiB（指令缓存 64 KB），更大的 kernel 只预取开头"
+  ],
+  "_PREFETCH_CHUNK_SHIFT": [
+   "int",
+   "",
+   "块大小 2^12 = 4 KiB = 一条 s_prefetch_inst 最多 32 行×128 B"
+  ],
+  "_HWREG_MODE_SCALAR_PREFETCH_EN": [
+   "int",
+   "",
+   "s_setreg 的 hwreg 编码 1 | (24 左移 6)：HW_REG_MODE、偏移 24、宽 1"
+  ],
+  "WGP_BARRIER_ID": [
+   "int",
+   "",
+   "s_barrier_signal/wait 的屏障号 −1，即本 WG 的屏障"
+  ],
+  "SituV2Consts": [
+   "namedtuple",
+   "",
+   "SiTUv2 的循环不变常量 (beta, gate_tanh_mul, linear_beta, up_tanh_mul)"
+  ],
+  "rows": [
+   "fx.Int32",
+   "",
+   "M 方向 tile 行数，补齐到 cluster_m 的倍数"
+  ],
+  "divisor": [
+   "fx.Int32",
+   "",
+   "rows 的最大 2 的幂因子（rows 与 −rows 按位与）"
+  ],
+  "capped": [
+   "fx.Int32",
+   "",
+   "divisor 截到 32"
+  ],
+  "run": [
+   "fx.Int32",
+   "",
+   "grid.x：一段的 M tile 行数"
+  ],
+  "start": [
+   "fx.Int64",
+   "",
+   "kernel 代码中预取起点（标签地址）"
+  ],
+  "size": [
+   "fx.Int32",
+   "",
+   "标签到函数末尾的代码字节数"
+  ],
+  "span": [
+   "fx.Int32",
+   "",
+   "实际预取字节数 = min(size, 56 KiB)"
+  ],
+  "last_line": [
+   "fx.Int32",
+   "",
+   "最后一个 128 B 行的起始偏移，超出范围的块退化为重复预取这一行"
+  ],
+  "chunks": [
+   "int",
+   "",
+   "上限内的 4 KiB 块数（14）"
+  ],
+  "off": [
+   "fx.Int32",
+   "",
+   "本 wave 本轮认领的块偏移（字节）"
+  ],
+  "lines": [
+   "fx.Int32",
+   "",
+   "本块要预取的行数减一（s_prefetch_inst 计数字段）"
+  ],
+  "elem_count": [
+   "int",
+   "",
+   "每次 LDS 读写的 i32 个数（bits/32）"
+  ],
+  "atom": [
+   "拷贝原子",
+   "",
+   "UniversalCopy(bits) 的 i32 拷贝原子，读写共用"
+  ],
+  "CHUNK": [
+   "int",
+   "",
+   "batched_silu_swiglu 每组发出的 tanh 数（4）"
+  ],
+  "_half_scale": [
+   "fx.Float32",
+   "",
+   "tanh 的参数系数：swiglu 为 1.702×0.5，silu 为 0.5"
+  ],
+  "exp_vals": [
+   "list[fx.Float32]",
+   "3N",
+   "batched_situv2 第一阶段全部 exp2 的结果"
+  ]
+ }
+}

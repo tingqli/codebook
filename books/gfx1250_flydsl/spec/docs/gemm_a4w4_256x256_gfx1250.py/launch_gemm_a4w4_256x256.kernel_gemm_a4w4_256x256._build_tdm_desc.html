@@ -1,0 +1,1 @@
+<p>wave w 只建 owner w 的描述符（0 A、1 B、2 SA、3 SB），循环外建一次。<a class="line-jump" data-jump="gemm_a4w4_256x256_gfx1250.py::launch_gemm_a4w4_256x256.kernel_gemm_a4w4_256x256._prepare_tdm">_prepare_tdm</a> 每拍只改 GROUP0 的 LDS 槽地址与 64 位全局地址；4 个 wave 执行同一条 tensor_load_2d 指令，各自的描述符指向各自的操作数。scale 的描述符设 early_timeout。</p>

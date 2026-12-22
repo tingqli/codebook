@@ -1,0 +1,2 @@
+<p>K-loop 的收尾：最后一对没有后续 MFMA 掩护，<code>retire_tail</code> + <code>retire(last_pair)</code> 把它们退休进 accum。group 0 再补一个 barrier，
+与 group 1 在序言里多等的那个配对（之后没有 wave 再读这两个 tile）。调用方先读通道因子、发 epilogue 钩子，再调 <code>finish()</code>。</p>

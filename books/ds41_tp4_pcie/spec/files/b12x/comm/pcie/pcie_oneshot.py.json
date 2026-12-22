@@ -1,0 +1,2294 @@
+{
+ "mod_doc": "B12X one-shot AllReduce 的主机运行时：传输策略、IPC 板的集体分配与回滚、纯 Python 的 CuTe 后端（指针表、几何、选表）、单通道运行时与按流分通道的池。",
+ "func_docs": {
+  "parse_pcie_oneshot_max_size": {
+   "summary": "把 '96KB'、'8M' 这类字节大小字符串解析成字节数（KB/K = 1024，MB/M = 1024×1024），整数原样返回；None 或 'auto' 返回 None，表示交给自动调优去找与 NCCL 的交叉点。",
+   "params": {
+    "value": "字节数、带单位的字符串或 'auto'"
+   },
+   "ret": "Optional[int]：字节数；None 表示 auto",
+   "helper": true
+  },
+  "_normalize_device": {
+   "summary": "把 int / 字符串 / torch.device 统一成 torch.device；不带序号的 cuda 设备补上当前设备号，使后续的设备序号和 stream 键稳定。",
+   "params": {
+    "device": "设备描述"
+   },
+   "ret": "torch.device",
+   "helper": true
+  },
+  "_device_guard": {
+   "summary": "返回切到该 CUDA 设备的上下文管理器，非 CUDA 设备返回空上下文；与旧原生入口的 OptionalCUDAGuard 语义一致。",
+   "params": {
+    "device": "目标设备"
+   },
+   "ret": "上下文管理器（torch.cuda.device 或 nullcontext）",
+   "helper": true
+  },
+  "_cuda_device_index": {
+   "summary": "取 CUDA 设备的整数序号，无序号时用当前设备；非 CUDA 设备抛 ValueError。",
+   "params": {
+    "device": "CUDA 设备"
+   },
+   "ret": "int：设备序号",
+   "helper": true
+  },
+  "_current_stream_key": {
+   "summary": "返回当前（或给定）CUDA stream 的原始句柄整数，作为按 stream 分配通道的键，保证多 stream 调用者不会并发复用同一套信号区和 eager 槽；非 CUDA 设备返回 None。",
+   "params": {
+    "device": "设备",
+    "stream": "torch.cuda.Stream、带 cuda_stream 属性的对象或句柄整数；None 取当前 stream"
+   },
+   "ret": "Optional[int]：stream 句柄",
+   "helper": true
+  },
+  "_push_mode_enabled": {
+   "summary": "读 B12X_PCIE_ONESHOT_PUSH（默认 0）。推送时每个 rank 把输入写进每个对端 eager 槽里属于自己的分片，所以每槽要 world_size × max_size 字节；在这个 Python 后端里它只把融合路径切到 stage_push，普通 all_reduce 不受影响。",
+   "ret": "bool：通用推送是否打开",
+   "helper": true
+  },
+  "_tp2_remote_push_enabled": {
+   "summary": "读 B12X_PCIE_TP2_REMOTE_PUSH（默认 0），打开 TP2 融合（all-reduce + RMSNorm）的远端写传输 stage_remote_push。",
+   "ret": "bool",
+   "helper": true
+  },
+  "_tp2_plain_remote_push_enabled": {
+   "summary": "TP2 普通 all-reduce 的对端推送开关，默认开：优先读 B12X_PCIE_TP2_PLAIN_REMOTE_PUSH，缺省时回落到 B12X_PCIE_TP2_REMOTE_PUSH 并以 1 为默认值。只在 TP2 的 CUDA graph 通道生效，与 TP4 部署无关。",
+   "ret": "bool",
+   "helper": true
+  },
+  "_tp4_remote_push_enabled": {
+   "summary": "读 B12X_PCIE_TP4_REMOTE_PUSH（默认 0），打开 TP4 融合远端推送；它只接 hidden 4096/6144、1–32 行，DS4.1 的 hidden 5120 即使打开也不会选中。",
+   "ret": "bool",
+   "helper": true
+  },
+  "_tp8_owner_reduce_enabled": {
+   "summary": "读 B12X_PCIE_TP8_OWNER_REDUCE（默认 1），启用 TP8 按拓扑分组的 owner 归约融合传输（hidden 4096/6144、2–8 行）。",
+   "ret": "bool",
+   "helper": true
+  },
+  "_uses_sharded_eager_storage": {
+   "summary": "判断融合暂存是否需要每个源 rank 一个分片：通用推送打开，或当前规模对应的 TP2/TP4/TP8 拓扑推送开关打开时为真。TP4 默认环境下为假（pull，每槽 1 片）。",
+   "params": {
+    "world_size": "TP 规模",
+    "transport_policy": "五个传输开关 (push, tp2_remote, tp2_plain, tp4_remote, tp8_owner)；None 时读环境变量"
+   },
+   "ret": "bool：是否分片",
+   "helper": true
+  },
+  "_eager_storage_shards": {
+   "summary": "计算每个 eager 槽要预留几片 eager_buffer_bytes：分片协议 world_size 片，否则 1 片；TP2 普通推送再加 2 片接收区（每 16 B 负载占 32 B，epoch 与数据同批 posted 写到达）。结果决定 IPC 区大小，所以各 rank 必须一致。",
+   "params": {
+    "world_size": "TP 规模",
+    "transport_policy": "五个传输开关；None 时读环境变量"
+   },
+   "ret": "int：每槽的分片数",
+   "helper": true
+  },
+  "_transport_policy_contract": {
+   "summary": "把五个传输开关读成一个元组。它们决定 IPC 存储布局（分片数）和 kernel 协议，必须在分配 IPC 存储之前在所有 rank 间一致，否则各 rank 会分配不同大小的区或跑不同协议。",
+   "ret": "tuple[bool, bool, bool, bool, bool]：(ONESHOT_PUSH, TP2_REMOTE_PUSH, TP2_PLAIN_REMOTE_PUSH, TP4_REMOTE_PUSH, TP8_OWNER_REDUCE)",
+   "helper": true
+  },
+  "_tp2_plain_remote_push_rows": {
+   "summary": "检查张量是否符合 TP2 普通推送的形状契约：FP16/BF16、最后一维 4096、行数 1–512；符合返回行数，否则 None。",
+   "params": {
+    "inp": "待归约的输入"
+   },
+   "ret": "Optional[int]：行数",
+   "helper": true
+  },
+  "_is_weak_contiguous": {
+   "summary": "判断从数据指针按线性地址遍历 numel 个元素是否恰好访问每个逻辑元素一次：连续张量直接为真；否则要求非退化维度按步长排序后首尾相接，且从起始偏移到存储末尾正好 numel 个元素。kernel 只拿基址，不满足的张量不能直接交给它。",
+   "params": {
+    "inp": "输入张量"
+   },
+   "ret": "bool",
+   "helper": true
+  },
+  "_align_up": {
+   "summary": "把 value 向上取整到 alignment 的整数倍；用于 IPC 区各段的 256 B 对齐和指针表的 128 B 对齐。",
+   "params": {
+    "value": "原值",
+    "alignment": "对齐粒度"
+   },
+   "ret": "int：对齐后的值",
+   "helper": true
+  },
+  "_resolve_exchange_group": {
+   "summary": "新旧两个参数名 exchange_group / process_group 二选一；两者都给出且不是同一对象时报错。返回主机侧对象交换使用的进程组。",
+   "params": {
+    "exchange_group": "新参数名",
+    "process_group": "旧参数名"
+   },
+   "ret": "Optional[ProcessGroup]",
+   "helper": true
+  },
+  "_normalize_logical_channel_id": {
+   "summary": "校验逻辑通道 id 并去掉首尾空白（每个可独立回放的 CUDA graph 对应一个逻辑通道）；非字符串或空串报错。",
+   "params": {
+    "channel_id": "逻辑通道 id"
+   },
+   "ret": "str：规范化后的 id",
+   "helper": true
+  },
+  "_collective_capture_needs_preparation": {
+   "summary": "图捕获前的集合判定：全组交换（请求的通道 id，已准备目录）。目录必须一致；请求都在目录内返回 False（无需分配，各 rank 可按不同顺序捕获）；全组请求同一个未知 id 返回 True（走一次集体准备）；不同 rank 请求不同的未知 id 则报错，因为分配是集合操作，顺序不一致会让 IPC 句柄配错。",
+   "params": {
+    "owner": "错误信息中的组件名",
+    "logical_id": "本 rank 本次请求的逻辑通道",
+    "prepared_channel_ids": "已准备的通道 id 集合",
+    "exchange_group": "交换用进程组"
+   },
+   "ret": "bool：是否需要先 prepare_channels",
+   "helper": true
+  },
+  "_group_ranks": {
+   "summary": "返回组内 rank 序号到全局 rank 的映射，保持进程组给出的顺序而不排序：组内 rank N 就是列表下标 N，排序会让槽 N 的 IPC 句柄属于另一个对端。",
+   "ret": "list[int]：按组内 rank 排列的全局 rank",
+   "helper": true
+  },
+  "_object_broadcast_device": {
+   "summary": "决定 broadcast_object_list 使用的设备：Gloo 组用 CPU，NCCL 组用当前 CUDA 设备；其他后端或没有 CUDA 时报错。",
+   "ret": "torch.device | str",
+   "helper": true
+  },
+  "_broadcast_gather_object": {
+   "summary": "用 world_size 次 broadcast_object_list（每个 rank 依次做源）拼出全组对象列表；注释说它在 IPC 建立和图捕获周围比 all_gather_object 更稳。所有 rank 必须以相同次数和顺序调用，否则会卡在集合通信里。",
+   "params": {
+    "local_object": "本 rank 要发布的可 pickle 对象"
+   },
+   "ret": "list[object]：按组内 rank 排列的各 rank 对象"
+  },
+  "_OwnedSharedBuffer": {
+   "summary": "一块由本 rank 导出的 IPC 共享缓冲：本端 cudaMalloc 指针、按 rank 排列的本进程可用地址（本端为本地指针，其余为已打开的对端映射），以及需要 cudaIpcCloseMemHandle 关闭的导入地址。冻结 dataclass。",
+   "params": {
+    "local_ptr": [
+     "int",
+     "本端导出分配的地址"
+    ],
+    "peer_ptrs": [
+     "tuple[int, ...]",
+     "按组内 rank 排列的缓冲地址"
+    ],
+    "remote_ptrs": [
+     "tuple[int, ...]",
+     "本端打开的对端导入地址"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "_RetryableIPCExport": {
+   "summary": "一次失败的集合 IPC 建立所遗留资源的所有者：本端导出、仍打开的对端导入、原生清理回调和本 rank 的协同重试票据，以 state（native → unmap → free）记录进度，登记在 _RETAINED_FAILED_IPC_EXPORTS 直到全组协同 retry() 成功。本端已清理完也要保留票据参加重试裁决，让对端能安全完成回滚。",
+   "params": {
+    "ipc": [
+     "CudaRTLibrary",
+     "CUDA runtime 绑定"
+    ],
+    "local_ptr": [
+     "int",
+     "本端导出地址，0 表示已释放"
+    ],
+    "exchange_group": [
+     "Optional[ProcessGroup]",
+     "协同重试的进程组；None 表示只做本地 cudaFree 重试"
+    ],
+    "owner": [
+     "str",
+     "错误信息中的组件名"
+    ],
+    "phase": [
+     "str",
+     "失败的建立阶段"
+    ],
+    "remote_ptrs": [
+     "list[int]",
+     "尚未关闭的对端导入"
+    ],
+    "local_cleanup": [
+     "Optional[Callable[[], None]]",
+     "尚未完成的原生清理"
+    ],
+    "state": [
+     "str",
+     "回滚进度：native / unmap / free"
+    ],
+    "_registry_key": [
+     "tuple[int, int] | None",
+     "注册表键（票据）"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "_RetryableIPCExport.key": {
+   "summary": "注册表键：创建时指定的票据键，否则为 (id(ipc), local_ptr)。",
+   "ret": "tuple[int, int]",
+   "helper": true
+  },
+  "_RetryableIPCExport.retry": {
+   "summary": "从记录的 state 继续回滚：native 阶段跑原生清理，unmap 阶段关闭剩余对端导入，最后 cudaFree 本端导出；有进程组时每步后全组交换结果，任一 rank 失败就抛错并继续保留（可再试），全部成功才从注册表移除。必须在所有 rank 上协同调用。",
+   "ret": "None",
+   "helper": true
+  },
+  "_retain_failed_ipc_export": {
+   "summary": "旧接口：把一次 cudaFree 失败的本端导出按 (id(ipc), 指针) 登记（已登记则复用），只做本地释放重试，不带进程组。",
+   "params": {
+    "ipc": "CUDA runtime 绑定",
+    "local_ptr": "释放失败的导出地址"
+   },
+   "ret": "_RetryableIPCExport",
+   "helper": true
+  },
+  "_retain_failed_ipc_setup": {
+   "summary": "为一次失败的集合建立登记全部本地资源（导出、去重后的导入、原生清理）和本 rank 的重试票据。键用进程内递增的负数代号：CUDA 地址可能已被释放后又复用，不能作为身份。",
+   "params": {
+    "ipc": "CUDA runtime 绑定",
+    "exchange_group": "协同重试的进程组",
+    "phase": "失败的建立阶段",
+    "remote_ptrs": "仍打开的对端导入",
+    "local_cleanup": "未完成的原生清理",
+    "state": "回滚起点，默认 unmap"
+   },
+   "ret": "_RetryableIPCExport：已登记的保留对象",
+   "helper": true
+  },
+  "_attach_retryable_setup": {
+   "summary": "把保留对象挂到异常上：retryable_export 兼容旧名，retryable_setup 为新名；调用方据此在所有 rank 上协同 retry()。",
+   "params": {
+    "error": "要抛出的异常",
+    "retained": "保留的资源"
+   },
+   "ret": "RuntimeError：同一个异常对象",
+   "helper": true
+  },
+  "_require_no_retained_ipc_setup": {
+   "summary": "建立前的集合闸门：本进程在该组上还有未完成的重试票据就报错，并通过全组交换让所有 rank 一起拒绝新的建立，避免各 rank 按不同顺序重试不同代的建立。",
+   "params": {
+    "exchange_group": "要建立的进程组"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_format_setup_error": {
+   "summary": "把本地异常格式化成可广播的元组，无异常时为空元组。",
+   "params": {
+    "error": "本地异常"
+   },
+   "ret": "tuple[str, ...]",
+   "helper": true
+  },
+  "_exchange_setup_failures": {
+   "summary": "全组交换各 rank 的建立错误，返回每个 rank 的失败串。成功和失败的 rank 都走到同一个集合调用，失败的 rank 不会提前返回而把对端留在后续集合通信里；交换本身失败或对端数据非法时抛错，并按参数注明导出是否被保留。",
+   "params": {
+    "local_error": "本 rank 的错误",
+    "exports_retained_on_exchange_failure": "错误信息是否声明 IPC 导出已保留"
+   },
+   "ret": "tuple[tuple[str, ...], ...]：按组内 rank 排列，空元组表示成功",
+   "helper": true
+  },
+  "_require_full_grid_residency": {
+   "summary": "建立前检查可见 SM 数不少于 required_sms（单通道为 ONESHOT_REQUIRED_SMS = 36），保证等待对端的整格 grid 能同时驻留；否则各卡 CTA 调度顺序不同时跨卡屏障可能互相等死。MIG 之类的小切片直接拒绝；有进程组时结果全组交换，一起报错。",
+   "params": {
+    "required_sms": "需要的最少 SM 数",
+    "exchange_group": "交换用进程组；None 时只本地检查"
+   },
+   "ret": "None"
+  },
+  "_run_collective_preallocation_setup": {
+   "summary": "在任何 rank 创建 CUDA IPC 导出之前执行可能失败的本地准备，再交换结果；任一 rank 失败则全组一起抛错，此时还没有需要回滚的显存。",
+   "params": {
+    "setup": "本地准备函数"
+   },
+   "ret": "_SetupResult：setup 的返回值",
+   "helper": true
+  },
+  "_require_collective_contract": {
+   "summary": "全组交换一个契约对象（布局、通道、传输策略等），任一 rank 不同就报错；各 rank 看到同一份列表，会一起拒绝，在分配之前拦下不一致。",
+   "params": {
+    "contract": "可比较的契约值"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_finish_collective_unowned_runtime_setup": {
+   "summary": "指针由外部拥有的直接构造路径的初始化收尾：交换原生初始化结果；有失败则执行本地清理、再交换清理结果，然后全组一起抛错。不涉及 IPC 导出的释放。",
+   "params": {
+    "local_cleanup": "本地回滚函数"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_setup_failure_message": {
+   "summary": "把各 rank 的失败串拼成一条错误信息，标明组件、阶段以及 IPC 导出是否被保留。",
+   "params": {
+    "statuses": "各 rank 的失败串",
+    "exports_retained": "是否声明导出已保留"
+   },
+   "ret": "str",
+   "helper": true
+  },
+  "_abort_collective_ipc_setup": {
+   "summary": "每个 rank 都调用的集合回滚：先跑原生清理并交换结果，再关闭所有已打开的对端导入并交换结果，最后才 cudaFree 本端导出并交换结果。任一步失败（或交换失败）就把剩余资源转交 _RetryableIPCExport 挂在异常上；导出只在全组都报告 unmap 成功后释放，全部成功则抛出原始建立失败。",
+   "params": {
+    "setup_phase": "失败的建立阶段",
+    "setup_statuses": "该阶段各 rank 的失败串",
+    "ipc": "CUDA runtime 绑定",
+    "remote_ptrs": "本端打开的对端导入",
+    "local_error": "本 rank 的原始错误"
+   },
+   "ret": "None（总是抛出 RuntimeError）",
+   "helper": true
+  },
+  "_finish_collective_runtime_setup": {
+   "summary": "要求全组都构造好原生运行时才返回：交换初始化结果；交换本身失败时不做任何本地释放，把原生/导入/导出整体保留成重试票据；有 rank 失败则走 _abort_collective_ipc_setup 回滚，最后解除半成品运行时对共享缓冲的所有权，防止其析构再释放一次。",
+   "params": {
+    "ipc": "CUDA runtime 绑定",
+    "shared": "本通道的 IPC 区",
+    "detach_shared_ownership": "解除运行时对共享缓冲所有权的回调"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_coordinated_close_channels": {
+   "summary": "协同关闭一组通道：先同步设备并全组屏障，确认没有 kernel 还在访问对端内存；严格协议下各 rank 关闭对端导入并交换结果、屏障、释放本端导出并交换结果、屏障，最后标记完成。导出只在所有对端都报告 unmap 成功后释放。",
+   "params": {
+    "channels": "要关闭的通道（去重后处理）",
+    "exchange_group": "进程组；None 时屏障为空操作",
+    "device": "用于同步与屏障的设备"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_coordinated_close_channels.barrier": {
+   "summary": "闭包：有进程组时调用 dist.barrier（CUDA 设备带 device_ids 指定卡），否则什么都不做。",
+   "ret": "None",
+   "helper": true
+  },
+  "_run_close_phase": {
+   "summary": "对每个通道调用严格版方法（没有则用旧版），逐个收集异常而不中断，保证每个通道都尝试过本阶段。",
+   "params": {
+    "channels": "通道",
+    "strict_method": "严格版方法名",
+    "legacy_method": "旧版方法名"
+   },
+   "ret": "list[tuple[int, Exception]]：失败通道下标与异常",
+   "helper": true
+  },
+  "_format_close_error": {
+   "summary": "把关闭错误格式化成 'channel i: 类型: 信息'。",
+   "params": {
+    "index": "通道下标",
+    "error": "异常"
+   },
+   "ret": "str",
+   "helper": true
+  },
+  "_exchange_close_failures": {
+   "summary": "关闭阶段的全组结果交换；无进程组时只返回本地结果。交换失败时报错并声明导出未释放。",
+   "params": {
+    "local_failures": "本 rank 的失败串"
+   },
+   "ret": "tuple[tuple[str, ...], ...]：按组内 rank 排列",
+   "helper": true
+  },
+  "_raise_coordinated_close_error": {
+   "summary": "汇总各 rank 的关闭失败抛出 RuntimeError，链上本地第一个异常；exports_retained 为真时注明导出未释放。",
+   "params": {
+    "statuses": "各 rank 失败串",
+    "local_errors": "本地失败",
+    "exports_retained": "导出是否仍保留"
+   },
+   "ret": "None（总是抛出）",
+   "helper": true
+  },
+  "_raise_local_cleanup_errors": {
+   "summary": "把本地多项资源清理失败汇总成一个 RuntimeError 抛出，链上第一个异常。",
+   "params": {
+    "failures": "(资源名, 异常) 列表"
+   },
+   "ret": "None（总是抛出）",
+   "helper": true
+  },
+  "_ChannelSharedBuffers": {
+   "summary": "一个通道 IPC 区的切分结果：同一块分配里信号区在偏移 0，eager 槽 0 在 256 B 对齐的信号区之后，槽 1 再往后；三组按 rank 排列的地址分别用来写信号表和两张 eager 表。",
+   "params": {
+    "owned_buffer": [
+     "_OwnedSharedBuffer",
+     "整块 IPC 分配"
+    ],
+    "signal_ptrs": [
+     "tuple[int, ...]",
+     "各 rank 信号区地址"
+    ],
+    "eager0_ptrs": [
+     "tuple[int, ...]",
+     "各 rank eager 槽 0 地址"
+    ],
+    "eager1_ptrs": [
+     "tuple[int, ...]",
+     "各 rank eager 槽 1 地址"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "_BenchmarkResult": {
+   "summary": "自动调优的一次测量：消息大小、自研 one-shot 与 NCCL 的耗时及胜者，用来求两者的交叉点。",
+   "params": {
+    "size_bytes": [
+     "int",
+     "消息字节数"
+    ],
+    "custom_us": [
+     "float",
+     "one-shot 耗时（µs）"
+    ],
+    "nccl_us": [
+     "float",
+     "NCCL 耗时（µs）"
+    ],
+    "winner": [
+     "str",
+     "'custom' 或 'NCCL'"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "_PlainGraphLaunchPlan": {
+   "summary": "一个已准备形状的普通 all-reduce 的不可变发射契约：传输方式、线程/CTA 数、pack 数、是否暂存、设备、槽大小、传输策略，以及 TP2 推送时本端/对端两个槽的地址。在捕获前定下，捕获与之后的调用沿用同一份，不在捕获时重新选择。",
+   "params": {
+    "transport": [
+     "str",
+     "'pull' / 'tp2_remote_push' / 'tp2_remote_push_stream'"
+    ],
+    "threads": [
+     "int",
+     "每 CTA 线程数"
+    ],
+    "blocks": [
+     "int",
+     "CTA 数"
+    ],
+    "size_packs": [
+     "int",
+     "16 B pack 数"
+    ],
+    "stage_input": [
+     "bool",
+     "是否先暂存到 eager 槽"
+    ],
+    "device_index": [
+     "int",
+     "设备序号"
+    ],
+    "eager_buffer_bytes": [
+     "Optional[int]",
+     "每片字节数"
+    ],
+    "transport_policy": [
+     "tuple[bool, bool, bool, bool, bool]",
+     "传输开关"
+    ],
+    "remote_push_region_packs": [
+     "int",
+     "TP2 推送接收区在槽内的起始 pack 偏移"
+    ],
+    "remote_push_slot_ptrs": [
+     "tuple[int, int, int, int]",
+     "(本端槽0, 对端槽0, 本端槽1, 对端槽1)"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "_load_extension": {
+   "summary": "返回进程内唯一的纯 Python + CuTe DSL 后端实例（lru_cache），代替旧的 pybind 原生扩展。",
+   "ret": "_CuTeOneshotBackend",
+   "helper": true
+  },
+  "_pointer_as_i64": {
+   "summary": "把无符号 64 位地址转成有符号 int64 补码，以便写进 torch.int64 指针表。",
+   "params": {
+    "value": "地址"
+   },
+   "ret": "int：有符号表示",
+   "helper": true
+  },
+  "_dtype_name": {
+   "summary": "把 torch 数据类型映射为 launcher 缓存键使用的名字（float32 / float16 / bfloat16），其他类型抛 TypeError。",
+   "params": {
+    "dtype": "张量类型"
+   },
+   "ret": "str",
+   "helper": true
+  },
+  "_CuTeOneshotState": {
+   "summary": "一个运行时句柄的全部主机侧状态：rank、规模、各 rank 信号区地址、存放指针表的 rank_data（本卡 uint8 张量）、已注册表、两张 eager 表与槽地址、槽字节数、传输策略、主机侧槽计数、设备选槽标志与偏置，以及按张量契约缓存的图发射计划。",
+   "params": {
+    "rank": [
+     "int",
+     "本 rank"
+    ],
+    "world_size": [
+     "int",
+     "TP 规模"
+    ],
+    "signal_ptrs": [
+     "tuple[int, ...]",
+     "各 rank 信号区地址"
+    ],
+    "rank_data": [
+     "torch.Tensor",
+     "存放指针表的 uint8 缓冲"
+    ],
+    "signal_table_address": [
+     "int",
+     "信号表设备地址（rank_data 基址）"
+    ],
+    "next_table_offset": [
+     "int",
+     "下一张表的字节偏移"
+    ],
+    "registered_tables": [
+     "dict[int, int]",
+     "本端缓冲地址 → 表地址"
+    ],
+    "eager_tables": [
+     "Optional[tuple[int, int]]",
+     "槽 0/1 指针表地址"
+    ],
+    "eager_ptrs": [
+     "Optional[tuple[tuple[int, ...], tuple[int, ...]]]",
+     "槽 0/1 各 rank 地址"
+    ],
+    "eager_buffer_bytes": [
+     "Optional[int]",
+     "每片字节数"
+    ],
+    "transport_policy": [
+     "tuple[bool, bool, bool, bool, bool]",
+     "传输开关"
+    ],
+    "sharded_eager_storage": [
+     "bool",
+     "是否每源一片"
+    ],
+    "plain_remote_push_region_packs": [
+     "int",
+     "TP2 推送接收区偏移（pack）"
+    ],
+    "eager_slot": [
+     "int",
+     "主机侧槽计数"
+    ],
+    "device_slot_selection": [
+     "bool",
+     "是否由设备选槽"
+    ],
+    "slot_bias": [
+     "int",
+     "设备选槽偏置（0/1）"
+    ],
+    "plain_graph_plans": [
+     "dict[tuple[object, ...], _PlainGraphLaunchPlan]",
+     "已准备的图计划"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "_enable_device_slot_selection": {
+   "summary": "首次 CUDA graph 捕获时冻结双缓冲相位：slot_bias 取主机侧槽计数的奇偶，并永久打开设备选槽；此后 kernel 读本端信号区里的 epoch 计数自己选槽，因为回放不能改变捕获时的主机参数。仅在捕获中且已注册 eager 槽时生效。",
+   "params": {
+    "capturing": "当前 stream 是否在捕获"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_CuTeOneshotBackend": {
+   "summary": "与旧 pybind 扩展同形的适配器，完全用 Python 与 CuTe DSL 实现：整数句柄只索引 Python 状态，负责写指针表、选择传输和发射几何、管理双缓冲槽与 CUDA graph 准备，并调用 _oneshot_cute 的 launcher。",
+   "ret": "—",
+   "helper": true
+  },
+  "_CuTeOneshotBackend.__init__": {
+   "summary": "创建可重入锁、从 1 开始的句柄计数和句柄 → 状态字典。",
+   "ret": "None",
+   "helper": true
+  },
+  "_CuTeOneshotBackend.meta_size": {
+   "summary": "返回每个 rank 信号区的字节数 _SIGNAL_BYTES = 150,528（本端计数、对端屏障标志、融合 RMSNorm 计数）；调用方据此在 IPC 区开头留出信号区。",
+   "ret": "int：150528",
+   "helper": true
+  },
+  "_CuTeOneshotBackend._state": {
+   "summary": "按句柄取状态；已 dispose 的句柄报 'oneshot runtime is closed'。",
+   "params": {
+    "handle": "运行时句柄"
+   },
+   "ret": "_CuTeOneshotState",
+   "helper": true
+  },
+  "_CuTeOneshotBackend._write_table": {
+   "summary": "把按 rank 排列的地址写成 16 项 int64 表（不足补 0）存进 rank_data（GPU 内存），返回表的设备地址供 kernel 作 peer_ptrs；未给偏移时按 128 B 对齐顺序追加，越界报错。",
+   "params": {
+    "pointers": "各 rank 地址，长度必须等于 world_size",
+    "offset": "指定的字节偏移；None 时自动追加"
+   },
+   "ret": "int：表的设备地址",
+   "helper": true
+  },
+  "_CuTeOneshotBackend.init_custom_ar": {
+   "summary": "创建运行时句柄：校验规模、rank 与 rank_data（CUDA uint8，至少两张表大小），在 rank_data 偏移 0 写入各 rank 信号区地址表，之后的表从 128 B 起排。",
+   "params": {
+    "signal_ptrs": "各 rank 信号区地址，长度即 world_size",
+    "rank_data": "本卡 uint8 缓冲，存放指针表",
+    "rank": "本 rank"
+   },
+   "ret": "int：句柄",
+   "helper": true
+  },
+  "_CuTeOneshotBackend.register_buffer": {
+   "summary": "registered 模式（不暂存）：为一个已在各 rank 间 IPC 共享的输入缓冲写指针表，以本端地址为键；重复注册直接返回。",
+   "params": {
+    "pointers": "各 rank 上该缓冲的地址"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_CuTeOneshotBackend.register_pcie_buffers": {
+   "summary": "注册双缓冲 eager 暂存槽：为槽 0、槽 1 各写一张相邻的指针表，记录槽字节数和传输策略，算出是否分片和 TP2 推送接收区偏移，复位主机槽计数并清空图计划。连续调用交替使用两个槽，慢的对端仍在读的槽不会被下一次调用覆盖。",
+   "params": {
+    "pointers0": "各 rank 槽 0 地址",
+    "pointers1": "各 rank 槽 1 地址",
+    "eager_buffer_bytes": "每片字节数",
+    "transport_policy": "传输开关；None 时读环境变量"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_CuTeOneshotBackend._launch_geometry": {
+   "summary": "普通 pull all-reduce 的发射几何：线程数取 B12X_PCIE_ONESHOT_THREADS（默认 256，夹到 64–512 并取 32 的倍数），CTA 数 = min(B12X_PCIE_ONESHOT_BLOCK_LIMIT（默认 8，须在 1–36）, pack 数 ÷ 线程数向上取整)。",
+   "ret": "tuple[int, int]：(threads, blocks)",
+   "helper": true
+  },
+  "_CuTeOneshotBackend._tp2_plain_remote_push_geometry": {
+   "summary": "TP2 普通推送的适用判断与几何查表：仅当已注册 eager 槽、TP2、开关打开、是 CUDA graph 通道、张量为 4096 列 1–512 行且不超过槽大小时，返回 (线程数, CTA 数, 是否 stream 变体)；否则 None，eager 调用走 pull。",
+   "params": {
+    "inp": "输入",
+    "graph_channel": "是否为图拥有的通道"
+   },
+   "ret": "Optional[tuple[int, int, bool]]",
+   "helper": true
+  },
+  "_CuTeOneshotBackend._plain_launch_config": {
+   "summary": "选择普通 all-reduce 的传输：TP2 推送几何可用时用 tp2_remote_push（或其 stream 变体），否则 'pull' 加 _launch_geometry 的几何。TP4 总是 pull。",
+   "params": {
+    "inp": "输入",
+    "graph_channel": "是否为图通道"
+   },
+   "ret": "tuple[str, int, int]：(transport, threads, blocks)"
+  },
+  "_CuTeOneshotBackend._plain_graph_plan": {
+   "summary": "捕获前为一个张量形状生成不可变发射计划；TP2 推送时填入本端与对端（rank ^ 1）两个槽的地址。",
+   "params": {
+    "inp": "代表该形状的输入"
+   },
+   "ret": "_PlainGraphLaunchPlan",
+   "helper": true
+  },
+  "_CuTeOneshotBackend._plain_graph_plan_key": {
+   "summary": "图计划的键：dtype 名、shape、stride、设备序号。",
+   "params": {
+    "inp": "输入"
+   },
+   "ret": "tuple[object, ...]",
+   "helper": true
+  },
+  "_CuTeOneshotBackend._fused_threads": {
+   "summary": "融合 kernel 的线程数：B12X_PCIE_FUSED_THREADS（默认 256），夹到 64–512 并取 32 的倍数。",
+   "ret": "int",
+   "helper": true
+  },
+  "_CuTeOneshotBackend._fused_topology_mode": {
+   "summary": "只为有合格形状契约的拓扑传输返回模式：TP8 owner（hidden 4096/6144、2–8 行）、TP4 远端推送（4096/6144、1–32 行）、TP2 远端推送（4096、1–32 行），要求 FP16/BF16 且已注册 eager 槽；否则 None。DS4.1 的 hidden 5120 总得到 None。",
+   "params": {
+    "inp": "输入"
+   },
+   "ret": "Optional[str]",
+   "helper": true
+  },
+  "_CuTeOneshotBackend._fused_launch_config": {
+   "summary": "计算融合 all-reduce + RMSNorm 的每行 CTA 数、是否单 CTA、能否在寄存器里完成归一化和线程数，并按 拓扑模式 → registered → stage_push → stage_pull 的顺序选模式。DS4.1 TP4 默认环境得到 stage_pull。",
+   "params": {
+    "inp": "输入 [rows, hidden]"
+   },
+   "ret": "tuple[str, bool, bool, int]：(mode, single_cta, register_normalize, threads)"
+  },
+  "_CuTeOneshotBackend._device_index": {
+   "summary": "设备序号；无序号时用当前 CUDA 设备。",
+   "params": {
+    "device": "设备"
+   },
+   "ret": "int",
+   "helper": true
+  },
+  "_CuTeOneshotBackend._prepare_all_reduce": {
+   "summary": "准备期（preparation）：为普通 all-reduce 编译/加载 eager 变体和两个设备选槽变体（偏置 0/1），并记下图计划；不发射任何 kernel，使之后的捕获不会冷编译。非暂存模式要求输入缓冲已注册。",
+   "params": {
+    "inp": "代表该形状的输入"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_CuTeOneshotBackend._prepare_fused_all_reduce": {
+   "summary": "准备期：为融合 all-reduce + RMSNorm 预先编译/加载 eager 变体和两个设备选槽变体，不发射。",
+   "params": {
+    "inp": "代表该形状的输入"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_CuTeOneshotBackend._select_table": {
+   "summary": "选本次调用的指针表：已开启设备选槽时总返回槽 0 的表（kernel 按 epoch 自行偏移到相邻的槽 1 表）；否则主机交替槽 0/1 并递增计数；未注册 eager 槽时按输入地址查 registered 表。",
+   "params": {
+    "input_pointer": "输入张量地址"
+   },
+   "ret": "tuple[int, bool]：(表地址, 是否暂存输入)"
+  },
+  "_CuTeOneshotBackend.all_reduce": {
+   "summary": "普通 one-shot all-reduce 入口：判断是否为图通道并取或建发射计划，捕获时确认 launcher 已准备（否则拒绝冷编译），首次捕获冻结槽相位，选表后发射 kernel。TP4 为 pull：暂存到本端槽、屏障、远端读取所有 rank 的槽求和。",
+   "params": {
+    "inp": "本 rank 输入",
+    "out": "输出",
+    "_reg_buffer": "忽略（兼容旧接口）",
+    "_reg_buffer_sz_bytes": "忽略（兼容旧接口）"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_CuTeOneshotBackend.all_reduce_fused_add_rms_norm": {
+   "summary": "融合入口：all-reduce 结果加上 residual 写入 residual_out，再做 RMSNorm（乘 weight）写入 out。捕获时同样拒绝冷编译，行数不得超过 36，未开设备选槽的 eager 调用会顺带预热两个设备选槽变体。DS4.1 TP4 默认走 stage_pull。",
+   "params": {
+    "inp": "本 rank 的部分和 [rows, hidden]",
+    "residual": "残差输入",
+    "residual_out": "新残差（和 + residual）",
+    "epsilon": "RMSNorm eps",
+    "_reg_buffer": "忽略",
+    "_reg_buffer_sz_bytes": "忽略"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_CuTeOneshotBackend.get_graph_buffer_ipc_meta": {
+   "summary": "兼容旧接口：总是返回两个空列表；图路径只支持 eager IPC 缓冲，不需要再交换图缓冲句柄。",
+   "ret": "tuple[list, list]：([], [])",
+   "helper": true
+  },
+  "_CuTeOneshotBackend.register_graph_buffers": {
+   "summary": "兼容旧接口：只接受空的句柄和偏移，非空即报错（CuTe 后端的图捕获要求 eager IPC 缓冲）。",
+   "params": {
+    "handles": "图缓冲 IPC 句柄，须为空",
+    "offsets": "偏移，须为空"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "_CuTeOneshotBackend.dispose": {
+   "summary": "删除句柄对应的状态；不释放 rank_data 或 IPC 内存，那些由运行时对象负责。",
+   "ret": "None",
+   "helper": true
+  },
+  "_compute_crossover_size": {
+   "summary": "自动调优用的交叉点搜索：先从 1 KB 到 ceiling_bytes（默认 1 MB）按 2 倍粗扫，每个尺寸调用 benchmark 比较自研 one-shot 与 NCCL；若粗扫中既有 custom 胜点又有 NCCL 胜点，再在最后一个 custom 胜点与第一个 NCCL 胜点（且不超过前者 4 倍）之间按 fine_step_bytes（默认 8 KB）细扫。交叉点取 custom 获胜的最大尺寸。本树中没有调用者（只由测试使用），vLLM 用固定阈值（镜像设置 96KB）。",
+   "params": {
+    "benchmark": "给定字节数，返回 (custom_us, nccl_us) 两种实现的耗时（µs）",
+    "ceiling_bytes": "粗扫上限（B），默认 AUTOTUNE_CEILING = 1 MiB",
+    "fine_step_bytes": "细扫步长（B），默认 AUTOTUNE_FINE_STEP = 8 KiB"
+   },
+   "ret": "tuple[int, list[_BenchmarkResult]]：交叉点字节数（custom 从未获胜时仍为 1024），以及按尺寸排序的全部测量结果。",
+   "helper": true
+  },
+  "_compute_crossover_size.record": {
+   "summary": "测一个尺寸：调用 benchmark(size_bytes)，严格更快者获胜（相等判给 NCCL），记录结果；custom 胜时更新 last_custom_win（取最大），NCCL 胜时若 first_nccl_win 尚未设置则记下（即按测量顺序第一个 NCCL 胜点）。",
+   "params": {
+    "size_bytes": "本次测量的消息字节数"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce": {
+   "summary": "一个 one-shot all-reduce 通道：持有组内所有 rank 的信号区地址、两套 eager 暂存缓冲地址（槽 0/1 双缓冲）、本 GPU 上存放指针表的 rank_data、CuTe 后端句柄 _ptr，以及由工厂创建时自己导出/导入的 IPC slab。实例只能按顺序在一条 CUDA stream 上使用（stream_affine），生命周期以各 rank 协调的 close() 结束；被 GC 丢弃时整个对象进入隔离表保活。",
+   "params": {
+    "rank": [
+     "int",
+     "本 rank 在 exchange_group 中的序号"
+    ],
+    "world_size": [
+     "int",
+     "组大小，须属于 SUPPORTED_WORLD_SIZES (2, 3, 4, 6, 8, 10)"
+    ],
+    "device": [
+     "torch.device | int | str",
+     "本 rank 的 GPU"
+    ],
+    "signal_ptrs": [
+     "Sequence[int]",
+     "各 rank 信号区地址（本端为本地指针，对端为 IPC 映射），长度 = world_size"
+    ],
+    "eager_buffer_ptrs0": [
+     "Optional[Sequence[int]]",
+     "各 rank eager 槽 0 的地址，须与槽 1 成对提供"
+    ],
+    "eager_buffer_ptrs1": [
+     "Optional[Sequence[int]]",
+     "各 rank eager 槽 1 的地址"
+    ],
+    "eager_buffer_bytes": [
+     "Optional[int]",
+     "每个 eager 槽的容量（B）；给出 eager 指针时必填且 ≥ max_size"
+    ],
+    "exchange_group": [
+     "Optional[ProcessGroup]",
+     "集体校验与句柄交换所用进程组；CUDA 设备上必需"
+    ],
+    "process_group": [
+     "Optional[ProcessGroup]",
+     "exchange_group 的别名，二者只能给一个"
+    ],
+    "ipc": [
+     "Optional[CudaRTLibrary]",
+     "CUDA runtime 封装（cudaMalloc / IPC），缺省时按需新建"
+    ],
+    "owned_buffers": [
+     "Optional[Sequence[_OwnedSharedBuffer]]",
+     "交由本运行时关闭的 IPC slab"
+    ],
+    "max_size": [
+     "int",
+     "单次 all-reduce 输入字节上限，默认 DEFAULT_MAX_SIZE = 8 MiB"
+    ],
+    "rank_data_bytes": [
+     "int",
+     "rank_data 指针表区字节数，默认 8 MiB"
+    ],
+    "ext_module": [
+     "object",
+     "注入的后端（测试用）；缺省为 _load_extension() 的 CuTe 后端"
+    ],
+    "stream_affine": [
+     "bool",
+     "是否把通道绑定到第一次使用它的 CUDA stream"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.__init__": {
+   "summary": "直接构造器：调用者自带各 rank 的信号区与 eager 槽地址。参数校验作为集体操作执行（任一 rank 失败则所有 rank 一起报错），之后写入准备态，检查可见 SM 足够让整个网格常驻，集体加载 CudaRTLibrary 与后端，比对各 rank 的布局契约，最后初始化后端句柄并集体确认；有 rank 失败时各自 dispose 句柄。指针归调用者所有，这里不释放 IPC 内存。",
+   "params": {
+    "rank": "本 rank 在 exchange_group 中的序号",
+    "world_size": "组大小，须属于 SUPPORTED_WORLD_SIZES",
+    "signal_ptrs": "各 rank 信号区地址，长度 = world_size",
+    "exchange_group": "集体校验与交换所用进程组",
+    "process_group": "exchange_group 的别名",
+    "owned_buffers": "交由本运行时关闭的 IPC slab",
+    "ext_module": [
+     "object",
+     "注入的后端，缺省为 CuTe 后端"
+    ],
+    "stream_affine": "是否绑定首个使用的 stream"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.__init__.normalize_and_validate": {
+   "summary": "把构造参数规范化为 torch.device / int / tuple 并逐条校验：world size 受支持、rank 在范围内、指针个数等于 world size、eager 指针成对、各容量为正、max_size 不超过 eager 槽容量、CUDA 设备必须有 exchange_group、rank 与 world size 与进程组一致，并读取 transport policy。在集体包装中运行，异常成为所有 rank 共同的失败结论。",
+   "ret": "tuple：(device, rank, world_size, signal 指针, eager0 指针, eager1 指针, eager 槽字节数, transport policy, max_size, rank_data_bytes)",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.__init__.prepare": {
+   "summary": "准备期的本地步骤：未给 ipc 且需要时新建 CudaRTLibrary 并 cudaSetDevice 到本 GPU，加载 CuTe 后端（或用注入的 ext_module）。有 exchange_group 时在集体包装中执行，任一 rank 失败则全体失败。",
+   "ret": "tuple[Optional[CudaRTLibrary], object]：(ipc, 后端模块)",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.__init__.abort_native_runtime": {
+   "summary": "本地回滚：后端句柄已建立时 dispose 并把 _ptr 清零。只在集体结论显示某个 rank 初始化失败时调用。",
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._initialize_prepared_state": {
+   "summary": "只写 Python 属性、不做 CUDA 或集体操作：保存 rank、设备、进程组、容量与 transport policy，计算是否使用分片 eager 存储，把 eager 指针暂存在 _pending_eager_ptrs，并初始化流绑定、关闭状态和已关闭导入集合。__init__ 与 _from_prepared_factory 共用。",
+   "params": {
+    "rank": "组内 rank",
+    "world_size": "组大小",
+    "device": "已规范化的 GPU",
+    "signal_ptrs": "各 rank 信号区地址",
+    "transport_policy": "(push, tp2_remote, tp2_plain_remote, tp4_remote, tp8_owner) 传输开关",
+    "exchange_group": "进程组，同时存为 process_group",
+    "owned_buffers": "本运行时负责关闭的 IPC slab",
+    "ext_module": [
+     "object",
+     "后端模块"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._initialize_native_runtime": {
+   "summary": "在本 GPU 上分配 rank_data（uint8，rank_data_bytes 字节），调用后端 init_custom_ar 写入信号指针表并取得句柄 _ptr；有 eager 指针时 register_pcie_buffers 写入槽 0/1 两张指针表（支持时一并传入槽容量与 transport policy）。异常不抛出而是返回，让调用者先做集体结论；_pending_eager_ptrs 总会被清空。",
+   "ret": "BaseException | None：本地初始化错误，成功为 None"
+  },
+  "PCIeOneshotAllReduce._from_prepared_factory": {
+   "summary": "工厂专用构造路径：object.__new__ 绕过 __init__（工厂已集体完成参数校验、驻留检查与契约比对），只写准备态并初始化后端句柄。",
+   "params": {
+    "kwargs": [
+     "dict",
+     "_initialize_prepared_state 的全部关键字参数"
+    ]
+   },
+   "ret": "tuple[PCIeOneshotAllReduce, BaseException | None]：新运行时及其本地初始化错误，由调用者做集体结论",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.from_ipc": {
+   "summary": "直接构造器的别名：调用者已自行交换 IPC 并持有各 rank 的信号区 / eager 槽地址，参数原样交给 __init__。",
+   "params": {
+    "rank": "组内 rank",
+    "world_size": "组大小",
+    "signal_ptrs": "各 rank 信号区地址"
+   },
+   "ret": "PCIeOneshotAllReduce",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.from_exchange_group": {
+   "summary": "常规工厂：集体校验参数、检查可见 SM 数、集体建立 CudaRTLibrary 与后端并读取信号区大小，比对布局契约，然后集体分配本通道的 IPC slab（信号区 + 两个 eager 槽，各 rank 互相映射），用 _from_prepared_factory 建运行时，最后集体确认每个 rank 的后端都初始化成功，否则全体回滚 slab。",
+   "params": {
+    "exchange_group": "TP 组的进程组（NCCL 或 Gloo）",
+    "eager_buffer_bytes": "每个 eager 槽的容量（B，单分片），默认 8 MiB",
+    "max_size": "单次输入字节上限，须 ≤ eager_buffer_bytes"
+   },
+   "ret": "PCIeOneshotAllReduce：拥有自身 IPC slab 的通道",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.from_exchange_group.validate_factory_arguments": {
+   "summary": "from_exchange_group 的集体参数校验：world size 受支持、设备是 CUDA、eager 槽容量 / max_size / rank_data_bytes 为正且 max_size 不超过槽容量，并读取当前 transport policy（环境变量开关）。",
+   "ret": "tuple：(device, eager 槽字节数, max_size, rank_data_bytes, transport policy)",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.from_exchange_group.prepare": {
+   "summary": "新建 CudaRTLibrary 并绑定到本 GPU，加载后端，读取信号区字节数 meta_size()（CuTe 后端为 150,528 B）。在集体包装中执行。",
+   "ret": "tuple[CudaRTLibrary, object, int]：(ipc, 后端, 信号区字节数)",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.from_exchange_group.abort_native_runtime": {
+   "summary": "集体结论显示有 rank 初始化失败时的本地清理：dispose 本 rank 已建立的后端句柄并删除 rank_data；共享 slab 由 _finish_collective_runtime_setup 回滚。",
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.from_exchange_group.detach_shared_ownership": {
+   "summary": "清空 runtime._owned_buffers：回滚已释放 slab 或把它交给重试票据，避免运行时的 close / __del__ 再释放或保留同一块内存。",
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.from_process_group": {
+   "summary": "from_exchange_group 的兼容入口：max_input_bytes 同时作为 eager 槽容量与 max_size 的缺省值。",
+   "params": {
+    "process_group": "TP 组的进程组",
+    "max_input_bytes": "最大输入字节数，默认 8 MiB",
+    "eager_buffer_bytes": "eager 槽容量，缺省取 max_input_bytes",
+    "max_size": "输入上限，缺省取 max_input_bytes"
+   },
+   "ret": "PCIeOneshotAllReduce",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._allocate_shared_buffer": {
+   "summary": "集体分配一块各 rank 互相映射的显存：先确认本组没有未完成的失败重试票据；各 rank cudaMalloc（可选在发布句柄前清零）并取 IPC 句柄，交换成败结论；全体成功后 all-gather 句柄，对每个选中的对端 cudaIpcOpenMemHandle，得到映射对端显存的本地地址（访问经 PCIe 落到对端 BAR1 窗口），再交换打开结论。任一阶段有 rank 失败则全体回滚；结论交换本身失败时保留资源并附重试票据。",
+   "params": {
+    "exchange_group": "参与交换的进程组",
+    "size_in_bytes": "每个 rank 分配的字节数",
+    "zero_fill": "是否在发布 IPC 句柄前把分配清零",
+    "peer_ranks": "要导入的对端组内 rank，缺省为全部其他 rank"
+   },
+   "ret": "_OwnedSharedBuffer：local_ptr（本地导出）、peer_ptrs（按组内 rank 索引，本端为本地指针，未选中对端为 0）、remote_ptrs（实际打开的映射）"
+  },
+  "PCIeOneshotAllReduce._allocate_eager_channel_buffers": {
+   "summary": "为一个通道集体分配 IPC slab 并切成三段：偏移 0 的信号区、eager 槽 0、eager 槽 1，段首按 IPC_SLAB_ALIGNMENT = 256 B 对齐，每槽容量 = eager_buffer_bytes × 分片数。slab 以 zero_fill=True 分配，信号在句柄发布前已清零。返回各 rank 三段的地址。",
+   "params": {
+    "signal_bytes": "信号区字节数（后端 meta_size）",
+    "eager_buffer_bytes": "单个分片的槽容量（B）",
+    "eager_storage_shards": "每槽分片数：TP4 默认 1，开启 push 或 TP4 remote push 时为 world_size"
+   },
+   "ret": "_ChannelSharedBuffers：owned_buffer 与按 rank 索引的 signal_ptrs / eager0_ptrs / eager1_ptrs"
+  },
+  "PCIeOneshotAllReduce.signal_ptrs": {
+   "summary": "各 rank 信号区地址（本端为本地指针，对端为 IPC 映射）。",
+   "ret": "tuple[int, ...]",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._bind_stream_key": {
+   "summary": "流亲和：通道第一次见到的 stream key 成为属主，之后换 stream 使用即报错，因为一个通道的信号区与双缓冲槽只能被一串按序执行的操作使用。stream_affine 关闭（如 single_channel 池）或 key 为 None 时不做事。",
+   "params": {
+    "stream_key": "CUDA stream 句柄值"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._check_stream": {
+   "summary": "用当前（或给定）stream 的 key 做亲和检查；CUDA graph 捕获期间且未显式给 stream 时跳过，因为捕获 stream 是 torch 临时创建的，graph 在调用者的 stream 上回放。",
+   "params": {
+    "stream": "torch stream 或原始句柄；None 表示当前 stream"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.should_allreduce": {
+   "summary": "功能准入：运行时未关闭、张量在本 GPU、dtype 为 fp16/bf16/fp32、字节数 ≤ max_size 且为 16 B 的倍数、弱连续（裸指针遍历恰好覆盖每个元素一次）。vLLM 镜像中 max_size 为 96 KiB：解码 8 行 × 10 KiB = 80 KiB、Engram 8 token × 12 KiB = 96 KiB 都能通过。",
+   "params": {
+    "inp": "待规约的输入"
+   },
+   "ret": "bool：能否由本通道执行"
+  },
+  "PCIeOneshotAllReduce.should_route_plain_allreduce": {
+   "summary": "在功能准入之上加时延策略：TP2 处于 graph 捕获、有 eager 槽、开启 plain peer-push 且输入是不超过 64 行、宽 4096 的 fp16/bf16 时，即使超过调用者阈值也走 B12X；其余情况（包括 TP4）只看字节数是否 ≤ generic_max_bytes。本树中没有调用者。",
+   "params": {
+    "inp": "待规约的输入",
+    "generic_max_bytes": "调用者的通用字节阈值，须非负",
+    "graph_capture": "是否用于 CUDA graph 捕获"
+   },
+   "ret": "bool：True 走 B12X，False 回退 NCCL",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.register_buffer": {
+   "summary": "registered 模式（无 eager 槽，kernel 直接读各 rank 的输入缓冲）：为本端输入指针登记一张各 rank 输入地址的指针表。同一指针重复登记须给相同的表，否则报错。",
+   "params": {
+    "peer_input_ptrs": "各 rank 输入缓冲地址，长度 = world_size"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._prepare_prepared_metadata": {
+   "summary": "在生产者发布真实张量之前，按 query.setup 声明的 shape / dtype / stride 构造只带元数据的伪张量，为 plain all-reduce 预先装入 graph 计划（plain_graph_plans）。必须在 CUDA graph 捕获前调用。本树中没有调用者。",
+   "params": {
+    "query": [
+     "PcieQuery",
+     "准备期查询：surface 名与 setup 字典"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._prepare_prepared_metadata._MetadataInput": {
+   "summary": "只带元数据的伪张量：提供 shape、dtype、device、ndim、numel()、element_size()、stride()，刚好满足后端计算计划键与 graph 计划的需要，不触碰任何显存。",
+   "params": {
+    "setup": [
+     "dict",
+     "query.setup：shape、dtype 名、stride"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._prepare_prepared_metadata._MetadataInput.__init__": {
+   "summary": "从 setup 取 shape、按名字取 torch dtype 与 stride；device 取外层闭包的 self_device（本运行时的 GPU）。",
+   "params": {
+    "setup": [
+     "dict",
+     "query.setup"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._prepare_prepared_metadata._MetadataInput.ndim": {
+   "summary": "维数，即 shape 的长度。",
+   "ret": "int",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._prepare_prepared_metadata._MetadataInput.numel": {
+   "summary": "元素个数，即 shape 各维之积。",
+   "ret": "int",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._prepare_prepared_metadata._MetadataInput.element_size": {
+   "summary": "每个元素的字节数（dtype.itemsize）。",
+   "ret": "int",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._prepare_prepared_metadata._MetadataInput.stride": {
+   "summary": "返回声明中的 stride。",
+   "ret": "tuple[int, ...]",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._prepare_prepared_surface": {
+   "summary": "准备期（会话物化时）把一个具体输入绑定到计划：拒绝在捕获中调用、做流检查、要求 inp 的 shape / stride / dtype / 设备与声明一致；registered 模式还要求输入指针已登记；plain surface 时用真实张量装入 graph 计划。执行路径从不调用它。",
+   "params": {
+    "inp": "准备期绑定的输入张量"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._prepared_launcher": {
+   "summary": "选择本次启动的槽变体：若正在捕获且有 eager 槽，则在第一次捕获时把主机侧当前槽的奇偶冻结为 slot_bias，并把通道永久切到设备侧选槽；以 (device_slot_selection, slot_bias) 为键，从准备期编译好的 (False,0) / (True,0) / (True,1) 三个变体中取 launcher。",
+   "params": {
+    "launchers": [
+     "Mapping[tuple[bool, int], object]",
+     "准备期按槽变体编译好的 launcher"
+    ],
+    "inp": "输入，用于判断其设备是否在捕获"
+   },
+   "ret": "tuple[launcher, _CuTeOneshotState]：选中的 launcher 与后端状态",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._run_prepared_plain": {
+   "summary": "执行一次准备好的 plain all-reduce：取槽变体与 graph 计划（准备期没装则报错），用 _select_table 取指针表（eager 变体在主机上轮换槽 0/1，设备选槽时固定给槽 0 表、由 kernel 自选），再以指针表、信号表、输入/输出地址、16 B 包数、槽容量（包）、TP2 push 槽地址和 CTA 数启动 CuTe launcher。",
+   "params": {
+    "out": "规约结果",
+    "query": [
+     "PcieQuery",
+     "准备期查询，call 字段含启动参数"
+    ],
+    "launchers": [
+     "Mapping[tuple[bool, int], object]",
+     "按槽变体编译好的 launcher"
+    ]
+   },
+   "ret": "None"
+  },
+  "PCIeOneshotAllReduce._run_prepared_fused": {
+   "summary": "执行一次准备好的融合 all-reduce + 残差加 + RMSNorm：选槽变体与指针表后，以输入、residual、weight、两个输出地址、hidden 包数、行数、每行 CTA 数、槽容量（包）与 epsilon 启动融合 launcher。",
+   "params": {
+    "weight": "RMSNorm 权重 [hidden]",
+    "out": "归一化结果",
+    "residual_out": "新残差（规约和 + residual）",
+    "launchers": [
+     "Mapping[tuple[bool, int], object]",
+     "按槽变体编译好的融合 launcher"
+    ]
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._prepare_input": {
+   "summary": "旧的输入登记辅助：给了 peer_input_ptrs 就校验长度与本端地址后登记；否则要求已配置 eager 槽或该输入已登记。本树中没有调用者，运行期入口把登记留给准备期。",
+   "params": {
+    "peer_input_ptrs": "各 rank 输入缓冲地址"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.get_graph_buffer_ipc_meta": {
+   "summary": "取 graph 捕获中登记的缓冲 IPC 元数据（句柄字节、偏移）。CuTe 后端始终返回空列表：graph 路径只支持 eager IPC 槽。",
+   "ret": "tuple[list[int], list[int]]：(句柄字节, 偏移)",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.register_graph_buffers_from_ranks": {
+   "summary": "把所有 rank 的 graph 缓冲元数据交给后端登记；CuTe 后端收到非空内容会报错。",
+   "params": {
+    "handles": "各 rank 的句柄字节",
+    "offsets": "各 rank 的缓冲偏移"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.all_reduce": {
+   "summary": "plain all-reduce 公开入口：在本 GPU 的设备上下文中执行 _all_reduce_on_device。plan 是准备期产物，执行时不再编译或登记。",
+   "params": {
+    "plan": "准备期产出的计划",
+    "out": "输出，缺省新分配",
+    "peer_input_ptrs": "必须为 None（登记属于准备期）"
+   },
+   "ret": "torch.Tensor：规约结果",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._all_reduce_on_device": {
+   "summary": "运行期检查后执行计划：运行时未关闭、设备一致、流亲和、should_allreduce 准入、不接受 peer_input_ptrs、输出与输入同设备同形同 dtype 且弱连续；然后从 plan 取 comm.pcie 准备态，确认它属于本运行时，调用 run_plain（即 _run_prepared_plain）。",
+   "params": {
+    "out": "输出"
+   },
+   "ret": "torch.Tensor：out"
+  },
+  "PCIeOneshotAllReduce.all_reduce_fused_add_rms_norm": {
+   "summary": "融合入口：all-reduce inp，加 residual 得到新残差 residual_out，再做 RMSNorm（乘 weight）写入 out；在本 GPU 设备上下文中执行。",
+   "params": {
+    "inp": "本 rank 的输入 [rows, hidden]",
+    "residual": "残差，与 inp 同形",
+    "weight": "RMSNorm 权重 [hidden]"
+   },
+   "ret": "tuple[torch.Tensor, torch.Tensor]：(out, residual_out)",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._all_reduce_fused_on_device": {
+   "summary": "融合版的运行期检查：除 plain 的检查外，还要求至少一维、末维字节数为 16 的倍数、residual 与 inp 同形同 dtype 且弱连续、weight 形状为 (hidden,) 且连续、epsilon ≥ 0、两个输出合法且互不别名，然后执行准备好的融合计划。",
+   "ret": "tuple[torch.Tensor, torch.Tensor]：(out, residual_out)",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.capture": {
+   "summary": "CUDA graph 捕获上下文：检查流亲和后放行捕获；退出时若是 registered 模式（无 eager 槽）且有进程组，集体登记捕获中用到的 graph 缓冲。eager 槽通道无需登记。",
+   "params": {
+    "stream": "捕获所用 stream，None 为当前 stream"
+   },
+   "ret": "上下文管理器（yield None）",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.register_graph_buffers": {
+   "summary": "集体交换各 rank 的 graph 缓冲元数据，要求各 rank 登记的缓冲数一致；为 0 时直接返回，否则交给 register_graph_buffers_from_ranks。",
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._closed_import_indices": {
+   "summary": "返回（必要时创建）已成功 cudaIpcCloseMemHandle 的导入下标集合，重试关闭时据此跳过已 unmap 的映射；用 getattr 兼容构造中途失败的对象。",
+   "ret": "set[tuple[int, int]]：{(buffer_index, remote_index)}",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._all_python_ipc_imports_closed": {
+   "summary": "判断 _owned_buffers 里每个对端映射是否都已关闭；没有 ipc 时，只有根本不存在对端映射才算关闭。",
+   "params": {
+    "closed": "已关闭的导入下标"
+   },
+   "ret": "bool",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._close_ipc_imports_strict": {
+   "summary": "严格关闭第一阶段：标记运行时已关闭，dispose 后端句柄，对每个对端映射 cudaIpcCloseMemHandle 并记下成功项；全部成功才置 _ipc_imports_closed，否则汇总抛错（可重试）。只解除本端对对端显存的映射，不释放本端导出。",
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce._free_ipc_exports_strict": {
+   "summary": "严格关闭第二阶段：先确保导入已关闭，再 cudaFree 本端导出的每块 slab，失败的留在 _owned_buffers 里；全部释放后清空登记表并置 _ipc_exports_freed。由 _coordinated_close_channels 在所有 rank 报告 unmap 成功之后调用，保证此时没有对端还映射着这块内存。",
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.close": {
+   "summary": "协调关闭：调用 _coordinated_close_channels（同步本 GPU、屏障、各 rank unmap 并交换结论、屏障、各 rank 释放导出并交换结论、屏障）；已完成则直接返回。",
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReduce.__del__": {
+   "summary": "GC 终结器：不同步、不进屏障、不释放。只要还有后端句柄、rank_data 或 IPC slab，就把整个运行时放进隔离表保活到进程结束，因为 CUDA graph 与后端仍持有 rank_data 和对端映射的裸地址。",
+   "ret": "None",
+   "helper": true
+  },
+  "_is_current_stream_capturing": {
+   "summary": "当前 stream 是否正在 CUDA graph 捕获；非 CUDA 设备或 torch 无此 API 时返回 False。",
+   "params": {
+    "device": "要检查的设备"
+   },
+   "ret": "bool",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool": {
+   "summary": "流亲和的通道池：每个 PCIeOneshotAllReduce 是一个有序通道（一个信号区 + 一对双缓冲 eager 槽），池为每个 CUDA stream key 或语义通道 id 各建一个，使多 stream 调用者不会并发复用同一组缓冲。分布式池要求通道在使用或捕获前按语义 id 集体准备，各 rank 以相同顺序分配 IPC。vLLM 以 single_channel=True、max_concurrent_channels=1 使用它。",
+   "params": {
+    "rank": [
+     "int",
+     "组内 rank"
+    ],
+    "world_size": [
+     "int",
+     "组大小"
+    ],
+    "device": [
+     "torch.device | int | str",
+     "本 rank 的 GPU"
+    ],
+    "exchange_group": [
+     "Optional[ProcessGroup]",
+     "进程组"
+    ],
+    "process_group": [
+     "Optional[ProcessGroup]",
+     "进程组别名"
+    ],
+    "eager_buffer_bytes": [
+     "int",
+     "每个 eager 槽的容量（B，单分片）"
+    ],
+    "max_size": [
+     "int",
+     "单次输入字节上限"
+    ],
+    "rank_data_bytes": [
+     "int",
+     "每个通道 rank_data 字节数"
+    ],
+    "ext_module": [
+     "object",
+     "注入的后端"
+    ],
+    "ipc": [
+     "Optional[CudaRTLibrary]",
+     "CUDA runtime 封装"
+    ],
+    "single_channel": [
+     "bool",
+     "整个池只用一个不绑流的通道"
+    ],
+    "max_concurrent_channels": [
+     "int",
+     "可能同时运行的通道数，用于 SM 驻留检查"
+    ],
+    "channel_factory": [
+     "Optional[Callable[[Optional[int]], PCIeOneshotAllReduce]]",
+     "自定义通道构造（测试 / 非分布式），给出时跳过集体分配"
+    ]
+   },
+   "ret": "—"
+  },
+  "PCIeOneshotAllReducePool.__init__": {
+   "summary": "集体校验参数后保存配置、transport policy 与每槽分片数；分布式池还检查可见 SM ≥ ONESHOT_REQUIRED_SMS × max_concurrent_channels，集体建立 CudaRTLibrary 与后端并读取信号区大小，比对含 single_channel 与通道数的布局契约；single_channel 时立即集体准备唯一通道 _SINGLE_CHANNEL_ID。",
+   "params": {
+    "rank": "组内 rank",
+    "world_size": "组大小",
+    "channel_factory": "自定义通道构造"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool.__init__.normalize_and_validate": {
+   "summary": "规范化并校验池参数：world size 与 rank、各容量为正、max_size ≤ eager 槽容量、max_concurrent_channels 为正；没有 channel_factory 时还要求进程组、CUDA 设备，且 rank 与 world size 与进程组一致。",
+   "ret": "tuple：(rank, world_size, device, eager 槽字节数, max_size, rank_data_bytes, single_channel, max_concurrent_channels, transport policy)",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool.__init__.prepare": {
+   "summary": "复用或新建 CudaRTLibrary 并绑定 GPU，复用或加载后端，读取信号区字节数 meta_size()。在集体包装中执行。",
+   "ret": "tuple[CudaRTLibrary, object, int]：(ipc, 后端, 信号区字节数)",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool.from_exchange_group": {
+   "summary": "从进程组读出 rank 与 world size 构造池。vLLM 的 B12X 通信器经 PCIeAllReduce 走到这里，传入 single_channel=True 与 eager_buffer_bytes = max_size = 96 KiB（两个 one-shot 阈值的较大者）。",
+   "params": {
+    "exchange_group": "TP 组的进程组"
+   },
+   "ret": "PCIeOneshotAllReducePool",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool.from_process_group": {
+   "summary": "from_exchange_group 的兼容入口：max_input_bytes 同时作为 eager 槽容量与 max_size 的缺省值。",
+   "params": {
+    "process_group": "TP 组的进程组",
+    "max_input_bytes": "最大输入字节数",
+    "eager_buffer_bytes": "eager 槽容量，缺省取 max_input_bytes",
+    "max_size": "输入上限，缺省取 max_input_bytes"
+   },
+   "ret": "PCIeOneshotAllReducePool",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool._new_channel": {
+   "summary": "新建一个通道。有 channel_factory 时直接调用（single_channel 时关闭流亲和）；否则集体分配一块 IPC slab（信号区 + 两个 eager 槽），以 _from_prepared_factory 建运行时（single_channel 时不绑流），集体确认初始化成功，绑定 stream key 并记入 _all_channels。分布式路径是集体操作，各 rank 必须以相同顺序调用。",
+   "params": {
+    "stream_key": "属主 stream 句柄值；语义通道为 None"
+   },
+   "ret": "PCIeOneshotAllReduce：新通道"
+  },
+  "PCIeOneshotAllReducePool._new_channel.abort_native_runtime": {
+   "summary": "有 rank 初始化失败时的本地清理：dispose 新通道的后端句柄并删除其 rank_data。",
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool._new_channel.detach_shared_ownership": {
+   "summary": "清空新通道的 _owned_buffers：slab 已由回滚释放或交给重试票据，通道不能再管理它。",
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool.prepare_channels": {
+   "summary": "按语义 id 集体分配命名通道：先集体规范化（去空白、去重、排序），再交换 (请求集合, 已有目录) 并要求所有 rank 完全一致，然后按排序顺序为缺失的 id 逐个 _new_channel(None)，使各 rank 的 IPC 分配顺序相同。CUDA stream 句柄是进程本地的，不能用来命名分布式通道。",
+   "params": {
+    "channel_ids": "语义通道 id（各 rank 集合相同，顺序可不同）"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool.prepare_channels.normalize_and_validate": {
+   "summary": "池未关闭时返回排序去重后的规范化 id 元组；非字符串或空 id 抛错。在集体包装中执行，避免某个 rank 单独失败而其他 rank 已进入分配。",
+   "ret": "tuple[str, ...]",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool.checkpoint_channels": {
+   "summary": "在一次临时 graph 捕获前快照通道归属：_all_channels 长度、stream key 映射、语义通道映射与已捕获 id 集合。捕获中不可调用。",
+   "ret": "tuple[int, dict[int, PCIeOneshotAllReduce], dict[str, PCIeOneshotAllReduce], set[str]]",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool.rollback_channels": {
+   "summary": "关闭快照之后新建的通道并恢复映射：兼容 2 元或 4 元快照，校验长度属于本池，对新增通道做协调关闭（各 rank 先 unmap 再 free），然后恢复 _all_channels、_channels、_logical_channels 与已捕获 id。调用者须先销毁并同步引用这些通道的 graph。",
+   "params": {
+    "checkpoint": "checkpoint_channels 的返回值（或旧的 2 元形式）"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool.for_stream": {
+   "summary": "为当前调用选通道（可能分配）：CUDA 捕获中必须处在 pool.capture() 上下文并返回其通道；single_channel 返回唯一通道；处在捕获上下文（含捕获前的 eager 预热）时走捕获通道；分布式池的 eager 使用必须给出已准备的语义 channel_id 并把 stream key 绑定到它；channel_factory 池按 stream key 懒建通道。",
+   "params": {
+    "stream": "CUDA stream 或句柄，None 为当前 stream"
+   },
+   "ret": "PCIeOneshotAllReduce",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool._prepared_channel_for_stream": {
+   "summary": "执行期选通道：只返回已存在的通道、绝不分配（graph 回放不能触发集体 IPC 分配）。依次查捕获上下文通道、single_channel 唯一通道、stream key 映射，最后按语义 id 查已准备的通道并绑定该 stream key；都没有则报错。",
+   "params": {
+    "stream": "CUDA stream 或句柄"
+   },
+   "ret": "PCIeOneshotAllReduce"
+  },
+  "PCIeOneshotAllReducePool.all_reduce": {
+   "summary": "池的 plain all-reduce 入口：在本 GPU 设备上下文中委托给 _all_reduce_on_device。",
+   "params": {
+    "out": "输出",
+    "stream": "执行所用 stream，None 为当前 stream"
+   },
+   "ret": "torch.Tensor：规约结果",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool._all_reduce_on_device": {
+   "summary": "取 comm.pcie 准备态，选已准备的通道并确认计划属于该通道，然后（若给出 stream 则切到该 stream）调用通道的 all_reduce。",
+   "params": {
+    "out": "输出",
+    "stream": "执行所用 stream"
+   },
+   "ret": "torch.Tensor：规约结果",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool.all_reduce_fused_add_rms_norm": {
+   "summary": "池的融合 all-reduce + 残差加 + RMSNorm 入口：在本 GPU 设备上下文中委托给 _all_reduce_fused_on_device。",
+   "params": {
+    "stream": "执行所用 stream"
+   },
+   "ret": "tuple[torch.Tensor, torch.Tensor]：(out, residual_out)",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool._all_reduce_fused_on_device": {
+   "summary": "取准备态、选已准备的通道并确认计划属于它，然后（必要时切到给定 stream）调用通道的融合入口。",
+   "params": {
+    "stream": "执行所用 stream"
+   },
+   "ret": "tuple[torch.Tensor, torch.Tensor]：(out, residual_out)",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool._all_reduce_fused_on_device.run": {
+   "summary": "调用所选通道的 all_reduce_fused_add_rms_norm；是否切换 stream 由外层决定。",
+   "ret": "tuple[torch.Tensor, torch.Tensor]：(out, residual_out)",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool.capture": {
+   "summary": "在全局命名的通道上捕获 CUDA graph，上下文须在 CUDA 捕获开始前进入（single_channel 除外）。single_channel 直接用唯一通道；分布式池集体校验 channel_id（必须给出且未被捕获过），必要时集体准备，再把 stream key 映射到该语义通道；channel_factory 池每次捕获新建通道。进入通道自身的 capture 并压栈，退出时弹栈校验并按 LIFO 恢复被临时改写的 stream key 映射。",
+   "params": {
+    "stream": "捕获所用 stream",
+    "channel_id": "可独立回放的 graph 的语义 id，分布式池必需"
+   },
+   "ret": "上下文管理器，yield 本次捕获使用的通道",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool.capture.validate_capture_id": {
+   "summary": "要求给出 channel_id、规范化后检查它没有被捕获过（每个可独立回放的 graph 需要唯一 id）。在集体包装中执行。",
+   "ret": "str：规范化后的语义 id",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool.close": {
+   "summary": "收集 _all_channels 与 _channels 中去重后的全部通道，做一次协调关闭（各 rank unmap、屏障、free），然后标记关闭并清空所有映射。",
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeOneshotAllReducePool.__del__": {
+   "summary": "GC 终结器：池未显式关闭时把整个池放进隔离表，保活全部通道与 rank_data；GC 中绝不 unmap、同步或通信。",
+   "ret": "None",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 27,
+   "needle": "DEFAULT_MAX_SIZE = 8",
+   "title": "默认容量 8 MiB",
+   "body": "运行时 max_size 参数的默认值。vLLM 镜像只把不超过 96 KB 的 all-reduce 交给 one-shot（VLLM_PCIE_ONESHOT_ALLREDUCE_MAX_SIZE=96KB），其余走 NCCL。"
+  },
+  {
+   "line": 44,
+   "needle": "IPC_SLAB_ALIGNMENT = 256",
+   "title": "256 B 对齐",
+   "body": "一个通道只做一次 IPC 分配，信号区、eager 槽 0、槽 1 的起点都按 256 B 对齐。"
+  },
+  {
+   "line": 45,
+   "needle": "ONESHOT_REQUIRED_SMS = 36",
+   "title": "36 个 SM 门槛",
+   "body": "等于最大 CTA 数：屏障里每个 CTA 都在自旋等对端的同号 CTA，整格 grid 若不能同时驻留，两卡调度顺序不同就会互相等死。SM 不足的设备或 MIG 切片在建立时被拒绝。"
+  },
+  {
+   "line": 53,
+   "needle": "_ABANDONED_PCIE_RUNTIME_QUARANTINE: dict",
+   "title": "弃置隔离区",
+   "body": "CUDA graph 节点和原生参数里存着 rank_data 等裸指针；GC 既不能同步任意 stream 也不能进分布式屏障，所以未 close() 的运行时被放进这里活到进程结束。"
+  },
+  {
+   "line": 54,
+   "needle": "_RETAINED_FAILED_IPC_EXPORTS: dict",
+   "title": "失败 IPC 保留表",
+   "body": "建立失败后尚不能安全释放的导出、导入和原生清理按票据登记在此，等所有 rank 协同 retry() 成功才移除。"
+  },
+  {
+   "line": 128,
+   "needle": "os.getenv(\"B12X_PCIE_ONESHOT_PUSH\", \"0\")",
+   "title": "通用推送开关",
+   "body": "默认关。在这个 Python 后端里它只把融合路径切到 stage_push 并让 eager 槽分片；普通 all_reduce 只有 pull 和 TP2 推送两种传输。"
+  },
+  {
+   "line": 147,
+   "needle": "os.getenv(\"B12X_PCIE_TP2_REMOTE_PUSH\", \"1\")",
+   "title": "TP2 普通推送默认开",
+   "body": "专用变量缺省时回落到 B12X_PCIE_TP2_REMOTE_PUSH，但默认值取 1；同一个变量在融合路径（L134）的默认值是 0。"
+  },
+  {
+   "line": 154,
+   "needle": "os.getenv(\"B12X_PCIE_TP4_REMOTE_PUSH\", \"0\")",
+   "title": "TP4 推送默认关",
+   "body": "TP4 融合远端推送需要显式打开，且只接 hidden 4096/6144；DS4.1 的 hidden 5120 无论开关如何都走 stage_pull。"
+  },
+  {
+   "line": 198,
+   "needle": "plain_tp2_incoming = 2",
+   "title": "LL 式 2 倍空间",
+   "body": "每 16 B 负载占 32 B 接收区：每个 16 B 行放 8 B 数据和两份 epoch，接收方用 epoch 判断数据已到，省去单独的对端原子标志。"
+  },
+  {
+   "line": 203,
+   "needle": "Values that must agree across ranks",
+   "title": "跨 rank 契约",
+   "body": "这五个开关决定每槽分片数和 kernel 协议；任一 rank 的环境变量不同，就会分配不同大小的 IPC 区或跑不同协议，所以要在分配前一致。"
+  },
+  {
+   "line": 347,
+   "needle": "ranks = list(dist.get_process_group_ranks(group=group))",
+   "title": "不能排序",
+   "body": "组内 rank 号就是这个列表的下标；排序会让槽 N 的 IPC 句柄属于另一个对端。"
+  },
+  {
+   "line": 389,
+   "needle": "for index, src_rank in enumerate(_group_ranks(group))",
+   "title": "轮流广播",
+   "body": "每个 rank 依次当源做一次 broadcast_object_list，凑出全组对象列表；所有 rank 必须调用同样次数，否则会卡在集合通信里。"
+  },
+  {
+   "line": 511,
+   "needle": "self.ipc.cudaFree(ptr)",
+   "title": "最后才释放导出",
+   "body": "只有全组确认所有导入都已 unmap 后才 cudaFree 本端导出；否则对端仍映射的地址可能被 CUDA 复用给别的分配。"
+  },
+  {
+   "line": 575,
+   "needle": "-next(_RETAINED_IPC_SETUP_GENERATIONS)",
+   "title": "负数代号票据",
+   "body": "CUDA 地址可能已释放又被复用，不能当身份；每次失败领一个进程内递增代号，取负数与旧式 (ipc, 指针) 键区分。"
+  },
+  {
+   "line": 654,
+   "needle": "_format_setup_error(local_error), exchange_group",
+   "title": "交换成败",
+   "body": "每个 rank 广播自己的错误串（成功为空元组），全组据同一份裁决一起抛错或一起继续，失败的 rank 不会先退出而让对端卡在下一次集合调用。"
+  },
+  {
+   "line": 1147,
+   "needle": "torch.cuda.synchronize(device)",
+   "title": "先同步再屏障",
+   "body": "关闭前等本卡 kernel 全部结束，再经屏障确认对端也不再读写我们的 IPC 内存。"
+  },
+  {
+   "line": 1329,
+   "needle": "_SIGNAL_BYTES = 150_528",
+   "title": "信号区 150,528 B",
+   "body": "= 36×16×4 B 本端计数 + 2×36×16×128 B 对端屏障标志 + 3×256 B 融合 RMSNorm 计数（布局常量在 _oneshot_cute.py）；恰为 256 的倍数，eager 槽 0 紧随其后。"
+  },
+  {
+   "line": 1330,
+   "needle": "_POINTER_TABLE_BYTES = 16 * 8",
+   "title": "指针表 128 B",
+   "body": "每张表 16 个 u64，不足 world_size 的项填 0；kernel 用 peer_ptrs[rank] 取各 rank 的缓冲地址。"
+  },
+  {
+   "line": 1389,
+   "needle": "state.slot_bias = state.eager_slot & 1",
+   "title": "冻结相位",
+   "body": "首次捕获时把主机侧下一次要用的槽号记为偏置，此后 kernel 以 (epoch + slot_bias) % 2 在设备上选槽。"
+  },
+  {
+   "line": 1495,
+   "needle": "table1 = self._write_table(state, ptrs1)",
+   "title": "两表相邻",
+   "body": "table1 紧接在 table0 后 128 B，设备选槽时 kernel 只需把 peer_ptrs 加上 slot × 16 项。"
+  },
+  {
+   "line": 1531,
+   "needle": "blocks = max(1, min(block_limit, (size_packs + threads - 1) // threads))",
+   "title": "CTA 数",
+   "body": "每线程每轮处理一个 16 B pack。DS4.1 一行 10 KiB = 640 pack，用 3 个 CTA；8 行 80 KiB = 5,120 pack，封顶 8 个。"
+  },
+  {
+   "line": 1600,
+   "needle": "return \"pull\", threads, blocks",
+   "title": "默认拉取",
+   "body": "非 TP2 图通道都走 pull：输入暂存到本端槽、过屏障、再远端读取各 rank 的槽；TP4 普通 all-reduce 总在这里。"
+  },
+  {
+   "line": 1725,
+   "needle": "mode = \"stage_pull\"",
+   "title": "DS4.1 融合模式",
+   "body": "TP4、默认环境、hidden 5120：没有拓扑模式、已注册 eager 表、未开通用推送，于是落到 stage_pull。"
+  },
+  {
+   "line": 1880,
+   "needle": "\"cold PCIe oneshot CUDA graph capture is not allowed; \"",
+   "title": "拒绝冷编译",
+   "body": "捕获期间不能首次编译或加载 kernel 特化；必须先调用 prepare_graph_all_reduce()。"
+  },
+  {
+   "line": 2005,
+   "needle": "for slot_bias in (0, 1):",
+   "title": "顺手预热",
+   "body": "主机选槽的 eager 调用也把两个设备选槽变体编译好，之后的捕获不会遇到冷编译。"
+  },
+  {
+   "line": 2060,
+   "needle": "current *= 2",
+   "title": "倍增粗扫",
+   "body": "从 1 KB 起每次翻倍直到 ceiling：默认 1 KB … 1 MB 共 11 个尺寸。"
+  },
+  {
+   "line": 2070,
+   "needle": "winner = \"custom\" if custom_us < nccl_us else \"NCCL\"",
+   "title": "平局判 NCCL",
+   "body": "custom 必须严格更快才算赢，耗时相等时判给 NCCL。"
+  },
+  {
+   "line": 2092,
+   "needle": "crossover = 1024",
+   "title": "默认交叉点",
+   "body": "custom 一次都没赢时返回值仍是 1024 而不是 0，调用者无法只凭返回值区分“从未获胜”。"
+  },
+  {
+   "line": 2217,
+   "needle": "owner=\"PCIe oneshot direct constructor argument validation\"",
+   "title": "集体校验",
+   "body": "参数校验包在集体结论里：任一 rank 抛错，所有 rank 得到同一失败信息，不会有 rank 继续去分配 IPC 而其他 rank 已退出。"
+  },
+  {
+   "line": 2258,
+   "needle": "required_sms=ONESHOT_REQUIRED_SMS,",
+   "title": "整网格常驻",
+   "body": "kernel 的 CTA 会自旋等待对端标志，必须全部同时常驻；可见 SM 少于 36（如 MIG 切片）直接拒绝，避免死锁。"
+  },
+  {
+   "line": 2373,
+   "needle": "self.rank_data = torch.empty(",
+   "title": "指针表区",
+   "body": "rank_data 是本 GPU 上的 uint8 张量，后端在其中写信号指针表与 eager 槽指针表；kernel 和 CUDA graph 都持有它的裸地址。"
+  },
+  {
+   "line": 2410,
+   "needle": "runtime = object.__new__(cls)",
+   "title": "绕过 __init__",
+   "body": "工厂已集体完成校验、驻留与契约检查，这里只建对象、写状态、初始化后端，错误交给调用者做集体结论。"
+  },
+  {
+   "line": 2617,
+   "needle": "_require_no_retained_ipc_setup(exchange_group)",
+   "title": "重试闸门",
+   "body": "本组若还有上次失败留下的 IPC 重试票据，所有 rank 一起拒绝新分配，避免各 rank 以不同顺序重试不同代次。"
+  },
+  {
+   "line": 2636,
+   "needle": "ipc.cudaMemset(local_ptr, 0, size_in_bytes)",
+   "title": "先清零再发布",
+   "body": "清零发生在取 IPC 句柄之前：对端拿到句柄后可能立刻写入到达标志，之后的本地 memset 会把它抹掉。"
+  },
+  {
+   "line": 2732,
+   "needle": "handles = _broadcast_gather_object(local_handle, exchange_group)",
+   "title": "句柄 all-gather",
+   "body": "全体导出成功后才交换句柄；按组内 rank 逐个 broadcast_object_list，结果下标就是组内 rank。"
+  },
+  {
+   "line": 2759,
+   "needle": "remote_ptr = ipc.cudaIpcOpenMemHandleBytes(handle)",
+   "title": "映射对端显存",
+   "body": "得到本进程内指向对端 GPU 显存的地址；kernel 对它的读写成为 PCIe P2P 事务，交换机按地址转发到对端 BAR1 窗口。"
+  },
+  {
+   "line": 2837,
+   "needle": "eager_buffer_bytes *= eager_storage_shards",
+   "title": "分片扩容",
+   "body": "push 类传输让每个源 rank 写各自的分片，槽容量乘以分片数；TP4 默认 pull 时分片数为 1。"
+  },
+  {
+   "line": 2850,
+   "needle": "zero_fill=True,",
+   "title": "信号区清零",
+   "body": "整块 slab 在发布句柄前清零，信号区从全 0 开始，对端早到的标志不会被抹掉。"
+  },
+  {
+   "line": 2879,
+   "needle": "if stream is None and _is_current_stream_capturing(self.device):",
+   "title": "捕获时跳过",
+   "body": "捕获 stream 是 torch 临时创建的，graph 在调用者的 stream 上回放，所以不用它绑定属主。"
+  },
+  {
+   "line": 2898,
+   "needle": "if inp_bytes % 16 != 0:",
+   "title": "16 B 粒度",
+   "body": "kernel 按 16 B 一包搬运（size_packs = 字节数 // 16），不支持不足一包的尾部。"
+  },
+  {
+   "line": 3012,
+   "needle": "key = (bool(state.device_slot_selection)",
+   "title": "槽变体键",
+   "body": "(False,0) 为 eager 变体，由主机轮换槽；(True,0)/(True,1) 为 graph 变体，按冻结的槽奇偶由设备侧选槽。"
+  },
+  {
+   "line": 3031,
+   "needle": "call[\"blocks\"] if state.device_slot_selection else call[\"eager_blocks\"],",
+   "title": "CTA 数",
+   "body": "graph 变体用 graph 计划的 CTA 数，eager 变体用 eager 启动配置的 CTA 数。"
+  },
+  {
+   "line": 3126,
+   "needle": "raise ValueError(\"peer input registration belongs to oneshot preparation\")",
+   "title": "登记属于准备期",
+   "body": "执行路径不接受 peer_input_ptrs：输入地址登记必须在准备期完成，这里只启动 kernel。"
+  },
+  {
+   "line": 3221,
+   "needle": "if out.data_ptr() == residual_out.data_ptr():",
+   "title": "输出不得别名",
+   "body": "out 与 residual_out 指向同一地址会互相覆盖；此处只拒绝这两者别名。"
+  },
+  {
+   "line": 3299,
+   "needle": "self._ipc.cudaIpcCloseMemHandle(ptr)",
+   "title": "解除映射",
+   "body": "逐个关闭对端映射，成功的下标记入集合供重试跳过；本端导出要等所有 rank 都报告 unmap 成功后才释放。"
+  },
+  {
+   "line": 3374,
+   "needle": "_quarantine[id(self)] = self",
+   "title": "隔离而非释放",
+   "body": "GC 无法确认各 stream 上的工作已完成，也不能做屏障；整个运行时留到进程结束，graph 引用的 rank_data 与映射因此不会被释放。"
+  },
+  {
+   "line": 3519,
+   "needle": "required_sms=(ONESHOT_REQUIRED_SMS * self.max_concurrent_channels),",
+   "title": "并发通道驻留",
+   "body": "可能同时运行的每个通道都要整网格常驻，所以要求的 SM 数乘以通道数。"
+  },
+  {
+   "line": 3558,
+   "needle": "self.prepare_channels((_SINGLE_CHANNEL_ID,))",
+   "title": "唯一通道",
+   "body": "single_channel 池（vLLM 的用法）在构造时就集体分配唯一通道，之后不再分配。"
+  },
+  {
+   "line": 3723,
+   "needle": "self._logical_channels[channel_id] = self._new_channel(None)",
+   "title": "按序分配",
+   "body": "按排序后的 id 逐个集体分配 slab，所有 rank 的 IPC 分配顺序一致；语义通道建立时不绑 stream。"
+  },
+  {
+   "line": 4035,
+   "needle": "# A CUDA stream handle can be recycled after one graph manager",
+   "title": "流句柄复用",
+   "body": "stream 句柄值可能被回收给新的 graph 管理器，而旧 graph 仍持有旧通道的地址，所以每次捕获都新建通道。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    190,
+    199
+   ],
+   "title": "eager 槽分几片",
+   "html": "<p><code>base_shards</code>：拉取（pull）时每个槽只放本端输入，1 片；推送（push）类协议由每个源 rank 写进对端槽里属于自己的分片，需要 <code>world_size</code> 片。TP2 普通推送再加 2 片接收区，因为每 16 B 负载连同 epoch 占 32 B。槽的实际字节数 = <code>eager_buffer_bytes</code> × 片数；DS4.1 TP4 默认环境下是 1 片。</p>"
+  },
+  {
+   "lines": [
+    297,
+    338
+   ],
+   "title": "捕获前是否要分配",
+   "html": "<p>每个 rank 广播（本次请求的逻辑通道 id，已准备目录）。目录必须全组一致。请求的 id 都在目录里：不再分配，各 rank 可按不同顺序捕获图；所有 rank 请求同一个未知 id：返回真，走一次集体准备；其余情况报错，因为分配是集合操作，顺序不一致会把 IPC 句柄配错。</p>"
+  },
+  {
+   "lines": [
+    928,
+    987
+   ],
+   "title": "回滚：先 unmap 再裁决",
+   "html": "<p>本端对每个已打开的对端导入调用 <code>cudaIpcCloseMemHandle</code>，记下失败的。然后全组交换 unmap 结果：交换本身失败或任一 rank 失败，就把剩余导入和本端导出交给 <code>_retain_failed_ipc_setup</code>（state 为 unmap）并挂到异常上，<b>不释放</b>导出，因为对端可能仍映射着它。只有全组都 unmap 成功才进入释放阶段。</p>"
+  },
+  {
+   "lines": [
+    1145,
+    1204
+   ],
+   "title": "协同关闭",
+   "html": "<p>先 <code>torch.cuda.synchronize</code> 加屏障，确认所有卡都不再访问对端内存。严格协议分步进行：各自关闭导入并交换结果 → 屏障 → 各自释放导出并交换结果 → 屏障。导入没有全部关闭时报错并保留导出，避免一个 rank 释放了另一个 rank 仍映射着的显存。旧式通道按“关导入、屏障、释放、屏障”的顺序执行。</p>"
+  },
+  {
+   "lines": [
+    1483,
+    1520
+   ],
+   "title": "注册两个 eager 槽（双缓冲）",
+   "html": "<p>为槽 0、槽 1 各写一张 16 项指针表，并记录槽字节数、传输策略、是否分片。双缓冲的原因：pull 时本端先把输入写进自己的槽再过屏障，快的 rank 可能已开始下一次调用，而慢的对端还在读上一次的槽；两槽交替后，要再次写同一个槽必须先通过中间那次调用的屏障，而慢的对端读完才会到达那里。最后把主机槽计数和图计划清零。</p>"
+  },
+  {
+   "lines": [
+    1560,
+    1578
+   ],
+   "title": "TP2 推送几何表",
+   "html": "<p>按行数（hidden 4096）查硬编码表得到（线程数，CTA 数，是否 stream 变体）：1 行 64×36，2 行 128×36 stream 变体，……，超过 24 行固定 128×16。前提是 <code>_tp2_plain_remote_push_geometry</code> 开头的条件全部满足：图通道、TP2、开关打开、不超过槽容量。</p>"
+  },
+  {
+   "lines": [
+    1701,
+    1726
+   ],
+   "title": "融合 kernel 的 CTA 划分与模式",
+   "html": "<p>每行 hidden 切给 <code>ctas_per_row</code> 个 CTA，每线程最多在寄存器里留 <code>_REG_PACKS</code> = 3 个 pack，RMSNorm 时不必重读；行数少时至少用 3 个 CTA 分担（<code>3 // rows</code>），总 CTA 数不超过 36。DS4.1 hidden 5120 BF16 = 640 pack：1 行用 3 个 CTA；8 行每行 1 个 CTA，共 8 个，<code>register_normalize</code> 为真。模式按 拓扑模式 → registered → stage_push → stage_pull 的顺序选。</p>"
+  },
+  {
+   "lines": [
+    1859,
+    1893
+   ],
+   "title": "捕获闸门与相位冻结",
+   "html": "<p>捕获时先用“即将使用”的特化键（设备选槽、偏置 = 主机槽计数 &amp; 1、传输、线程数）查已准备集合，缺了就报错，不在捕获中编译。通过后若是首次捕获，调用 <code>_enable_device_slot_selection</code>：图的 epoch 从 0 开始，偏置让它接上主机侧的下一个槽；此后 eager 调用和图回放都由 kernel 读自己的 epoch 计数选槽，不需要额外的对端屏障。</p>"
+  },
+  {
+   "lines": [
+    2081,
+    2096
+   ],
+   "title": "细扫与交叉点",
+   "html": "<p>只有粗扫中既有 custom 胜点又有 NCCL 胜点时才细扫：从 <code>last_custom_win</code> 起按 <code>fine_step_bytes</code>（默认 8 KB）前进，上界取 <code>first_nccl_win</code> 与 4 × <code>last_custom_win</code> 的较小者（不含），尺寸向下对齐到 16 B，测过的跳过。若 NCCL 在更小尺寸先赢过（结果非单调），上界低于起点，细扫不发生。</p><p>交叉点取 custom 获胜的<b>最大</b>尺寸，不管中间是否有 NCCL 胜点。本树中没有调用者；vLLM 用固定阈值（镜像设置 96KB）。</p>"
+  },
+  {
+   "lines": [
+    2255,
+    2311
+   ],
+   "title": "构造器的集体关口",
+   "html": "<p>CUDA 运行时依次经过四个集体关口：<code>_require_full_grid_residency</code> 检查可见 SM；<code>prepare</code> 在集体包装中建立 <code>CudaRTLibrary</code> 与后端；<code>_require_collective_contract</code> 比对 (world_size, max_size, rank_data_bytes, 槽容量, 是否有 eager 槽, transport policy)，任一 rank 不同即报错；最后 <code>_initialize_native_runtime</code> 返回本地错误，由 <code>_finish_collective_unowned_runtime_setup</code> 交换结论，有 rank 失败时各自 <code>abort_native_runtime</code>。</p><p>直接构造器的地址归调用者所有，所以这里只回滚后端句柄，不释放 IPC 内存。</p>"
+  },
+  {
+   "lines": [
+    2630,
+    2665
+   ],
+   "title": "导出阶段与结论",
+   "html": "<p>每个 rank 先在本地 <code>cudaMalloc</code>、（可选）清零、取 IPC 句柄，异常只记录不抛出；随后 <code>_exchange_setup_failures</code> 交换全体结论，保证没有 rank 提前返回、让对端卡在句柄交换里。</p><p>此时还没有任何导入：若有 rank 失败，成功的 rank 可以安全地 <code>cudaFree</code> 自己的分配（紧接着的回滚分支）；若结论交换本身失败，进度不确定，就保留分配并附上重试票据。</p>"
+  },
+  {
+   "lines": [
+    2750,
+    2776
+   ],
+   "title": "导入循环",
+   "html": "<p>每个 rank 按组内 rank 顺序走完同一个循环：本端位置放本地指针，未选中的对端放 0，选中的对端 <code>cudaIpcOpenMemHandle</code>。打开失败只记下第一个错误并放 0 占位，<b>不提前退出</b>，于是 <code>peer_ptrs</code> 的下标始终等于组内 rank，所有 rank 都能到达随后的集体结论。</p><p><code>remote_ptrs</code> 只收实际打开的映射，关闭时据此逐个 unmap；句柄数或地址数不等于 world_size 也算失败。</p>"
+  },
+  {
+   "lines": [
+    2828,
+    2858
+   ],
+   "title": "通道 slab 布局",
+   "html": "<p>每个 rank 一块 slab，三段依次排列：偏移 0 起为信号区（<code>signal_bytes</code>），<code>eager0_offset</code> 起为 eager 槽 0，<code>eager1_offset</code> 起为 eager 槽 1；段首按 256 B 对齐，槽容量 = <code>eager_buffer_bytes</code> × 分片数。返回的三组地址都是在每个 rank 的 <code>peer_ptrs</code> 上加同一偏移，所以对端槽的地址也落在该对端 slab 的映射里。</p><p>vLLM 镜像（TP4、96 KiB、默认 pull、1 个分片）下：信号区 150,528 B 已是 256 的倍数，槽 0 在偏移 150,528，槽 1 在 248,832，slab 共 347,136 B。</p>"
+  },
+  {
+   "lines": [
+    3008,
+    3016
+   ],
+   "title": "槽变体选择",
+   "html": "<p>eager 通道在主机上轮换槽 0/1（<code>_select_table</code> 每次调用递增 <code>eager_slot</code>）。CUDA graph 回放时主机不参与，所以第一次在捕获中启动时，<code>_enable_device_slot_selection</code> 把当时主机槽的奇偶冻结为 <code>slot_bias</code>，并把通道永久切到设备侧选槽；此后连 eager 调用也走 graph 变体，双缓冲相位由通道的设备侧状态延续。</p><p>三个变体都在准备期编译好；缺哪个就报错，不会现场编译。</p>"
+  },
+  {
+   "lines": [
+    3832,
+    3875
+   ],
+   "title": "非捕获时的通道路由",
+   "html": "<p>先把 stream 转成 <code>channel_key</code>。处在 <code>capture()</code> 上下文但 CUDA 捕获尚未开始时（注释举例：vLLM 的 graph 预热；本镜像的 vLLM 用 single_channel，在前面的分支已返回），也走捕获通道并把当前 stream 绑定为属主；捕获开始后 torch 可能换成临时 stream，那个 key 不绑定。</p><p>分布式池的 eager 使用必须给出已由 <code>prepare_channels</code> 集体准备的语义 id，同一 stream key 不能映射到两个语义通道；只有 <code>channel_factory</code> 池才按 stream key 懒建通道。</p>"
+  },
+  {
+   "lines": [
+    4042,
+    4062
+   ],
+   "title": "捕获退出与 LIFO 恢复",
+   "html": "<p>进入通道自身的 <code>capture()</code>（流检查；registered 模式退出时登记 graph 缓冲），并把通道压入 <code>_capture_channel_stack</code>，期间 <code>for_stream</code> 与执行路径都返回它。退出时弹栈并确认是同一通道，再把所有指向该通道的 stream key 映射恢复为进入前的值（原来没有就删除），使嵌套或被复用的捕获 stream key 不会泄漏到以后的捕获；通道本身留在 <code>_all_channels</code> 中供 graph 引用。</p>"
+  }
+ ],
+ "vars": {
+  "SUPPORTED_WORLD_SIZES": [
+   "tuple[int, ...]",
+   "—",
+   "支持的 TP 规模 (2, 3, 4, 6, 8, 10)；init_custom_ar 拒绝其他规模"
+  ],
+  "SUPPORTED_DTYPES": [
+   "tuple[torch.dtype, ...]",
+   "—",
+   "支持的数据类型 FP16 / BF16 / FP32"
+  ],
+  "DEFAULT_MAX_SIZE": [
+   "int",
+   "B",
+   "max_size 默认值 8 MiB"
+  ],
+  "DEFAULT_RANK_DATA_BYTES": [
+   "int",
+   "B",
+   "rank_data 默认 8 MiB，存放 128 B 的指针表"
+  ],
+  "TP2_PLAIN_REMOTE_PUSH_MAX_ROWS": [
+   "int",
+   "行",
+   "TP2 普通推送的功能上限 512 行"
+  ],
+  "TP2_PLAIN_REMOTE_PUSH_AUTO_MAX_ROWS": [
+   "int",
+   "行",
+   "TP2 普通推送的自动延迟策略上限 64 行"
+  ],
+  "TP2_PLAIN_REMOTE_PUSH_HIDDEN_SIZE": [
+   "int",
+   "元素",
+   "TP2 普通推送唯一接受的 hidden 4096"
+  ],
+  "TP2_PLAIN_REMOTE_PUSH_MAX_BYTES": [
+   "int",
+   "B",
+   "512 × 4096 × 2 = 4 MiB"
+  ],
+  "TP2_PLAIN_REMOTE_PUSH_AUTO_MAX_BYTES": [
+   "int",
+   "B",
+   "64 × 4096 × 2 = 512 KiB；TP2 推送打开时推荐容量至少取这么大"
+  ],
+  "AUTOTUNE_CEILING": [
+   "int",
+   "B",
+   "交叉点粗扫的上限，1 MiB"
+  ],
+  "AUTOTUNE_FINE_STEP": [
+   "int",
+   "B",
+   "交叉点细扫步长，8 KiB"
+  ],
+  "IPC_SLAB_ALIGNMENT": [
+   "int",
+   "B",
+   "通道 slab 内信号区与 eager 槽的对齐，256 B"
+  ],
+  "ONESHOT_REQUIRED_SMS": [
+   "int",
+   "SM 数",
+   "一个通道的 kernel 网格要求同时常驻的最少可见 SM（36）"
+  ],
+  "_SINGLE_CHANNEL_ID": [
+   "str",
+   "—",
+   "single_channel 池唯一通道的语义 id \"__single__\""
+  ],
+  "_ABANDONED_PCIE_RUNTIME_QUARANTINE": [
+   "dict[int, object]",
+   "id → 运行时",
+   "未 close() 就被 GC 的运行时隔离区，活到进程结束，因为图和 kernel 参数持有其裸指针"
+  ],
+  "_RETAINED_FAILED_IPC_EXPORTS": [
+   "dict[tuple[int, int], _RetryableIPCExport]",
+   "票据 → 保留对象",
+   "失败建立遗留、等待协同重试的 IPC 资源"
+  ],
+  "_RETAINED_IPC_SETUP_GENERATIONS": [
+   "itertools.count",
+   "—",
+   "失败建立的进程内代号计数（取负作票据键）"
+  ],
+  "_SIGNAL_BYTES": [
+   "int",
+   "B",
+   "每 rank 信号区 150,528 B"
+  ],
+  "_POINTER_TABLE_BYTES": [
+   "int",
+   "B",
+   "一张指针表 16 × 8 = 128 B"
+  ],
+  "_MAX_BLOCKS": [
+   "int",
+   "CTA",
+   "单次发射最大 CTA 数 36，也是融合路径的最大行数"
+  ],
+  "_MAX_RANKS": [
+   "int",
+   "项",
+   "指针表项数 16"
+  ],
+  "_REG_PACKS": [
+   "int",
+   "pack/线程",
+   "融合 RMSNorm 每线程可留在寄存器里的 16 B pack 数 3"
+  ],
+  "rank_data": [
+   "torch.Tensor uint8",
+   "[rank_data_bytes]",
+   "本 GPU 上的指针表区：偏移 0 为信号指针表，其后为 eager 槽与登记输入的指针表（每表 16 × 8 B）"
+  ],
+  "signal_table_address": [
+   "int",
+   "设备地址",
+   "信号表地址 = rank_data 基址（偏移 0）"
+  ],
+  "next_table_offset": [
+   "int",
+   "B",
+   "rank_data 中下一张表的偏移，从 128 起每次加 128"
+  ],
+  "registered_tables": [
+   "dict[int, int]",
+   "本端地址 → 表地址",
+   "已注册缓冲（含两个 eager 槽的本端地址）的指针表"
+  ],
+  "eager_tables": [
+   "tuple[int, int] | None",
+   "设备地址",
+   "槽 0、槽 1 的指针表地址，两表相邻"
+  ],
+  "eager_ptrs": [
+   "tuple[tuple[int, ...], tuple[int, ...]] | None",
+   "[2][world_size]",
+   "两个 eager 槽在各 rank 的地址"
+  ],
+  "eager_buffer_bytes": [
+   "int | None",
+   "B",
+   "每片 eager 暂存的字节数"
+  ],
+  "transport_policy": [
+   "tuple[bool, bool, bool, bool, bool]",
+   "—",
+   "(push, tp2_remote, tp2_plain, tp4_remote, tp8_owner) 传输开关"
+  ],
+  "sharded_eager_storage": [
+   "bool",
+   "—",
+   "eager 槽是否每源 rank 一片"
+  ],
+  "plain_remote_push_region_packs": [
+   "int",
+   "pack",
+   "TP2 普通推送接收区在槽内的起始偏移"
+  ],
+  "eager_slot": [
+   "int",
+   "次",
+   "主机侧槽计数，奇偶决定本次用槽 0 还是槽 1"
+  ],
+  "device_slot_selection": [
+   "bool",
+   "—",
+   "首次捕获后为真：由 kernel 读 epoch 选槽"
+  ],
+  "slot_bias": [
+   "int",
+   "0/1",
+   "首次捕获时冻结的槽相位偏置"
+  ],
+  "plain_graph_plans": [
+   "dict[tuple, _PlainGraphLaunchPlan]",
+   "—",
+   "按 (dtype, shape, stride, 设备) 缓存的图发射计划"
+  ],
+  "size_packs": [
+   "int",
+   "16 B pack",
+   "输入字节数 ÷ 16，kernel 的工作量单位"
+  ],
+  "ctas_per_row": [
+   "int",
+   "CTA",
+   "融合路径每行的 CTA 数"
+  ],
+  "hidden_packs": [
+   "int",
+   "16 B pack",
+   "一行 hidden 的 pack 数；DS4.1 BF16 为 640"
+  ],
+  "plain_tp2_incoming": [
+   "int",
+   "片",
+   "TP2 普通推送额外的接收区片数（2）"
+  ],
+  "coarse_sizes": [
+   "list[int]",
+   "B",
+   "粗扫尺寸 1 KB、2 KB … ceiling"
+  ],
+  "last_custom_win": [
+   "int",
+   "B",
+   "custom 获胜的最大尺寸"
+  ],
+  "first_nccl_win": [
+   "Optional[int]",
+   "B",
+   "按测量顺序第一个 NCCL 获胜的尺寸"
+  ],
+  "crossover": [
+   "int",
+   "B",
+   "交叉点：custom 获胜的最大尺寸，默认 1024"
+  ],
+  "_ptr": [
+   "int",
+   "句柄",
+   "CuTe 后端状态的整数句柄，0 表示已 dispose"
+  ],
+  "_signal_ptrs": [
+   "tuple[int, ...]",
+   "[world_size]",
+   "各 rank 信号区地址"
+  ],
+  "_pending_eager_ptrs": [
+   "Optional[tuple[tuple[int, ...], tuple[int, ...]]]",
+   "2 × [world_size]",
+   "初始化前暂存的槽 0/1 地址，注册后清空"
+  ],
+  "_eager_ptrs": [
+   "Optional[tuple[tuple[int, ...], tuple[int, ...]]]",
+   "2 × [world_size]",
+   "已注册的 eager 槽 0/1 各 rank 地址；None 表示 registered 模式"
+  ],
+  "_owned_buffers": [
+   "list[_OwnedSharedBuffer]",
+   "—",
+   "本运行时负责关闭的 IPC slab"
+  ],
+  "_registered_input_ptrs": [
+   "dict[int, tuple[int, ...]]",
+   "—",
+   "registered 模式：本端输入地址 → 各 rank 输入地址"
+  ],
+  "_owner_stream_key": [
+   "Optional[int]",
+   "—",
+   "流亲和的属主 stream 句柄"
+  ],
+  "_transport_policy": [
+   "tuple[bool, ...]",
+   "5 个开关",
+   "(push, tp2_remote, tp2_plain_remote, tp4_remote, tp8_owner)，各 rank 必须一致"
+  ],
+  "_closed_ipc_import_indices": [
+   "set[tuple[int, int]]",
+   "—",
+   "已成功 unmap 的 (buffer, remote) 下标"
+  ],
+  "local_ptr": [
+   "int",
+   "设备地址",
+   "本 rank cudaMalloc 的 slab（IPC 导出）"
+  ],
+  "local_handle": [
+   "bytes",
+   "—",
+   "本 slab 的 CUDA IPC 句柄"
+  ],
+  "handles": [
+   "list[bytes]",
+   "[world_size]",
+   "all-gather 得到的各 rank IPC 句柄"
+  ],
+  "selected_peers": [
+   "set[int]",
+   "—",
+   "要导入的对端组内 rank"
+  ],
+  "peer_ptrs": [
+   "list[int]",
+   "[world_size]",
+   "按组内 rank 索引：本端为本地指针，对端为 IPC 映射（经 BAR1），未选中为 0"
+  ],
+  "remote_ptrs": [
+   "list[int]",
+   "—",
+   "实际打开的对端映射，关闭时逐个 unmap"
+  ],
+  "signal_bytes": [
+   "int",
+   "B",
+   "信号区大小（后端 meta_size，CuTe 为 150,528 B）"
+  ],
+  "eager0_offset": [
+   "int",
+   "B",
+   "槽 0 在 slab 内的偏移 = align(signal_bytes, 256)"
+  ],
+  "eager1_offset": [
+   "int",
+   "B",
+   "槽 1 偏移 = 槽 0 偏移 + align(槽容量, 256)"
+  ],
+  "slab_bytes": [
+   "int",
+   "B",
+   "一个通道 slab 的总大小 = 信号区 + 2 个 eager 槽"
+  ],
+  "table_address": [
+   "int",
+   "设备地址",
+   "本次启动使用的指针表在 rank_data 中的地址"
+  ],
+  "single_channel": [
+   "bool",
+   "—",
+   "池只有一个不绑流的通道（vLLM 用法）"
+  ],
+  "max_concurrent_channels": [
+   "int",
+   "通道数",
+   "可能同时运行的通道数，驻留检查乘以它"
+  ],
+  "_channels": [
+   "dict[int, PCIeOneshotAllReduce]",
+   "—",
+   "stream key（single_channel 为 0）→ 通道"
+  ],
+  "_logical_channels": [
+   "dict[str, PCIeOneshotAllReduce]",
+   "—",
+   "语义通道 id → 通道"
+  ],
+  "_captured_channel_ids": [
+   "set[str]",
+   "—",
+   "已捕获过的语义 id，每个只能捕获一次"
+  ],
+  "_all_channels": [
+   "list[PCIeOneshotAllReduce]",
+   "—",
+   "池建过的所有通道（含被替换者），保活供 graph 引用"
+  ],
+  "_capture_channel_stack": [
+   "list[PCIeOneshotAllReduce]",
+   "—",
+   "嵌套 capture() 上下文的通道栈"
+  ],
+  "channel_key": [
+   "int",
+   "—",
+   "stream 句柄值，None 时为 0"
+  ]
+ }
+}

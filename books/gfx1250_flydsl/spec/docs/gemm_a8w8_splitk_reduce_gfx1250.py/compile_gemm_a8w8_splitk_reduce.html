@@ -1,0 +1,1 @@
+<p>不融合时的规约 kernel：partials 里有 split_k 片（bf16 或 f32），逐元素相加写出。512 线程，每线程每次 16 B；先把 unroll × split_k 条 128 位 buffer load 全部发出，再相加。尾块不写分支：buffer 记录数截到剩余元素，越界加载读 0、越界存储被丢弃。</p>

@@ -1,0 +1,39 @@
+<p>main 的任务都在 <code>tasks.py</code> 的 GEMM 上：W 不进 LDS，从 HBM 流进 VGPR 并就地解码；A 走 LDS 双缓冲。</p>
+<div class="diagram-box">
+      <svg class="diagram" viewBox="0 0 840 355" width="840" height="355">
+        <text x="16" y="22" font-size="13" font-weight="700" fill="currentColor">Main 引擎经典反 L 型 GEMM 布局：A 走双缓冲 LDS，W(B) 不进 LDS 直接流式进 VGPR (PF=2)</text>
+
+        <!-- B Matrix (Top-Right): [K=128, N=128/256] -->
+        <rect x="290" y="42" width="492" height="106" rx="6" fill="#2da44e" fill-opacity="0.14" stroke="#2da44e" stroke-width="1.6"/>
+        <text x="536" y="68" text-anchor="middle" font-size="12.5" font-weight="700" fill="currentColor">B (Weight W: fd2 MXFP4) · [K_tile=128, N = 128(G1×2) 或 256(G2)]</text>
+        <text x="536" y="90" text-anchor="middle" font-size="11" fill="#59636e">★ 不经过 LDS！每个 Wave 直接 BufferCopy128b 预取自己负责的 N 列到 VGPR 双缓冲 (PF=2)</text>
+        <text x="536" y="110" text-anchor="middle" font-family="monospace" font-size="10.5" fill="#2da44e">HBM → VGPR wbufs[u][p] → _fp4x8_to_fp8x8_fast(v_perm_b32 LUT) → MFMA</text>
+        <text x="536" y="132" text-anchor="middle" font-family="monospace" font-size="10" fill="#59636e">←─────────────────────── N = 8 Waves × (16 gate+16 up 或 32 out) ───────────────────────→</text>
+
+        <!-- A Matrix (Bottom-Left): [M=128, K=128] -->
+        <rect x="26" y="172" width="234" height="148" rx="6" fill="#1f6feb" fill-opacity="0.14" stroke="#1f6feb" stroke-width="1.6"/>
+        <text x="143" y="198" text-anchor="middle" font-size="12.5" font-weight="700" fill="currentColor">A (FP8 激活)</text>
+        <text x="143" y="218" text-anchor="middle" font-family="monospace" font-size="10.5" fill="currentColor">M = 128 (ROWV: 16..128)</text>
+        <text x="143" y="236" text-anchor="middle" font-family="monospace" font-size="10.5" fill="currentColor">K_tile = ARB = 128 B</text>
+        <rect x="42" y="248" width="96" height="32" rx="4" fill="#58a6ff" fill-opacity="0.25" stroke="#58a6ff"/>
+        <text x="90" y="268" text-anchor="middle" font-size="10" fill="currentColor">LDS Slot 0 (16K)</text>
+        <rect x="146" y="248" width="96" height="32" rx="4" fill="#58a6ff" fill-opacity="0.15" stroke="#58a6ff" stroke-dasharray="3,2"/>
+        <text x="194" y="268" text-anchor="middle" font-size="10" fill="currentColor">LDS Slot 1 (16K)</text>
+        <text x="143" y="302" text-anchor="middle" font-size="10" fill="#59636e">尾部紧接 ratio[G][128] + fin[128]</text>
+
+        <!-- C Matrix (Bottom-Right): 1x8 Wave Grid -->
+        <rect x="290" y="172" width="58" height="148" rx="4" fill="#2563eb" fill-opacity="0.16" stroke="#2563eb"/><text x="319" y="196" text-anchor="middle" font-family="monospace" font-size="10.5" font-weight="700" fill="currentColor">W0</text><text x="319" y="216" text-anchor="middle" font-family="monospace" font-size="9" fill="#59636e">16 / 32</text><text x="319" y="230" text-anchor="middle" font-family="monospace" font-size="9" fill="#59636e">cols</text><rect x="352" y="172" width="58" height="148" rx="4" fill="#2563eb" fill-opacity="0.16" stroke="#2563eb"/><text x="381" y="196" text-anchor="middle" font-family="monospace" font-size="10.5" font-weight="700" fill="currentColor">W1</text><text x="381" y="216" text-anchor="middle" font-family="monospace" font-size="9" fill="#59636e">16 / 32</text><text x="381" y="230" text-anchor="middle" font-family="monospace" font-size="9" fill="#59636e">cols</text><rect x="414" y="172" width="58" height="148" rx="4" fill="#2563eb" fill-opacity="0.16" stroke="#2563eb"/><text x="443" y="196" text-anchor="middle" font-family="monospace" font-size="10.5" font-weight="700" fill="currentColor">W2</text><text x="443" y="216" text-anchor="middle" font-family="monospace" font-size="9" fill="#59636e">16 / 32</text><text x="443" y="230" text-anchor="middle" font-family="monospace" font-size="9" fill="#59636e">cols</text><rect x="476" y="172" width="58" height="148" rx="4" fill="#2563eb" fill-opacity="0.16" stroke="#2563eb"/><text x="505" y="196" text-anchor="middle" font-family="monospace" font-size="10.5" font-weight="700" fill="currentColor">W3</text><text x="505" y="216" text-anchor="middle" font-family="monospace" font-size="9" fill="#59636e">16 / 32</text><text x="505" y="230" text-anchor="middle" font-family="monospace" font-size="9" fill="#59636e">cols</text><rect x="538" y="172" width="58" height="148" rx="4" fill="#0891b2" fill-opacity="0.16" stroke="#0891b2"/><text x="567" y="196" text-anchor="middle" font-family="monospace" font-size="10.5" font-weight="700" fill="currentColor">W4</text><text x="567" y="216" text-anchor="middle" font-family="monospace" font-size="9" fill="#59636e">16 / 32</text><text x="567" y="230" text-anchor="middle" font-family="monospace" font-size="9" fill="#59636e">cols</text><rect x="600" y="172" width="58" height="148" rx="4" fill="#0891b2" fill-opacity="0.16" stroke="#0891b2"/><text x="629" y="196" text-anchor="middle" font-family="monospace" font-size="10.5" font-weight="700" fill="currentColor">W5</text><text x="629" y="216" text-anchor="middle" font-family="monospace" font-size="9" fill="#59636e">16 / 32</text><text x="629" y="230" text-anchor="middle" font-family="monospace" font-size="9" fill="#59636e">cols</text><rect x="662" y="172" width="58" height="148" rx="4" fill="#0891b2" fill-opacity="0.16" stroke="#0891b2"/><text x="691" y="196" text-anchor="middle" font-family="monospace" font-size="10.5" font-weight="700" fill="currentColor">W6</text><text x="691" y="216" text-anchor="middle" font-family="monospace" font-size="9" fill="#59636e">16 / 32</text><text x="691" y="230" text-anchor="middle" font-family="monospace" font-size="9" fill="#59636e">cols</text><rect x="724" y="172" width="58" height="148" rx="4" fill="#0891b2" fill-opacity="0.16" stroke="#0891b2"/><text x="753" y="196" text-anchor="middle" font-family="monospace" font-size="10.5" font-weight="700" fill="currentColor">W7</text><text x="753" y="216" text-anchor="middle" font-family="monospace" font-size="9" fill="#59636e">16 / 32</text><text x="753" y="230" text-anchor="middle" font-family="monospace" font-size="9" fill="#59636e">cols</text>
+        <line x1="290" y1="190.5" x2="782" y2="190.5" stroke="#d97706" stroke-width="0.8" stroke-dasharray="3,3"/><line x1="290" y1="209.0" x2="782" y2="209.0" stroke="#d97706" stroke-width="0.8" stroke-dasharray="3,3"/><line x1="290" y1="227.5" x2="782" y2="227.5" stroke="#d97706" stroke-width="0.8" stroke-dasharray="3,3"/><line x1="290" y1="246.0" x2="782" y2="246.0" stroke="#d97706" stroke-width="0.8" stroke-dasharray="3,3"/><line x1="290" y1="264.5" x2="782" y2="264.5" stroke="#d97706" stroke-width="0.8" stroke-dasharray="3,3"/><line x1="290" y1="283.0" x2="782" y2="283.0" stroke="#d97706" stroke-width="0.8" stroke-dasharray="3,3"/><line x1="290" y1="301.5" x2="782" y2="301.5" stroke="#d97706" stroke-width="0.8" stroke-dasharray="3,3"/>
+        <text x="536" y="340" text-anchor="middle" font-size="11" fill="#d97706">橙色虚线 = ROWV 每 16 行裁剪边界（如 n_valid=37 只算前 3 条 = 48 行，省去 5/8 MFMA！）</text>
+
+        <!-- Direction arrows -->
+        <text x="275" y="159" text-anchor="middle" font-size="16" fill="#59636e">↘</text>
+      </svg>
+      <div class="diagram-caption">图 5-1：Main 引擎反 L 型矩阵切分（1×8 Wave 网格 + W 直通 VGPR + 16 行 ROWV 变体）</div>
+    </div>
+<ul>
+<li><b>gemm1(b, n)</b>：等 <code>ARRIVED[b]</code> 到齐 → gate/up 各 128 列（tile n）→ SiLU(gate)·up 量化成 FP8 写穿 a2 → <code>done[b]</code> 加 1；</li>
+<li><b>gemm2(b, n)</b>：等 <code>done[b] == I/128</code> → 256 列输出 × 路由权重 → BF16x2 原子加到源卡 <code>out[token]</code>。</li>
+</ul>
+<p>行变体 <code>ROWV = 16, 32, …, 128</code>：一个 block 按实际有效行数挑最小的变体，MFMA 工作量随行数走（比只有 32/64/128 快 1–13%）。
+<code>bcm1 / bcm2</code> 是 W load 的 cache modifier（2 = nt 不缓存；大 batch 时用缓存的变体）。LDS（<code>Shared.ab</code>，64 KiB）：A 双缓冲 + ratio 表，或 GEMM2 的 bf16 输出 tile。</p>

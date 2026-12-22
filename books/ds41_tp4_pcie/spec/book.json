@@ -1,0 +1,533 @@
+{
+ "title": "从电子到 Token · 源码篇：DS4.1-Flash 在 PCIe 交换机上的 TP4（B12X · vLLM · p2pmark 精读）",
+ "hero_badge": "CUDA · PCIe Gen5 · RTX PRO 6000 · vLLM / B12X",
+ "hero_desc": "rtx6kpro 部署手册《从电子到 Token》的源码篇：以四卡共用一颗 Switchtec PCIe Gen5 交换机的 TP4 为主线，从链路锁速脚本、p2pmark 的带宽与延迟测法，读到 vLLM 把一次 TP AllReduce 交给 B12X 的选路、IPC 板的集体分配、CuTe DSL 写的拉取式 one-shot kernel 与 PTX 屏障，再到 Engram 查表经 PCIe 读主机内存与 io_uring 读 NVMe。20 个 Python / CUDA / C 文件（13,090 行）全部内嵌，版本固定到提交。",
+ "chapters": [
+  {
+   "title": "链路与 P2P 实测",
+   "files": [
+    "rtx6kpro/scripts/pcie-link-supervisor.py",
+    "rtx6kpro/scripts/collapse_exact_repro.py",
+    "p2pmark/p2pmark.cu"
+   ]
+  },
+  {
+   "title": "vLLM：一次 TP AllReduce 走哪条路",
+   "files": [
+    "vllm/distributed/device_communicators/b12x_pcie_all_reduce.py"
+   ]
+  },
+  {
+   "title": "B12X 主机运行时：池、通道与 IPC 板",
+   "files": [
+    "b12x/comm/pcie/api.py",
+    "b12x/comm/pcie/pcie_allreduce.py",
+    "b12x/comm/pcie/pcie_oneshot.py",
+    "b12x/comm/pcie/_oneshot_preparation.py",
+    "b12x/comm/pcie/_cuda_ipc.py"
+   ]
+  },
+  {
+   "title": "B12X kernel 与 PTX 内存序",
+   "files": [
+    "b12x/comm/pcie/_oneshot_cute.py",
+    "b12x/comm/pcie/_cute_intrinsics.py"
+   ]
+  },
+  {
+   "title": "Engram（vLLM）",
+   "files": [
+    "vllm/config/engram.py",
+    "vllm/models/deepseek_v4_1/common/engram.py"
+   ]
+  },
+  {
+   "title": "Engram（b12x）：Triton 查表与 io_uring 读盘",
+   "files": [
+    "b12x/sequence/engram/_impl.py",
+    "b12x/sequence/engram/_kernels.py",
+    "b12x/sequence/engram/geometry.py",
+    "b12x/sequence/engram/_disk.py",
+    "b12x/sequence/_shared/disk_table.py",
+    "b12x/loader/_ple_reader.c",
+    "b12x/loader/_row_plan.h"
+   ]
+  }
+ ],
+ "roadmap": [
+  {
+   "at": "rtx6kpro/scripts/pcie-link-supervisor.py",
+   "id": "从电子到-Token",
+   "name": "从电子到 Token",
+   "title": "DS4.1-Flash TP4 的 PCIe 代码路径",
+   "children": [
+    {
+     "at": "rtx6kpro/scripts/pcie-link-supervisor.py::main",
+     "name": "pcie-link-supervisor",
+     "title": "只锁验证过的 Gen5 链路",
+     "children": [
+      {
+       "at": "rtx6kpro/scripts/pcie-link-supervisor.py::pass_once",
+       "title": "一轮巡检的三种结局",
+       "children": [
+        {
+         "at": "rtx6kpro/scripts/pcie-link-supervisor.py::effective_max",
+         "title": "两端能力取小"
+        },
+        {
+         "at": "rtx6kpro/scripts/pcie-link-supervisor.py::lock",
+         "name": "lock / unlock / retrain",
+         "title": "三次 setpci"
+        },
+        {
+         "at": "rtx6kpro/scripts/pcie-link-supervisor.py::busy",
+         "title": "用 nvidia-smi 的利用率判断忙闲"
+        }
+       ]
+      },
+      {
+       "at": "rtx6kpro/scripts/pcie-link-supervisor.py::gpus",
+       "title": "每张卡及其上游端口"
+      }
+     ]
+    },
+    {
+     "at": "p2pmark/p2pmark.cu::main",
+     "name": "p2pmark",
+     "title": "P2P 带宽、延迟与 AllReduce 的实测",
+     "children": [
+      {
+       "at": "p2pmark/p2pmark.cu::run_bandwidth_tests",
+       "title": "拷贝引擎的五种流量形状",
+       "children": [
+        {
+         "at": "p2pmark/p2pmark.cu::delay_kernel",
+         "title": "先排队、再放行"
+        },
+        {
+         "at": "p2pmark/p2pmark.cu::enable_all_peer_access",
+         "title": "两两开 peer access"
+        }
+       ]
+      },
+      {
+       "at": "p2pmark/p2pmark.cu::run_latency_tests",
+       "title": "一次远端读的往返",
+       "children": [
+        {
+         "at": "p2pmark/p2pmark.cu::latency_read_kernel",
+         "title": "单线程 ld.global.cv"
+        }
+       ]
+      },
+      {
+       "at": "p2pmark/p2pmark.cu::run_allreduce_tests",
+       "title": "one-shot 对 NCCL",
+       "children": [
+        {
+         "at": "p2pmark/p2pmark.cu::bench_custom_ar",
+         "title": "捕获成 graph 再重放"
+        },
+        {
+         "at": "p2pmark/p2pmark.cu::pcie_ar::pcie_allreduce_kernel",
+         "title": "屏障后读全部对端",
+         "children": [
+          {
+           "at": "p2pmark/p2pmark.cu::pcie_ar::multi_gpu_barrier",
+           "title": "每个对端一个线程"
+          }
+         ]
+        },
+        {
+         "at": "p2pmark/p2pmark.cu::bench_nccl_ar",
+         "title": "NCCL ring 的对照"
+        }
+       ]
+      },
+      {
+       "at": "p2pmark/p2pmark.cu::run_tp_sim",
+       "title": "prefill 里 AllReduce 的总账"
+      }
+     ]
+    },
+    {
+     "at": "rtx6kpro/scripts/collapse_exact_repro.py",
+     "id": "collapse_exact_repro",
+     "name": "collapse_exact_repro",
+     "title": "写坍塌复现与 W/R 的测法",
+     "children": [
+      {
+       "at": "rtx6kpro/scripts/collapse_exact_repro.py::concurrent_write",
+       "title": "s 的流上 posted 写"
+      },
+      {
+       "at": "rtx6kpro/scripts/collapse_exact_repro.py::concurrent_read",
+       "title": "其实跑在 d 的默认流上"
+      }
+     ]
+    },
+    {
+     "at": "vllm/distributed/device_communicators/b12x_pcie_all_reduce.py::B12xPcieAllReduce",
+     "title": "vLLM 里一次 TP AllReduce 走哪条路",
+     "children": [
+      {
+       "at": "vllm/distributed/device_communicators/b12x_pcie_all_reduce.py::B12xPcieAllReduce.__init__",
+       "title": "四张卡一致地建好运行时",
+       "children": [
+        {
+         "at": "vllm/distributed/device_communicators/b12x_pcie_all_reduce.py::_oneshot_limits",
+         "title": "三个上限"
+        },
+        {
+         "at": "vllm/distributed/device_communicators/b12x_pcie_all_reduce.py::B12xPcieAllReduce._initialize_dma",
+         "title": "prefill 尺寸的拷贝引擎环"
+        },
+        {
+         "at": "b12x/comm/pcie/pcie_allreduce.py::PCIeAllReduce.from_exchange_group",
+         "name": "PCIeAllReduce.from_exchange_group",
+         "title": "按 world size 选实现",
+         "children": [
+          {
+           "at": "b12x/comm/pcie/pcie_allreduce.py::_algorithm_for_world_size",
+           "title": "≤8 卡走 one-shot"
+          },
+          {
+           "at": "b12x/comm/pcie/pcie_oneshot.py::PCIeOneshotAllReducePool",
+           "title": "每个流一个通道",
+           "children": [
+            {
+             "at": "b12x/comm/pcie/pcie_oneshot.py::_require_full_grid_residency",
+             "title": "36 个 CTA 必须同时驻留"
+            },
+            {
+             "at": "b12x/comm/pcie/pcie_oneshot.py::PCIeOneshotAllReducePool._new_channel",
+             "title": "一次 IPC 分配 = 一个通道",
+             "children": [
+              {
+               "at": "b12x/comm/pcie/pcie_oneshot.py::PCIeOneshotAllReduce._allocate_eager_channel_buffers",
+               "title": "信号区 | 槽 0 | 槽 1",
+               "children": [
+                {
+                 "at": "b12x/comm/pcie/pcie_oneshot.py::PCIeOneshotAllReduce._allocate_shared_buffer",
+                 "title": "分配、清零、导出、交换、打开",
+                 "children": [
+                  {
+                   "at": "b12x/comm/pcie/_cuda_ipc.py::CudaRTLibrary",
+                   "title": "ctypes 调 libcudart 的 IPC API"
+                  },
+                  {
+                   "at": "b12x/comm/pcie/pcie_oneshot.py::_broadcast_gather_object",
+                   "title": "交换句柄"
+                  }
+                 ]
+                }
+               ]
+              },
+              {
+               "at": "b12x/comm/pcie/pcie_oneshot.py::PCIeOneshotAllReduce._initialize_native_runtime",
+               "title": "把指针写进 rank_data"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "at": "vllm/distributed/device_communicators/b12x_pcie_all_reduce.py::B12xPcieAllReduce.get_b12x_preparation_units",
+       "name": "准备期",
+       "title": "每个声明的形状先编译、先跑一次",
+       "children": [
+        {
+         "at": "vllm/distributed/device_communicators/b12x_pcie_all_reduce.py::B12xPcieAllReduce._route_invocation",
+         "title": "按声明的元数据选路"
+        },
+        {
+         "at": "b12x/comm/pcie/_oneshot_preparation.py::query_from_metadata",
+         "title": "把一次调用钉死成查询"
+        },
+        {
+         "at": "b12x/comm/pcie/_oneshot_preparation.py::plan",
+         "title": "编译任务 + 常驻内存 + materialize",
+         "children": [
+          {
+           "at": "b12x/comm/pcie/_oneshot_preparation.py::compile_oneshot_surface",
+           "title": "编好全部 slot 变体"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "at": "vllm/distributed/device_communicators/b12x_pcie_all_reduce.py::B12xPcieAllReduce.custom_all_reduce",
+       "name": "运行期",
+       "title": "custom_all_reduce 一路到 kernel",
+       "children": [
+        {
+         "at": "vllm/distributed/device_communicators/b12x_pcie_all_reduce.py::B12xPcieAllReduce.should_custom_ar",
+         "title": "声明过、且大小合适"
+        },
+        {
+         "at": "b12x/comm/pcie/pcie_allreduce.py::PCIeAllReduce.all_reduce",
+         "name": "PCIeAllReduce.all_reduce",
+         "title": "交给池",
+         "children": [
+          {
+           "at": "b12x/comm/pcie/pcie_oneshot.py::PCIeOneshotAllReducePool._prepared_channel_for_stream",
+           "title": "只找、不建"
+          },
+          {
+           "at": "b12x/comm/pcie/pcie_oneshot.py::PCIeOneshotAllReduce.should_allreduce",
+           "title": "通道的硬条件"
+          },
+          {
+           "at": "b12x/comm/pcie/pcie_oneshot.py::PCIeOneshotAllReduce._all_reduce_on_device",
+           "title": "检查后执行 plan",
+           "children": [
+            {
+             "at": "b12x/comm/pcie/pcie_oneshot.py::PCIeOneshotAllReduce._run_prepared_plain",
+             "title": "选表、发 launcher",
+             "children": [
+              {
+               "at": "b12x/comm/pcie/pcie_oneshot.py::_CuTeOneshotBackend._select_table",
+               "title": "两张 eager 表轮流用"
+              },
+              {
+               "at": "b12x/comm/pcie/pcie_oneshot.py::_CuTeOneshotBackend._plain_launch_config",
+               "title": "TP4 只有 pull"
+              },
+              {
+               "at": "b12x/comm/pcie/_oneshot_cute.py::_OneshotLaunch.kernel",
+               "name": "_OneshotLaunch.kernel",
+               "title": "拉取式 one-shot（TP4 默认）",
+               "children": [
+                {
+                 "at": "b12x/comm/pcie/_oneshot_cute.py::310",
+                 "id": "设备端选槽",
+                 "name": "设备端选槽",
+                 "title": "graph 重放时谁决定用哪个槽",
+                 "children": [
+                  {
+                   "at": "b12x/comm/pcie/_cute_intrinsics.py::graph_epoch_arrive",
+                   "title": "最后一个 CTA 推进 epoch"
+                  }
+                 ]
+                },
+                {
+                 "at": "b12x/comm/pcie/_oneshot_cute.py::_OneshotLaunch._multi_gpu_barrier",
+                 "title": "每个对端一个线程",
+                 "children": [
+                  {
+                   "at": "b12x/comm/pcie/_cute_intrinsics.py::pcie_arrive_and_wait",
+                   "title": "一笔 posted 写 + 本地自旋"
+                  }
+                 ]
+                },
+                {
+                 "at": "b12x/comm/pcie/_oneshot_cute.py::_PackedMath",
+                 "title": "16 B pack 与 FP32 累加",
+                 "children": [
+                  {
+                   "at": "b12x/comm/pcie/_oneshot_cute.py::_PackedMath._load_accumulate",
+                   "title": "读一个 pack 并累加"
+                  },
+                  {
+                   "at": "b12x/comm/pcie/_oneshot_cute.py::_PackedMath._store_accumulator",
+                   "title": "舍入打包写出"
+                  }
+                 ]
+                },
+                {
+                 "at": "b12x/comm/pcie/_oneshot_cute.py::375",
+                 "id": "TP2-远端推送",
+                 "name": "TP2 远端推送",
+                 "title": "数据与 epoch 同行",
+                 "children": [
+                  {
+                   "at": "b12x/comm/pcie/_cute_intrinsics.py::st_relaxed_sys_global_v4_u32",
+                   "title": "一行写进对端"
+                  },
+                  {
+                   "at": "b12x/comm/pcie/_cute_intrinsics.py::ld_relaxed_sys_global_v4_u32",
+                   "title": "轮询本端行"
+                  }
+                 ]
+                },
+                {
+                 "at": "b12x/comm/pcie/_oneshot_cute.py::get_oneshot_launcher",
+                 "title": "编译缓存与“已准备”键"
+                },
+                {
+                 "at": "b12x/comm/pcie/_cute_intrinsics.py",
+                 "id": "_cute_intrinsics",
+                 "name": "_cute_intrinsics",
+                 "title": "协议里每次访存的作用域与次序"
+                }
+               ]
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "at": "vllm/distributed/device_communicators/b12x_pcie_all_reduce.py::B12xPcieAllReduce.try_fused_add_rms_norm",
+       "title": "AllReduce + 残差 + RMSNorm",
+       "children": [
+        {
+         "at": "b12x/comm/pcie/pcie_oneshot.py::_CuTeOneshotBackend._fused_launch_config",
+         "title": "模式与每行 CTA 数"
+        },
+        {
+         "at": "b12x/comm/pcie/_oneshot_cute.py::_FusedOneshotLaunch.kernel",
+         "name": "_FusedOneshotLaunch.kernel",
+         "title": "AllReduce + 残差 + RMSNorm",
+         "children": [
+          {
+           "at": "b12x/comm/pcie/_oneshot_cute.py::_FusedOneshotLaunch._stage_pack",
+           "title": "五种模式各把输入放到哪"
+          },
+          {
+           "at": "b12x/comm/pcie/_oneshot_cute.py::_FusedOneshotLaunch._reduce_pack",
+           "title": "屏障后从哪里读、按什么顺序加"
+          },
+          {
+           "at": "b12x/comm/pcie/_oneshot_cute.py::_FusedOneshotLaunch._block_reduce",
+           "title": "warp shuffle + 共享内存的块内归约"
+          },
+          {
+           "at": "b12x/comm/pcie/_cute_intrinsics.py::spin_until_changed_acquire_gpu",
+           "title": "等行代号变化"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "at": "vllm/distributed/device_communicators/b12x_pcie_all_reduce.py::B12xPcieAllReduce.capture",
+       "title": "CUDA graph 捕获"
+      }
+     ]
+    },
+    {
+     "at": "vllm/models/deepseek_v4_1/common/engram.py::Engram",
+     "title": "经 PCIe 查表的 196B 参数",
+     "children": [
+      {
+       "at": "vllm/config/engram.py::EngramConfig",
+       "title": "表放在哪、内存够不够",
+       "children": [
+        {
+         "at": "vllm/config/engram.py::_ram_table_nbytes",
+         "title": "188.83 GiB 的出处"
+        },
+        {
+         "at": "vllm/config/engram.py::EngramConfig._verify_ram_budget",
+         "title": "不够就失败，绝不回落"
+        }
+       ]
+      },
+      {
+       "at": "vllm/models/deepseek_v4_1/common/engram.py::NgramHashState.forward",
+       "name": "NgramHashState",
+       "title": "在 GPU 上算出每个 token 的 24 个行号",
+       "children": [
+        {
+         "at": "b12x/sequence/engram/_kernels.py::_hash",
+         "title": "XOR 乘子、模素数、加偏移"
+        },
+        {
+         "at": "b12x/sequence/engram/geometry.py::build_geometry",
+         "title": "24 个全局不重复的素数"
+        }
+       ]
+      },
+      {
+       "at": "vllm/models/deepseek_v4_1/common/engram.py::ParallelEngramEmbedding.__init__",
+       "name": "ParallelEngramEmbedding",
+       "title": "每卡一片表，RAM 模式放映射主机内存",
+       "children": [
+        {
+         "at": "b12x/sequence/_shared/disk_table.py::MappedHostAllocation.__init__",
+         "name": "MappedHostAllocation",
+         "title": "cudaHostAlloc(Mapped | WriteCombined)"
+        },
+        {
+         "at": "vllm/models/deepseek_v4_1/common/engram.py::_load_table",
+         "title": "每卡只读自己那片"
+        }
+       ]
+      },
+      {
+       "at": "vllm/models/deepseek_v4_1/common/engram.py::ParallelEngramEmbedding.lookup_native",
+       "title": "RAM / 显存模式的查表",
+       "children": [
+        {
+         "at": "b12x/sequence/engram/_kernels.py::_lookup",
+         "title": "一行 256 B + 8 B，反量化成 BF16"
+        }
+       ]
+      },
+      {
+       "at": "vllm/models/deepseek_v4_1/common/engram.py::ParallelEngramEmbedding.stage_disk",
+       "name": "disk 模式",
+       "title": "io_uring 把行读进映射暂存区",
+       "children": [
+        {
+         "at": "b12x/sequence/engram/_impl.py::run_lookups",
+         "title": "两层的盘读并行"
+        },
+        {
+         "at": "b12x/sequence/engram/_disk.py::DiskTable",
+         "title": "一片表的文件来源与批量缓存",
+         "children": [
+          {
+           "at": "b12x/sequence/_shared/disk_table.py::DiskRowCache",
+           "title": "事务、行号回传与暂存区",
+           "children": [
+            {
+             "at": "b12x/sequence/_shared/disk_table.py::DiskRowCache._read_staged",
+             "title": "主机同步后读盘"
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "at": "b12x/loader/_ple_reader.c::py_ple_reader_run",
+         "name": "ple_reader_run",
+         "title": "一批行的规划与 io_uring 读",
+         "children": [
+          {
+           "at": "b12x/loader/_row_plan.h::ple_plan",
+           "title": "行 → 4 KiB 片段 → 排序 → 合并成读任务"
+          },
+          {
+           "at": "b12x/loader/_ple_reader.c::ple_uring_run",
+           "title": "按波次提交、按完成散射"
+          },
+          {
+           "at": "b12x/loader/_ple_reader.c::py_ple_reader",
+           "name": "ple_reader",
+           "title": "建 io_uring、注册缓冲"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "at": "vllm/models/deepseek_v4_1/common/engram.py::Engram.forward",
+       "name": "Engram.forward",
+       "title": "合并各卡的行、投影、混进残差"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,9 @@
+<pre class="algo" title="GEMM1 的 \code{epilogue}：SiLU·up → 行 amax → FP8">\Input{$\v{acc}$：$\v{gm.R}$ 行 × 本 wave 的 gate 列与 up 列}
+\Output{FP8 $\v{gm.a2}$，每 (行, 128 列) 一个 scale $\v{gm.a2s}$，写穿}
+\State $g \gets \v{acc}_{\mathrm{gate}} \cdot \v{gm.fin}_r \v{gm.phi}$，$u \gets \v{acc}_{\mathrm{up}} \cdot \v{gm.fin}_r \v{gm.phi}$ \Comment{反量化；$\v{gm.phi}$：fd2 的每通道因子}
+\State $y \gets \mathrm{SiLU}(g) \cdot u$ \Comment{有 swiglu_limit 时先 clamp}
+\State $m_r \gets$ lane 内 4 个元素的 $\max |y|$，再 shuffle_xor 16、32 归约 \Comment{比较 $|y|$ 的整数位：能传播 NaN}
+\State LDS $[r][\text{wave}] \gets m_r$；barrier；$m_r \gets$ 同一 128 列组的 WPG 个 wave 之最大
+\State $s_r \gets \max(m_r, 2^{-117}) / 240$（$m_r = 0$ 时取 1）
+\State $\v{gm.a2}[r] \gets \mathrm{fp8}(y \cdot \mathrm{rcp}(s_r))$ \Comment{v_rcp_f32，不是 IEEE 除法；写穿（sc1）：别的 XCD 上的 GEMM2 会读}
+\State $\v{gm.a2s}[r][\text{组}] \gets s_r$ \Comment{每组一个}</pre>

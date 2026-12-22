@@ -1,0 +1,10 @@
+<p>TP2 graph 通道的另一种传输：每个 16 B 数据被拆成两行，每行 8 B 数据 + 两份 epoch，用 <code>st.relaxed.sys</code> 直接写进对端；接收方只轮询<b>本端</b>的行，四个 epoch 字都对上就说明这 8 B 数据到了——就绪标记搭在数据的同一笔写里，不需要单独的屏障。代价是线路上一半是 epoch。不假设 16 B 原子可见，重复的 epoch 让接收方能拒绝“撕裂”的观测。epoch 用到 0xFFFFFFFD 后整体清零重来。</p><pre class="algo" title="\Call{RemotePushTP2}{}：数据与 epoch 同在一行（NCCL LL 式）">\ForPar{CTA $b$，线程 $\tau$}
+\For{$\v{os.q} = b\v{os.T} + \tau$ \textbf{to} $\v{os.P} - 1$ \textbf{step} $\v{os.G}\v{os.T}$}
+\State $(w_0, w_1, w_2, w_3) \gets \v{os.x}[\v{os.q}]$
+\State $\v{lp.L}^{(i \oplus 1)}[2\v{os.q}] \gets (w_0, \v{lp.e}, w_1, \v{lp.e})$；$\v{lp.L}^{(i \oplus 1)}[2\v{os.q}+1] \gets (w_2, \v{lp.e}, w_3, \v{lp.e})$ \Comment{两笔 16 B posted 写进对端}
+\While{本端 $\v{lp.L}^{(i)}[2\v{os.q}], \v{lp.L}^{(i)}[2\v{os.q}+1]$ 的四个 epoch 字不全等于 $\v{lp.e}$}
+\State 再读这两行 \Comment{ld.relaxed.sys 只读本端}
+\EndWhile
+\State $\v{os.y}[\v{os.q}] \gets (w_0, .., w_3) \oplus_{\mathrm{bf16x2}}$ 对端的四个数据字
+\EndFor
+\EndFor</pre>

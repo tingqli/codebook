@@ -1,0 +1,106 @@
+{
+ "mod_doc": "gfx942 / gfx950 的 SDMA 门铃布局与“kernel 能否敲响”的判据，以及建队列、判定、暂扣的通用循环（可在主机上测试）。",
+ "func_docs": {
+  "anvil::HasShaderDoorbellBlockRouting": {
+   "summary": "是否 aqua_vanjaram 门铃布局（gfx942 / gfx950）：kernel 写门铃按 32 B 块路由。",
+   "params": {
+    "gfxTargetVersion": "KFD 的 gfx_target_version（主·10000 + 次·100 + 步进）"
+   },
+   "ret": "bool",
+   "helper": "按 gfx_target_version 判断是否 aqua_vanjaram 门铃布局：9.4.x（gfx942：MI300X / MI325X / MI308X）与 9.5.0（gfx950）是，kernel 写门铃在这里按 32 B 块路由。"
+  },
+  "anvil::SdmaDoorbellEngine": {
+   "summary": "门铃落在哪个引擎的门铃区间；不在 SDMA 区间内返回 −1。",
+   "ret": "int：引擎号或 −1",
+   "helper": "由门铃的页内偏移算出它落在哪个引擎的门铃区（每区 0x50 B，从 0x800 起）；在 16 个引擎的区间之外返回 −1。主页与镜像页（+0x1000）上偏移相同。"
+  },
+  "anvil::KernelCanRingSdmaDoorbell": {
+   "summary": "kernel 能否敲响这个门铃：区间与引擎同奇偶，且门铃所在 32 B 块从本引擎区间内开始。",
+   "ret": "bool"
+  },
+  "anvil::DoorbellVerdict": {
+   "summary": "门铃判定的三种结果：能敲、敲不响、未知布局。",
+   "helper": "门铃判定的三种结果；kUnknownLayout 表示偏移不在预期布局里或奇偶不符，调用方对这个引擎一个队列都不信。"
+  },
+  "anvil::ClassifySdmaDoorbell": {
+   "summary": "把门铃分成能敲 / 敲不响 / 未知布局三类。",
+   "ret": "DoorbellVerdict",
+   "helper": "先查布局（区间存在、与引擎同奇偶），再用 KernelCanRingSdmaDoorbell 的块判据分成能敲与敲不响。"
+  },
+  "anvil::TakeOutcome": {
+   "summary": "要队列的四种结果：拿到、被拒、无槽、未知布局。",
+   "helper": "TakeKernelRingableQueue 的结果：kTaken 拿到好队列、kRejected 遇到坏队列且不暂扣、kNoSlot 引擎满、kUnknownLayout 布局不认识。"
+  },
+  "anvil::TakeKernelRingableQueue": {
+   "summary": "反复建队列直到门铃可被 kernel 敲响；park 时把坏队列暂扣，否则遇到第一个坏队列就放弃。",
+   "params": {
+    "create": "建一个队列的回调；引擎没有空槽时返回空",
+    "park": "是否暂扣 kernel 敲不响的队列",
+    "outcome": "输出：结果类别"
+   },
+   "ret": "std::unique_ptr<Queue>：好队列或空"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 38,
+   "needle": "return major == 9 && (minor == 4 || minor == 5);",
+   "title": "gfx942 / gfx950",
+   "body": "gfx_target_version = 主·10000 + 次·100 + 步进。"
+  },
+  {
+   "line": 47,
+   "needle": "constexpr uint32_t kSdmaDoorbellFirst = 0x800;",
+   "title": "SDMA 区起点",
+   "body": "门铃索引 0x100（8 B 一个）即字节 0x800。"
+  },
+  {
+   "line": 48,
+   "needle": "constexpr uint32_t kSdmaDoorbellStride = 0x50;",
+   "title": "0x50",
+   "body": "10 个 8 B 门铃；不是 32 的倍数，奇数引擎从块中间开始。"
+  },
+  {
+   "line": 54,
+   "needle": "const uint32_t off = static_cast<uint32_t>(doorbell & 0xfff);",
+   "title": "页内偏移",
+   "body": "偶数号队列在主页、奇数号在镜像页（+0x1000），偏移相同。"
+  },
+  {
+   "line": 67,
+   "needle": "if (engine < 0 || static_cast<uint32_t>(engine % 2) != engineId % 2) return false;",
+   "title": "奇偶校验",
+   "body": "区间与引擎奇偶不符：编号偏移不对劲，不信。"
+  },
+  {
+   "line": 69,
+   "needle": "return (off - kSdmaDoorbellFirst) % kSdmaDoorbellStride >= (off & 31);",
+   "title": "块判据",
+   "body": "区间内位置 ≥ 块内位置 ⇔ 门铃所在的 32 B 块从本引擎区间内开始。"
+  },
+  {
+   "line": 122,
+   "needle": "parked.push_back(std::move(q));",
+   "title": "暂扣",
+   "body": "销毁会把同一个槽交给下一次建队列，所以留着。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    41,
+    49
+   ],
+   "title": "aqua_vanjaram 的 SDMA 门铃布局",
+   "html": "<p>引擎 g 的门铃区从 0x800 + 0x50·g 开始，10 个 8 B 门铃。0x50 不是 32 的倍数，奇数引擎的区间从一个 32 B 块的中间开始，前 16 B 与上一个引擎共块。</p>"
+  },
+  {
+   "lines": [
+    104,
+    124
+   ],
+   "title": "建、判、暂扣",
+   "html": "<p>每建一个队列就判它的门铃：能敲就返回；布局不认识就放弃整个引擎；敲不响时，不暂扣就放弃，暂扣就留着它占住槽位再建下一个。</p>"
+  }
+ ]
+}

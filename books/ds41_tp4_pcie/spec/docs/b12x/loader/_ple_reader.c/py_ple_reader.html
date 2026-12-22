@@ -1,0 +1,1 @@
+<p>槽数 = queue depth；每槽一个 4 KiB 对齐、64 KiB 的缓冲，<code>io_uring_register_buffers</code> 注册后用 READ_FIXED，省掉每次读的页钉住；文件以 O_DIRECT 打开并注册。注册缓冲受 memlock 限制。</p>

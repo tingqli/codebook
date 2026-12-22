@@ -1,0 +1,11 @@
+<pre class="algo" title="\Call{PaRun}{}：wave w 的页循环">\For{$t = \mathrm{begin}$ \textbf{to} $\mathrm{end} - 1$ \textbf{step} $128$} \Comment{一页 128 个 token；wave w 只看 [32w, 32w + 32)}
+\State \code{tensor_wait}(有下一页 ? 4 : 0) \Comment{只等本页的 4 次拷贝；没有 CTA 屏障}
+\If{$t + 256 &lt; \mathrm{end}$} \Call{PaStage}{$t + 256$} \Comment{写进上一拍刚用完的槽}
+\For{$n = 0$ \textbf{to} $1$} \Comment{两个 16-token 子块}
+\State $\v{pa.S}_n \gets \sum_i$ \Call{Wmma16}{$K_n, \v{pa.q}_i$} \Comment{K 不展开：e2m1 原样进 WMMA}
+\State $V_n \gets$ \Call{Wmma16}{$V_n$, selector} \Comment{反量化与转置一步完成}
+\EndFor
+\State 掩码；$\v{pa.m}, \v{pa.l}$ 在线更新，$\v{pa.P} \gets \mathrm{bf16}(\exp_2(\v{pa.S} - \v{pa.m}))$
+\For{$b = 0$ \textbf{to} $7$} $\v{pa.O}_b \gets$ \Call{PaMma}{$V_b, \v{pa.P}, \mathrm{corr} \cdot \v{pa.O}_b$}
+\EndFor
+\State tensor_wait(0)；屏障；4 个 wave 经 LDS 合并 $(m, l, O)$ 后写出</pre><p>QK 是 <code>v_wmma_scale16_f32_16x16x128_f8f6f4</code>：A 是 LDS 里原样的 e2m1 K 行（lane16 = token，8 dword）带 8 个 E4M3 尺度，B 是 FP8 查询项带 E8M0 尺度，M = 16 个 token、N = 16 个查询行。V 也走同一条指令：B 换成一个 e2m1 选择矩阵（k mod 16 = n 处为 1.0），一次得到反量化并转置好的 V。选择矩阵的尺度要 OR 上一个 lane 相关的 0 才留在 VGPR，常量或 SGPR 对会被硬件读错。QK 的累加器转成 bf16 直接作 PV 的 B 操作数，P 不出寄存器。</p>

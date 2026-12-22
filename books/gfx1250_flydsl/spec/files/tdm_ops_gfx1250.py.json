@@ -1,0 +1,197 @@
+{
+ "mod_doc": "FlyDSL 原生 TDM 接口的兼容层：让描述符构造器接受 Fly 的 LDS 视图，补上单行 tile 的 dim1 步长，提供截内维、换 LDS 地址、换谓词的小工具。",
+ "func_docs": {
+  "_fly_lds_base_index": {
+   "summary": "把 Fly 的 shared 指针或 shared 视图（取其迭代器）经 ptrtoint 转成 LDS 字节地址（index），供 TDM 描述符的 LDS 地址字段使用。",
+   "params": {
+    "raw": "Fly 的 shared 指针或 shared 视图（ir.Value）"
+   },
+   "ret": "ir.Value（index）：LDS 字节地址",
+   "helper": true
+  },
+  "_FlyAwareMemrefDialect": {
+   "summary": "memref 方言的代理类：其余属性原样转发给 memref 方言，只改写 extract_aligned_pointer_as_index，让 flydsl 的 tdm_ops 在期望 memref 的地方也能接受 Fly 的 LDS 指针或视图。",
+   "helper": true
+  },
+  "_FlyAwareMemrefDialect.__getattr__": {
+   "summary": "属性转发：未改写的名字一律从真正的 memref 方言取。",
+   "params": {
+    "self": "代理实例",
+    "name": "要取的属性名"
+   },
+   "ret": "memref 方言中同名的属性或函数",
+   "helper": true
+  },
+  "_FlyAwareMemrefDialect.extract_aligned_pointer_as_index": {
+   "summary": "先试着把输入当 MemRefType 解析；是 memref 就走原生 extract_aligned_pointer_as_index，否则当 Fly 值用 _fly_lds_base_index 取 LDS 字节地址。",
+   "params": {
+    "source": "memref 或 Fly 的 LDS 指针/视图"
+   },
+   "ret": "ir.Value（index）：对齐后的基地址",
+   "helper": true
+  },
+  "_fly_aware_lds_extraction": {
+   "summary": "上下文管理器：临时把 tdm_ops 模块里的 memref_dialect 换成 _FlyAwareMemrefDialect，退出时（含异常）恢复原值。",
+   "ret": "生成器（with 语句用），无返回值",
+   "helper": true
+  },
+  "_with_unit_dim1_stride": {
+   "summary": "改写已建好的 2-D 描述符：GROUP1 的 sgpr6[31:16]（tensor_dim1_stride 低 16 位）置 1，保留 sgpr6[15:0]。2-D 构造器把该步长留为 0，而单行张量加单行 tile 的零步长加载会让数据搬运器挂死。",
+   "ret": "TDMDescriptor2D：dgroup0 不变、dgroup1 已改写的新描述符",
+   "helper": true
+  },
+  "_clamp_inner_extent": {
+   "summary": "改写已建好描述符的 tensor_dim0 为 max(0, bound)：低 16 位写入 GROUP1 sgpr1[31:16]，高 16 位写入 sgpr2[15:0]，其余位保留。",
+   "params": {
+    "bound": "新的 tensor_dim0（元素数），负数按 0 处理"
+   },
+   "ret": "TDMDescriptor2D：内维范围被截断的新描述符",
+   "helper": true
+  },
+  "clamp_tensor_descriptor_2d_inner_extent": {
+   "summary": "沿 dim0 推进全局地址之后限制 2-D 加载的内维范围；给了 predicate 时，谓词为假的那份保留从 sgpr1/sgpr2 拆出的旧 tensor_dim0。",
+   "params": {
+    "bound": "新的内维范围（元素数）",
+    "predicate": "可选 i1；为假时保留原 tensor_dim0，None 表示总是截断"
+   },
+   "ret": "TDMDescriptor2D：新描述符",
+   "helper": true
+  },
+  "make_tensor_descriptor_2d": {
+   "summary": "包装 flydsl 的 tdm_ops.make_tensor_descriptor_2d，在 _fly_aware_lds_extraction 内调用以接受 Fly 的 LDS 视图；可选把 tensor_dim1_stride 置 1，可选按 oob_inner_bound 截断内维（只允许 num_warps=1 且内维偏移为 0）。",
+   "params": {
+    "args": "原样传给 tdm_ops.make_tensor_descriptor_2d 的位置参数（全局张量、LDS 视图、tile 形状等）",
+    "oob_inner_bound": "可选：内维有效元素数，写进 tensor_dim0",
+    "unit_dim1_stride": "True 时把 tensor_dim1_stride 置 1",
+    "kwargs": "原样传给 tdm_ops 的关键字参数（num_warps、global_offset、workgroup_mask 等）"
+   },
+   "ret": "TDMDescriptor2D：GROUP0（4×i32）+ GROUP1（8×i32）描述符"
+  },
+  "update_tensor_descriptor_2d_lds_addr": {
+   "summary": "只替换 GROUP0 第 1 个 dword（LDS 地址），GROUP1 原样保留；多级缓冲轮换 LDS 槽位时不必重建整个描述符。",
+   "params": {
+    "new_lds_addr": "新的 LDS 字节地址（i32）"
+   },
+   "ret": "TDMDescriptor2D：新描述符",
+   "helper": true
+  },
+  "update_tensor_descriptor_2d_pred": {
+   "summary": "只替换 GROUP0 第 0 个 dword（谓词）：某个 wave 的面板需要补数时才让它的 TDM 加载生效。",
+   "params": {
+    "pred": "新的谓词（i32，非 0 表示执行）"
+   },
+   "ret": "TDMDescriptor2D：新描述符",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 64,
+   "needle": "_tdm_ops.memref_dialect = _FlyAwareMemrefDialect()",
+   "title": "临时换方言",
+   "body": "直接改写 flydsl tdm_ops 模块里的全局 memref_dialect，只在 with 块内生效，退出时恢复。"
+  },
+  {
+   "line": 81,
+   "needle": "(word & 0xFFFF) | fx.Uint32(1 << 16)",
+   "title": "步长置 1",
+   "body": "高 16 位写 1，即 tensor_dim1_stride 低 16 位为 1；低 16 位属于别的字段，原样保留。"
+  },
+  {
+   "line": 95,
+   "needle": "lanes[_DIM0_LO_SGPR] = (lanes",
+   "title": "跨 dword 字段",
+   "body": "tensor_dim0 跨两个 dword：低半放 sgpr1 高 16 位，高半放 sgpr2 低 16 位。"
+  },
+  {
+   "line": 112,
+   "needle": "bound = predicate.select",
+   "title": "谓词保留旧值",
+   "body": "谓词为假时把原 tensor_dim0 写回，结果等于不改，这样调用方可以无分支地统一调用。"
+  },
+  {
+   "line": 149,
+   "needle": "[g0[0], new_lds_addr, g0[2], g0[3]]",
+   "title": "换 LDS 地址",
+   "body": "GROUP0 的第 1 个 dword 是 LDS 地址；多级缓冲换槽只改这一项。"
+  },
+  {
+   "line": 160,
+   "needle": "[pred, g0[1], g0[2], g0[3]]",
+   "title": "换谓词",
+   "body": "GROUP0 第 0 个 dword 是谓词；为 0 时这条 TDM 指令不搬运。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    116,
+    137
+   ],
+   "title": "描述符构造包装",
+   "html": "<p>先在 <code>_fly_aware_lds_extraction</code> 内调用 flydsl 原生构造器，使其能接受 Fly 的 LDS 视图；再按需把 <code>tensor_dim1_stride</code> 置 1（零步长的单行加载会挂死数据搬运器）。</p><p><code>oob_inner_bound</code> 直接写进 <code>tensor_dim0</code>，由于它相对描述符起点、不扣每个 warp 的内维偏移，所以断言 <code>num_warps == 1</code> 且内维 <code>global_offset</code> 为 0。</p>"
+  }
+ ],
+ "vars": {
+  "TDMDescriptor2D": [
+   "类",
+   "",
+   "2-D TDM 描述符：dgroup0 为 GROUP0 4×i32（谓词、LDS 地址、全局地址低/高），dgroup1 为 GROUP1 8×i32"
+  ],
+  "_DIM0_LO_SGPR": [
+   "int",
+   "",
+   "GROUP1 第 1 个 dword：[31:16] 存 tensor_dim0[15:0]"
+  ],
+  "_DIM0_HI_SGPR": [
+   "int",
+   "",
+   "GROUP1 第 2 个 dword：[15:0] 存 tensor_dim0[31:16]"
+  ],
+  "_DIM1_STRIDE_LO_SGPR": [
+   "int",
+   "",
+   "GROUP1 第 6 个 dword：[31:16] 存 tensor_dim1_stride[15:0]"
+  ],
+  "g1": [
+   "Vector[8×i32]",
+   "8",
+   "描述符 GROUP1 的 8 个 dword"
+  ],
+  "g0": [
+   "Vector[4×i32]",
+   "4",
+   "描述符 GROUP0：谓词、LDS 地址、全局地址低 32 位、高位"
+  ],
+  "lanes": [
+   "list[fx.Uint32]",
+   "8",
+   "拆开的 GROUP1 dword，逐个改写后重新拼回向量"
+  ],
+  "dim0": [
+   "fx.Uint32",
+   "",
+   "截断后的 tensor_dim0 = max(0, bound)"
+  ],
+  "old": [
+   "fx.Uint32",
+   "",
+   "从 sgpr1/sgpr2 拆出的原 tensor_dim0"
+  ],
+  "saved": [
+   "模块对象",
+   "",
+   "进入上下文前 tdm_ops 的 memref_dialect，退出时恢复"
+  ],
+  "oob_inner_bound": [
+   "int 或 fx.Int32",
+   "",
+   "内维有效元素数，写进 tensor_dim0"
+  ],
+  "unit_dim1_stride": [
+   "bool",
+   "",
+   "是否把 tensor_dim1_stride 置 1"
+  ]
+ }
+}

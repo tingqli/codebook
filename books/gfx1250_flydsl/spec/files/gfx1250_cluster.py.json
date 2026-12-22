@@ -1,0 +1,67 @@
+{
+ "mod_doc": "cluster 多播掩码：A 由同一 M 行的 WG 共享，B 由同一 N 列的 WG 共享。",
+ "func_docs": {
+  "compute_mcast_masks": {
+   "summary": "按 cluster 内 X 维在内的扁平 WG 号（local_x + local_y×cluster_m）算 TDM MCAST 的 workgroup_mask：A 掩码覆盖同一 M 行（相同 local_x）的全部 cluster_n 个 WG，B 掩码覆盖同一 N 列（相同 local_y）的 cluster_m 个 WG。",
+   "params": {
+    "local_x": "WG 在 cluster 内的行号（0 到 cluster_m−1）",
+    "local_y": "WG 在 cluster 内的列号（0 到 cluster_n−1）",
+    "cluster_m": "cluster 行数（Python int）",
+    "cluster_n": "cluster 列数（Python int）"
+   },
+   "ret": "(a_mask, b_mask)：两个 i32 ir.Value"
+  },
+  "compute_mcast_masks_runtime": {
+   "summary": "compute_mcast_masks 的运行时版本：cluster_m 是运行时 i32，cluster_n 仍是 Python int（A 掩码的循环在编译期展开）。",
+   "params": {
+    "local_x": "WG 在 cluster 内的行号",
+    "local_y": "WG 在 cluster 内的列号",
+    "cluster_m": "cluster 行数（运行时 i32）",
+    "cluster_n": "cluster 列数（Python int）"
+   },
+   "ret": "(a_mask, b_mask)：两个 i32 ir.Value",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 54,
+   "needle": "a_mask = fx.Int32(a_pattern_val) << local_x_i32",
+   "title": "A 掩码",
+   "body": "同一 local_x 的 WG 扁平号相差 cluster_m，所以模式每隔 cluster_m 置一位再左移 local_x。"
+  },
+  {
+   "line": 57,
+   "needle": "b_mask = fx.Int32((1 << cluster_m) - 1)",
+   "title": "B 掩码",
+   "body": "同一 local_y 的 WG 扁平号连续（X 在内），所以是 cluster_m 个连续位左移 local_y×cluster_m。"
+  }
+ ],
+ "vars": {
+  "a_pattern_val": [
+   "int",
+   "",
+   "编译期 A 掩码模式：每隔 cluster_m 位置一位，共 cluster_n 位"
+  ],
+  "a_mask": [
+   "fx.Int32",
+   "",
+   "A 的 MCAST 掩码：模式左移 local_x，覆盖同一 M 行的 WG"
+  ],
+  "b_mask": [
+   "fx.Int32",
+   "",
+   "B 的 MCAST 掩码：cluster_m 个连续位左移 local_y×cluster_m，覆盖同一 N 列的 WG"
+  ],
+  "cm": [
+   "fx.Int32",
+   "",
+   "运行时 cluster_m"
+  ],
+  "a_pattern": [
+   "fx.Int32",
+   "",
+   "运行时版本的 A 掩码模式"
+  ]
+ }
+}

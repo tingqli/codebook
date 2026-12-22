@@ -1,0 +1,1 @@
+<p>线程 j 负责对端 j：<code>__threadfence_system()</code> 后把自增的计数写进对端 j 信号区里属于本 rank 的格子，再自旋本端格子等对端的同一个值。奇偶两组格子（<code>val % 2</code>）让相邻两次屏障互不干扰。B12X 的 <a class="line-jump" data-jump="b12x/comm/pcie/_cute_intrinsics.py::pcie_arrive_and_wait"><code>pcie_arrive_and_wait</code></a> 是它的 PTX 版本。</p>

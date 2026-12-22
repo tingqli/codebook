@@ -1,0 +1,216 @@
+{
+ "mod_doc": "cluster 内融合的 split-K 尾声：同一 tile 的各 K 片交换行带、各自归约一段并写出。",
+ "func_docs": {
+  "emit_fused_splitk_epilogue": {
+   "summary": "一个 cluster 内同一 tile 的全部 split-K WG 协作规约：各 WG 用 TDM store 把其他 WG 负责的 fp32 行（已轮转成连续）发布到全局暂存，cluster_barrier 后每个 WG 读回同伴写给自己那条行带，与 LDS 中自己的部分按 split 顺序 fp32 相加并输出。split_k=2 直接写全局；更深的切分先写回 LDS 再 TDM store。",
+   "params": {
+    "elem": "输出元素类型（如 BFloat16）",
+    "tid": "WG 内线程号",
+    "block": "WG 线程数",
+    "tile_m": "tile 行数，须能被 split_k 整除",
+    "tile_n": "tile 列数",
+    "lds_base_ptr": "LDS 中 fp32 C tile 的基址；前 peer_m 行是要发布的同伴行，其后是本 WG 自有行带",
+    "partials": "全局 fp32 暂存的指针",
+    "out": "全局输出 C 的指针",
+    "c_off": "本 tile 左上角在 out 中的元素偏移",
+    "ldc64": "out 的行跨度（元素，i64）",
+    "c_lds_row": "LDS 中每行的跨度（元素，含填充）",
+    "split_k": "K 切分数（非 2 时按 2 的幂做循环错位）",
+    "split_idx": "本 WG 的 K 切分序号，也决定它负责的行带",
+    "mn_oob": "本 tile 从首行起的有效行数（M 边界）",
+    "flat_tile": "tile 的线性编号，选暂存区",
+    "n_oob": "可选：本 tile 的有效列数（N 尾块），None 表示整 tile 有效"
+   }
+  },
+  "emit_fused_splitk_epilogue._local": {
+   "summary": "从 LDS 读本 WG 自有行带（位于 LDS 第 peer_m 行之后）中第 batch×unroll+u 次迭代的 4 个 fp32。",
+   "params": {
+    "batch": "批次号",
+    "u": "批内展开序号"
+   },
+   "ret": "Vector[4×f32]：LDS 中的本地部分和",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 58,
+   "needle": "lean = split_k == 2",
+   "title": "精简路径",
+   "body": "split_k=2 时同伴只有一个，规约结果直接写全局，暂存平面只放 peer 行。"
+  },
+  {
+   "line": 62,
+   "needle": "unroll = min(UNROLL",
+   "title": "展开深度",
+   "body": "同时受三者限制：32、每线程在途向量预算按 split 均分、行带内的迭代次数。"
+  },
+  {
+   "line": 103,
+   "needle": "cluster.cluster_barrier()",
+   "title": "唯一同步点",
+   "body": "前一行 s_wait_tensorcnt 0 保证本 WG 的 TDM store 已完成，cluster 屏障之后所有 split 的部分和都可读，无需标志位或自旋。"
+  },
+  {
+   "line": 115,
+   "needle": "stripe_rows = (valid_rows < reduce_m)",
+   "title": "防 4 GiB 溢出",
+   "body": "缓冲记录数是 32 位字节数；到 M 末尾的剩余行可能超过 4 GiB，所以截到本行带 reduce_m 行。"
+  },
+  {
+   "line": 138,
+   "needle": "& (split_k - 1))",
+   "title": "循环错位行带",
+   "body": "平面 s 中本 WG 行带的位置是 (split_idx−s−1) mod split_k，偏移放进统一基址，向量下标无需额外运算；要求 split_k 为 2 的幂。"
+  },
+  {
+   "line": 185,
+   "needle": "if split_idx != fx.Int32(s):",
+   "title": "跳过自有行带",
+   "body": "统一分支：s 等于自己时保留 LDS 中的本地部分和，不读全局。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    66,
+    103
+   ],
+   "title": "发布同伴行",
+   "html": "<p>暂存平面 <code>partial_out</code> 是 (peer_m, tile_n) 的 fp32 张量；LDS 端视图取前 peer_m 行、行跨度 <code>c_lds_row</code>。<code>make_tiled_tdm_atom</code> 加 <code>tdm_partition</code> 让 block/32 个 wave 分担一次 TDM store（缓存策略为设备范围）。</p><p>随后 <code>tensor_wait(0)</code> 与 <code>cluster_barrier</code>：同一 tile 的全部 K 切分都在一个 cluster 里，屏障之后各平面对所有同伴可见。</p>"
+  },
+  {
+   "lines": [
+    155,
+    199
+   ],
+   "title": "收集各 split 部分和",
+   "html": "<p>每批先算好本批全部向量下标。lean 路径：一次缓冲加载取唯一同伴的部分和，与 LDS 中本地值配对。</p><p>深切分路径：先读全部本地值，再对每个 s 先写本地值、若 s 不是自己就用缓冲加载覆盖；全部加载都先发出，之后按 s=0..split_k−1 的顺序 fp32 相加，与 split 顺序逐位一致。</p>"
+  },
+  {
+   "lines": [
+    227,
+    257
+   ],
+   "title": "深切分的最终输出",
+   "html": "<p>规约结果已按 elem 类型写回 LDS 起始处；普通 WG 屏障后，用一次 TDM store 把 (reduce_m, c_lds_row) 的 LDS 块写到输出，视图形状 (valid_rows, out_n) 负责截掉 M/N 尾部，最后 <code>tensor_wait(0)</code>。</p>"
+  }
+ ],
+ "vars": {
+  "CPOL_DEVICE": [
+   "int",
+   "",
+   "缓存策略 16：设备范围（SCOPE_DEV），同伴 WG 读部分和时使用"
+  ],
+  "CPOL_STORE_DEVICE": [
+   "int",
+   "",
+   "TDM 发布部分和的缓存策略：设备范围再或上 3"
+  ],
+  "UNROLL": [
+   "int",
+   "",
+   "每批展开上限（32）"
+  ],
+  "MAX_PARTIAL_VECTORS": [
+   "int",
+   "",
+   "每线程每批在途部分和向量预算的基准：block=128 时 128 个向量即 512 dword，block 每翻倍减半"
+  ],
+  "reduce_m": [
+   "int",
+   "",
+   "每个 WG 负责规约的行数 tile_m/split_k"
+  ],
+  "reduce_row": [
+   "fx.Int32",
+   "",
+   "本 WG 行带在 tile 中的首行 split_idx×reduce_m"
+  ],
+  "peer_m": [
+   "int",
+   "",
+   "要发布给同伴的行数 tile_m−reduce_m"
+  ],
+  "lean": [
+   "bool",
+   "",
+   "split_k 为 2 时的精简路径：直接写全局，暂存只放同伴行"
+  ],
+  "lanes_per_row": [
+   "int",
+   "",
+   "一行用多少线程（tile_n/4）"
+  ],
+  "rows_per_iter": [
+   "int",
+   "",
+   "全 WG 每次迭代覆盖的行数"
+  ],
+  "unroll": [
+   "int",
+   "",
+   "每批展开次数，受 UNROLL、在途向量数和行数限制"
+  ],
+  "row0": [
+   "fx.Int32",
+   "",
+   "本线程在一次迭代中的行"
+  ],
+  "col": [
+   "fx.Int32",
+   "",
+   "本线程的起始列（4 的倍数）"
+  ],
+  "plane": [
+   "fx.Int64",
+   "",
+   "每个 split 在暂存中的平面大小（元素）：lean 时 peer_m×tile_n，否则 tile_m×tile_n"
+  ],
+  "partial_base": [
+   "fp32 全局指针",
+   "",
+   "本 tile 暂存区起点 partials + flat_tile×split_k×plane"
+  ],
+  "partial_out": [
+   "fp32 全局指针",
+   "",
+   "本 WG 发布的平面 partial_base + split_idx×plane"
+  ],
+  "valid_rows": [
+   "fx.Int32",
+   "",
+   "本行带内有效行数 max(0, mn_oob−reduce_row)"
+  ],
+  "stripe_rows": [
+   "fx.Int32",
+   "",
+   "min(valid_rows, reduce_m)，限定输出缓冲的记录数"
+  ],
+  "output_buffer": [
+   "缓冲张量",
+   "",
+   "lean 且无 N 尾块时的输出缓冲，越界行的存储被硬件丢弃"
+  ],
+  "peer_buffer": [
+   "缓冲张量",
+   "",
+   "lean 时同伴平面（只含本 WG 行带）的缓冲"
+  ],
+  "buffers": [
+   "list[缓冲张量]",
+   "split_k",
+   "非 lean 时每个 split 平面中本 WG 行带的缓冲，基址已含循环错位"
+  ],
+  "partial_indices": [
+   "list[fx.Int32]",
+   "unroll",
+   "本批各次迭代的向量下标 tid + (batch×unroll+u)×block"
+  ],
+  "acc": [
+   "Vector[4×f32]",
+   "4",
+   "按 split 顺序 fp32 累加的结果"
+  ]
+ }
+}

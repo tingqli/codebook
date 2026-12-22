@@ -1,0 +1,8 @@
+<p>注释记录了一个实测现象：在 MI355X 上，设备上任何进程触发的 KFD runlist 更新（建一个 HIP stream 就会触发）前后敲的 SDMA 门铃可能丢失，队列停在比 committedWptr 少一次提交的位置，只有用同一个值再敲一次门铃才会继续。持续有提交的队列会自己恢复；丢的是 drain 之前的最后一次门铃时，就表现为 rptr 停在目标前面不动。</p><pre class="algo" title="\Call{Kick}{$\v{h}$}：补敲一次门铃">\State $b \gets \v{C}$
+\If{$b \wedge \v{RB}$} \Return \Comment{commit 正持有门铃，它的门铃更新}
+\If{\textbf{not} \Call{CASr}{$\v{C}, b, b \vee \v{RB}$}} \Return
+\If{\Call{CASr}{$\v{W}, b, b$}} \Comment{W = b：没有未发布的预留}
+\State $\v{D} \gets b$；$\v{C} \gets b$ \Comment{再敲一次同样的值，并释放}
+\Else
+\State \Call{CASr}{$\v{C}, b \vee \v{RB}, b$} \Comment{有预留在途：只撤回自己的位}
+\EndIf</pre><p>补敲只写 C 的当前值，不放新包，所以不需要环空间；引擎其实收到了、只是慢时，这次写只是重复它已有的值。门铃绝不能倒退，所以只在没有未发布预留时才敲：先用 RINGING 位拿门铃（发布者等 C = b 会被挡住，commit 会退让），再用 <code>CAS(W, b, b)</code> 确认 W 没有越过 b——光有位不够，一个在我们拿位之前就过了等待的发布者可能已经把门铃敲过了 b、只是还没释放 C。两步都不等待，所以同一 wave 里 drain 同一条队列的 lane 最多补敲一次，也不会在链上死锁。</p><p>代价估计（注释）：一次 runlist 更新把每条 SDMA 队列依次撤下再映射，56 条队列时最长约 2 ms，跨越它的 drain 大多要等超过 1 ms，于是每次更新、每个在途的 drain 大约补敲一次门铃。</p>

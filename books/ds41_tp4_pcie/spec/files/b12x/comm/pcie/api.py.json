@@ -1,0 +1,123 @@
+{
+ "mod_doc": "b12x.comm.pcie 的公开表面：把内部实现以短名重导出，并提供 is_supported（SM120/121 且至少两张卡）。",
+ "func_docs": {
+  "is_supported": {
+   "summary": "B12X PCIe 通信的支持门：设备为 SM120/SM121（is_b12x；RTX PRO 6000 是 SM120）且可见 CUDA 设备至少 2 块。vLLM 适配器在构造运行时之前调用它，不满足就保持禁用、交给 NCCL。它不检查 PCIe 拓扑或 P2P 能力。",
+   "params": {
+    "device": [
+     "torch.device | int | str | None（未注解）",
+     "要检查的设备；None 为当前设备"
+    ]
+   },
+   "ret": "bool",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 7,
+   "needle": "PCIeAllReduce as AllReduce,",
+   "title": "分派入口",
+   "body": "vLLM 用的 AllReduce 就是 pcie_allreduce.py 中按 world size 分派的 PCIeAllReduce。"
+  },
+  {
+   "line": 24,
+   "needle": "PCIeDmaAllReduce as DmaAllReduce,",
+   "title": "DMA",
+   "body": "大张量 DMA all-reduce（pcie_dma 不在本书）；vLLM 以 6 MiB 为下限。"
+  },
+  {
+   "line": 35,
+   "needle": "from .pcie_twoshot_bf16 import PCIeTwoShotBF16",
+   "title": "两段式",
+   "body": "无损 BF16 two-shot；vLLM 只在 TP4 且显式开启时使用，镜像关闭。"
+  },
+  {
+   "line": 42,
+   "needle": "from ._preparation import plan, query_from_runtime",
+   "title": "准备接口",
+   "body": "先查询、后计划：执行前必须已有准备好的 Plan。"
+  },
+  {
+   "line": 55,
+   "needle": "return is_b12x(device) and torch.cuda.device_count() >= 2",
+   "title": "支持门",
+   "body": "只看架构（SM120/SM121）与 GPU 数量，不检查 PCIe 拓扑或 P2P 能力。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    5,
+    44
+   ],
+   "title": "公开名字的来源",
+   "html": "<p>本文件只做再导出。vLLM 适配器用到 <code>AllReduce</code>、<code>DmaAllReduce</code>、<code>PCIeTwoShotBF16</code> 与 <code>is_supported</code>；<code>OneshotAllReduce</code>/<code>OneshotAllReducePool</code> 是 <code>AllReduce</code> 在 TP4 上包装的实现。DCP all-to-all、top-k owner exchange、vocab argmax 是同一 PCIe 传输上的其他集合，本书不展开。<code>plan</code>、<code>query_from_runtime</code>、<code>PcieConfig</code>、<code>PcieQuery</code>、<code>Plan</code> 是准备期接口。</p>"
+  },
+  {
+   "lines": [
+    47,
+    55
+   ],
+   "title": "支持判断",
+   "html": "<p>只有两条：<code>is_b12x</code> 判定 SM120/SM121，<code>torch.cuda.device_count()</code> 至少 2。文档说明设备程序由 PreparationSession 在使用前编译并预热，没有运行时 nvcc 构建。PCIe 拓扑与 P2P 能力不在这里检查。</p>"
+  }
+ ],
+ "vars": {
+  "is_b12x": [
+   "function",
+   "—",
+   "SM120/SM121 架构门（_lib.gating）"
+  ],
+  "AllReduce": [
+   "class",
+   "—",
+   "PCIeAllReduce 的公开名，按 world size 分派"
+  ],
+  "OneshotAllReduce": [
+   "class",
+   "—",
+   "PCIeOneshotAllReduce：一个 one-shot 通道"
+  ],
+  "OneshotAllReducePool": [
+   "class",
+   "—",
+   "PCIeOneshotAllReducePool：按 stream/语义通道管理 one-shot 通道"
+  ],
+  "DmaAllReduce": [
+   "class",
+   "—",
+   "PCIeDmaAllReduce：大张量 DMA all-reduce"
+  ],
+  "PCIeTwoShotBF16": [
+   "class",
+   "—",
+   "无损 BF16 两段式 all-reduce"
+  ],
+  "TwoShotReduceScatter": [
+   "class",
+   "—",
+   "PCIeTwoShotSP：两段式 reduce-scatter"
+  ],
+  "Plan": [
+   "class",
+   "—",
+   "准备好的计划类型"
+  ],
+  "PcieConfig": [
+   "class",
+   "—",
+   "调优配置（plan 的 override）"
+  ],
+  "PcieQuery": [
+   "class",
+   "—",
+   "规划查询"
+  ],
+  "__all__": [
+   "list[str]",
+   "—",
+   "公开名字表"
+  ]
+ }
+}

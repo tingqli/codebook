@@ -1,0 +1,16 @@
+<p>\(\v{R}\) 行的一次完整 K-loop。W 不经 LDS：提前 \(\v{P}\) 个 K-tile 从 HBM 直接取进寄存器、在寄存器里解码成 FP8；A 经两槽 LDS 中转；每个 tile 最后一步的 MFMA 推迟到下一个 tile 的 barrier 之后，用它掩盖 barrier 后的 LDS 读。符号的颜色是它所在的存储（见算法框右上角），鼠标悬停看含义、类型与形状、代码里的名字。</p><pre class="algo" title="\Call{Run}{$\v{R}$}：$\v{R}$ 行的一次完整 K-loop">\Input{A 在 $\v{Ag}$ 的 $\v{R}$ 行（$\v{MR}$ 个 16 行块），W 在 $\v{Wg}$；回调 \code{pre_a}、\code{post_a}、\code{hook}}
+\Output{$\v{acc}_{\v{j},\v{m}}$：本 wave 各 W 列块 $\v{j}$ × 行块 $\v{m}$ 的 f32 累加器}
+\For{$\v{i} = 0, \dots, \v{nA} - 1$} \Comment{每线程 $\v{nA}$ 个 16 B A 块：线程 $\v{t}$ 的第 $\v{i}$ 个是块 $\v{t} + \v{i}\v{NT}$}
+\State $\v{r}_{\v{i}},\ \v{c}_{\v{i}} \gets \lfloor (\v{t} + \v{i}\v{NT})/\v{C} \rfloor,\ (\v{t} + \v{i}\v{NT}) \bmod \v{C}$
+\State $\v{d}_{\v{i}} \gets \v{r}_{\v{i}}\v{C} + \v{sigma}(\v{r}_{\v{i}}, \v{c}_{\v{i}})$ \Comment{它在 LDS 槽中的位置}
+\EndFor
+\For{$\v{u} = 0, \dots, \v{P}-1$} $\v{W}_{\v{u},0} \gets \v{Wg}[\v{u}]$ \Comment{先发前 $\v{P}$ 个 tile 的 W 预取}
+\State \code{pre_a}() \Comment{如等 Producer 写完 A；W 已在路上}
+\State $\v{g}_{\v{i}} \gets$ \code{row_base16}$(\v{r}_{\v{i}}) + \v{c}_{\v{i}}$ \Comment{A 的全局地址，可能读 Producer 刚写的行}
+\State $\v{a} \gets \v{Ag}[0]$；\code{post_a}()；$\v{L}_0 \gets \v{a}$；$\v{a} \gets \v{Ag}[1]$ \Comment{tile 0 进 LDS，tile 1 进寄存器}
+\State $\v{Ahat}, \v{Bhat} \gets 0, 0$ \Comment{tile 0 先补一步零 MFMA}
+\For{$\v{k} = 0, \dots, \v{KT} - 1$} \Comment{运行期循环每轮 $2\v{P}$ 个 tile；最后 $2\v{P} + (\v{KT} \bmod 2\v{P})$ 个展开}
+\State \Call{TileStep}{$\v{k},\ \v{k} \bmod \v{P},\ \lfloor \v{k}/\v{P} \rfloor \bmod 2$}
+\EndFor
+\State \Call{MFMA}{$\v{Ahat}, \v{Bhat}$}；barrier \Comment{最后一个 tile 的最后一步；各 wave 读完 LDS}
+\Return $\v{acc}$</pre><p>W 缓冲为什么是 \(\v{P} \times 2\) 组：算 tile \(\v{k}\) 时，\(\v{W}_{\v{u},1-\v{p}}\) 正在接收 tile \(\v{k}+\v{P}\) 的 W，两组轮换让每份 W 的 HBM 延迟被 \(\v{P}\) 个 tile 的计算掩盖；A 只需提前 2 个 tile（\(\v{a}\) 与另一个 LDS 槽）。</p>

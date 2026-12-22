@@ -1,0 +1,107 @@
+{
+ "mod_doc": "SdmaAllGatherOp 的两个 kernel：start 做就绪握手并发出 put（对端未就绪时交给引擎等待），wait 有界地等每个对端的信号，超时放行自己被扣住的 put，再 quiet 自己的队列。",
+ "func_docs": {
+  "_ir": {
+   "summary": "取 FlyDSL 值的 MLIR 值（已经是 MLIR 值就原样返回）。",
+   "params": {
+    "v": "FlyDSL 值或 MLIR 值"
+   },
+   "ret": "ir.Value",
+   "helper": true
+  },
+  "_load_u32_system": {
+   "summary": "系统域 monotonic 读一个 u32：和 waitSignal 读引擎写的计数同一种读法。",
+   "params": {
+    "ptr": "计数的指针"
+   },
+   "ret": "ir.Value：i32",
+   "helper": true
+  },
+  "_spin_until": {
+   "summary": "有界自旋：读 ptr 处的 u32，直到按回绕比较不小于 flag，或轮询满 limit 次。",
+   "params": {
+    "ptr": "u32 的指针",
+    "flag": "要等到的值（epoch）",
+    "limit": "最多轮询次数"
+   },
+   "ret": "fx.Int32：最后读到的值",
+   "helper": true
+  },
+  "_next_epoch": {
+   "summary": "本 kernel 这次的 epoch：控制区 EPOCH 槽（slot 0 给 start，1 给 wait）里的值加 1。",
+   "params": {
+    "w": "CachedWindow",
+    "slot": "EPOCH 槽号（0 start，1 wait）"
+   },
+   "ret": "tuple(fx.Int32, 指针)",
+   "helper": true
+  },
+  "build_kernels": {
+   "summary": "按 (rank, world, queue) 生成 start / wait 两个 kernel 及其启动器；block 为 world 向上取整到整 wave，kernel 名带上全部特化参数。",
+   "params": {
+    "world": "rank 数",
+    "queue": "独占的 SDMA 队列号"
+   },
+   "ret": "tuple(start, wait)",
+   "helper": true
+  },
+  "build_kernels.start_kernel": {
+   "summary": "start kernel：线程 j 先告诉对端 j 自己已就绪，再看 j 是否已就绪——是就 put_ptr，否则让引擎等 j 的就绪标志再拷；最后推进 start 的 epoch。"
+  },
+  "build_kernels.start": {
+   "summary": "start kernel 的 @flyc.jit 启动器。",
+   "helper": true
+  },
+  "build_kernels.wait_kernel": {
+   "summary": "wait kernel：线程 j 有界地等信号槽 (j, queue) 追上 epoch，超时置故障并放行自己被扣住的 put，再 quiet_queue；最后推进 wait 的 epoch。"
+  },
+  "build_kernels.wait": {
+   "summary": "wait kernel 的 @flyc.jit 启动器。",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 27,
+   "needle": "# No `from __future__ import annotations`",
+   "title": "不能用字符串注解",
+   "body": "FlyDSL 在追踪时解析 kernel 参数注解；字符串注解会让 64 位指针被截断传入。"
+  },
+  {
+   "line": 73,
+   "needle": "behind = _ir((cur - fx.Int32(flag)) < fx.Int32(0))",
+   "title": "回绕比较",
+   "body": "u32 的有符号差：计数绕过 2^32 也能判断先后。"
+  },
+  {
+   "line": 93,
+   "needle": "tag = f\"r{rank}_w{world}_q{queue}_b{block}\"",
+   "title": "名字带上特化参数",
+   "body": "FlyDSL 的磁盘缓存不哈希 kernel 体，烘进去的常数必须出现在名字里。"
+  },
+  {
+   "line": 112,
+   "needle": "post = live * (fx.Int32(1) - fault)",
+   "title": "故障后不再发",
+   "body": "已经故障就什么也不发，也就没有被扣住、需要放行或 quiet 的 put。"
+  },
+  {
+   "line": 158,
+   "needle": "slot = signal_ptr(fx.Int64(sdma.signal_slot(tid, queue)))",
+   "title": "对端 j 写给我的计数",
+   "body": "j 每个 epoch 给它加 1，所以它本身就等于 epoch。"
+  },
+  {
+   "line": 169,
+   "needle": "signal_store_u32(signal_ptr(my_ready), epoch)",
+   "title": "放行被扣住的 put",
+   "body": "我发往 j 的 put 可能正被引擎的 POLL 等着本机 Rdy[j] = e；自己写上它，队列才能继续。"
+  },
+  {
+   "line": 170,
+   "needle": "sdma.quiet_queue(tid, queue)",
+   "title": "我发出的也要完成",
+   "body": "下一次 start 会改写我的块，而我上一轮的 put 可能还在读它。"
+  }
+ ]
+}

@@ -1,0 +1,10 @@
+<p>main 与 hybrid 两条路径共享的大缓冲（同一实例一次只跑一条路径，且调用之间有 prep 的计数交换与 finish 栅栏）：</p>
+<table>
+<tr><th>缓冲</th><th>位置</th><th>形状</th><th>作用</th></tr>
+<tr><td><code>recv_a / recv_scale</code></td><td>MORI 堆</td><td><code>[rows, H]</code> u8 / <code>[rows, x_groups]</code> f32</td><td>各卡 Producer 写入的 FP8 行与 scale（GEMM1 的 A）</td></tr>
+<tr><td><code>down_ids / recv_w</code></td><td>MORI 堆</td><td><code>[rows]</code></td><td>源 id <code>(slot&lt;&lt;24)|(rank&lt;&lt;token_shift)|token</code> 与路由权重</td></tr>
+<tr><td><code>out</code></td><td>MORI 堆</td><td><code>[tokens, H]</code> bf16</td><td>combine 目标：各卡 GEMM2 原子加进来</td></tr>
+<tr><td><code>x8 / xs</code></td><td>本卡显存</td><td><code>[tokens, H]</code> / <code>[tokens, x_groups]</code></td><td>quant 内核的输出（Producer 的源）</td></tr>
+<tr><td><code>a2 / a2_scale</code></td><td>本卡显存</td><td><code>[rows, I]</code> / <code>[rows, I/128]</code></td><td>GEMM1 输出（GEMM2 的 A）</td></tr>
+</table>
+<p><code>rows</code> 是最坏情况：所有路由都打到本卡再加每 expert 一个不满块；<code>tokens</code> 是 <code>max_tok_per_rank</code> 向上取 2 的幂。<code>take</code> 返回前若干行的视图。</p>

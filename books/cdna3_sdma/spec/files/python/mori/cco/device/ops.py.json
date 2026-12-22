@@ -1,0 +1,150 @@
+{
+ "mod_doc": "与框架无关的 ABI 元数据：协作范围、信号、SDMA 选项等枚举，flags 的拼法，以及 CCO_DEVICE_FUNCTIONS——Python 名到 extern \"C\" 符号、标量参数类型的唯一一张表，FlyDSL 与 Triton 共用。",
+ "func_docs": {
+  "CoopScope": {
+   "summary": "协作范围：THREAD 0、WARP 1、BLOCK 2（选 extern 符号的后缀）。",
+   "helper": true
+  },
+  "SignalOp": {
+   "summary": "GDA 操作附带的远端动作枚举：NONE；INC / ADD 加到对端 DevComm 的信号槽；WINDOW_ADD 加到对端窗口中某个 8 字节处，由对端自行轮询。",
+   "helper": true
+  },
+  "ThreadMode": {
+   "summary": "GDA 数据路径的 lane 关系：INDEPENDENT 或 AGGREGATE（只能配 THREAD）。",
+   "helper": true
+  },
+  "Team": {
+   "summary": "C++ ccoTeamMode 的 Python 对应：GDA 操作里 peer 的编号方式，WORLD=0 为世界 rank，GDA=2 为 GDA team 内序号。",
+   "helper": true
+  },
+  "GdaDoorbell": {
+   "summary": "GDA 句柄的编译期门铃模式：IMMEDIATE 投递即敲门铃；DEFERRED 只写 WQE 与就绪标记，由之后的门铃带出；CALLER_ORDERED 只写 WQE，仅同模式的 flush / counter 释放。",
+   "helper": true
+  },
+  "gda_doorbell_tag": {
+   "summary": "门铃模式 → 包装符号后缀；flush 类操作中 DEFERRED 也映射为空后缀；非法值（含 bool）报错。",
+   "params": {
+    "doorbell": "门铃模式（GdaDoorbell 值）",
+    "flush": "为真时查 flush 类操作的后缀表"
+   },
+   "ret": "str：符号后缀",
+   "helper": true
+  },
+  "GdaFlags": {
+   "summary": "GDA 包装函数末尾 flags 字的位定义：TEAM_GDA（第 8 位）表示 peer 按 GDA team 编号；VALUE_BYTES_SHIFT=12 为 put_value 字节数字段的起始位。",
+   "helper": true
+  },
+  "gda_flags": {
+   "summary": "检查 team 与 value_bytes（1 到 8，拒绝 bool）后拼出 flags：TEAM_GDA 位或上 (value_bytes % 8) 左移 12 位。",
+   "params": {
+    "team": "peer 的编号方式（Team.WORLD 或 Team.GDA）",
+    "value_bytes": "put_value 写入的字节数（1 到 8）"
+   },
+   "ret": "int：flags 字",
+   "helper": true
+  },
+  "SdmaOptFlags": {
+   "summary": "C++ ccoSdmaOptFlags 的镜像：DEFAULT 0、AGGREGATE 1、SIGNAL_PER_COPY 2。",
+   "helper": true
+  },
+  "SdmaFlags": {
+   "summary": "_ptr 系列包装的 flags 位：AGGREGATE、SIGNAL_PER_COPY、LOCAL_SIGNAL（1<<2）、REMOTE_SIGNAL（1<<3）、SAME_QUEUE（1<<4）。",
+   "helper": true
+  },
+  "SdmaCmp": {
+   "summary": "引擎侧等待的比较方式：ALWAYS 0、LT、LE、EQ、NE、GE、GT 6。",
+   "helper": true
+  },
+  "sdma_flags": {
+   "summary": "把一次 put / get 的模板实参拼成 SdmaFlags；same_queue 只能配 THREAD。",
+   "params": {
+    "coop": "CoopScope",
+    "local_signal": "是否带本地信号",
+    "remote_signal": "是否带远端信号",
+    "aggregate": "是否只写不敲门铃",
+    "signal_per_copy": "是否每个拷贝各带信号",
+    "same_queue": "是否承诺同一队列"
+   },
+   "ret": "int：flags"
+  },
+  "sdma_signals": {
+   "summary": "窗口版 put / get 的 (local, remote)：signal 是 local_signal 的旧名；都没写时默认带本地信号，写了 remote 时本地默认关。",
+   "params": {
+    "signal": "local_signal 的旧名（None 为未写）",
+    "local_signal": "是否带本地信号",
+    "remote_signal": "是否带远端信号"
+   },
+   "ret": "tuple(bool, bool)",
+   "helper": true
+  },
+  "_add": {
+   "summary": "往 CCO_DEVICE_FUNCTIONS 登记一个包装：Python 名、C 符号、标量参数与返回类型、纯函数、family 与 tag。",
+   "params": {
+    "args": "参数的标量类型",
+    "pure": "是否纯函数",
+    "family": "family 名",
+    "tag": "family 内的 tag（coop 等）"
+   }
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 205,
+   "needle": "if same_queue and coop != CoopScope.THREAD:",
+   "title": "SameQueue 只配线程级",
+   "body": "warp / block 级本来只有组长一个 lane 发，没有可省的分组。"
+  },
+  {
+   "line": 223,
+   "needle": "local_signal = signal if signal is not None else remote_signal is None",
+   "title": "旧默认的那一行",
+   "body": "signal 优先；都没写时 local = (remote 没写)。"
+  },
+  {
+   "line": 423,
+   "needle": "# Older spelling of sdma_put_ptr_thread",
+   "title": "旧名字",
+   "body": "与 sdma_put_ptr_thread 加 REMOTE_SIGNAL 是同一个实例。"
+  },
+  {
+   "line": 434,
+   "needle": "\"cco_sdma_signal_slot\",",
+   "title": "纯函数",
+   "body": "signal_slot 只算地址，标成 pure：同参数的调用可以合并。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    226,
+    249
+   ],
+   "title": "符号 tag 表",
+   "html": "<p>SIGNAL_TAG、COOP_TAG、DATA_PATH_TAG 把编译期枚举映射成符号名的一段；SDMA 只用 COOP_TAG（thread / warp / block）。GDA 的数据路径 tag 合并了 ThreadMode 与 Coop（it、iw、ib、at），因为 aggregate 只能配 thread。</p>"
+  },
+  {
+   "lines": [
+    314,
+    333
+   ],
+   "title": "窗口版 put / get：12 个符号",
+   "html": "<p>put、get 各 6 个：三个 coop，各有带信号与 _ns（不带信号）两种。参数 (devComm, peer, dstWin, dstOff, srcWin, srcOff, nbytes, qid, flags)，flags 只认 AGGREGATE。FlyDSL 的 put 不走它们。</p>"
+  },
+  {
+   "lines": [
+    392,
+    439
+   ],
+   "title": "_ptr 系列与几个查询",
+   "html": "<p>put_ptr / get_ptr 与 2d_ptr 各三个 coop，最后一个参数是 SdmaFlags。wait_signal、signal_slot、quiet_queue 没有模板轴；signal_slot 标成 pure，同一参数的调用可以合并。put_ptr_rsig 是旧名字，等于 put_ptr 加 REMOTE_SIGNAL。</p>"
+  },
+  {
+   "lines": [
+    441,
+    482
+   ],
+   "title": "引擎侧等待与广播",
+   "html": "<p>value、mask、expected 在 ABI 里是 uint64，进 C++ 时只取低 32 位——POLL_REGMEM 只比较 32 位。post_wait_mem_put_ptr 只有线程级一个符号。</p>"
+  }
+ ]
+}

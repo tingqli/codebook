@@ -1,0 +1,467 @@
+{
+ "mod_doc": "AnvilLib 的实现：KFD / sysfs 拓扑读取、两套节点号换算、建队列与设备句柄、connect 的选引擎（KFD 掩码、OAM 表、MI308X、奇数兄弟）、门铃判定与队列池。",
+ "func_docs": {
+  "anvil::alignDeviceDoorbell": {
+   "summary": "是否打开 MORI_SDMA_ALIGN_DEVICE_DOORBELL（只读一次）：旧驱动上暂扣奇数引擎 kernel 敲不响的队列。",
+   "ret": "bool",
+   "helper": "读 MORI_SDMA_ALIGN_DEVICE_DOORBELL 一次并缓存。打开后，旧驱动上奇数引擎 kernel 敲不响的队列被暂扣到链路建齐，最多占住该引擎 4 个槽，所以默认关闭。"
+  },
+  "anvil::rocm_hsa_agent_callback": {
+   "summary": "hsa_iterate_agents 的回调：设备类型匹配时把 agent 收进向量。",
+   "params": {
+    "target_device_type": "要收集的设备类型",
+    "vector": "收集结果的 std::vector<hsa_agent_t>*"
+   },
+   "ret": "hsa_status_t",
+   "helper": "hsa_iterate_agents 的通用回调：读 agent 的设备类型，与目标相同就收进向量。"
+  },
+  "anvil::rocm_hsa_gpu_agent_callback": {
+   "summary": "收集 GPU agent 的回调。",
+   "ret": "hsa_status_t",
+   "helper": "收集 GPU agent。"
+  },
+  "anvil::rocm_hsa_cpu_agent_callback": {
+   "summary": "收集 CPU agent 的回调。",
+   "ret": "hsa_status_t",
+   "helper": "收集 CPU agent。"
+  },
+  "anvil::SetUpKFD": {
+   "summary": "打开 /dev/kfd 并取系统属性；失败即退出。",
+   "helper": "打开 /dev/kfd 并取一次系统属性，失败即退出（CHECK_HSAKMT_SUCCESS）。"
+  },
+  "anvil::CloseKFD": {
+   "summary": "关闭 KFD。",
+   "helper": "关闭 KFD；目前只在析构里调用。"
+  },
+  "anvil::getBusId": {
+   "summary": "HIP 设备的 PCI 地址编码成 KFD 的 location_id（bus << 8 | dev << 3 | func），domain 另行输出。",
+   "params": {
+    "deviceId": "HIP 设备号",
+    "pdomain": "输出：PCI domain"
+   },
+   "ret": "uint32_t：location_id，解析失败为 ~0",
+   "helper": "取 HIP 设备的 PCI 总线号字符串，解析成 domain:bus:dev.func，再编码成 KFD 的 location_id（bus << 8 | dev << 3 | func）。"
+  },
+  "anvil::locIdAndDomainForNode": {
+   "summary": "读 KFD 节点的 location_id 与 domain；节点目录不存在时 valid = false。",
+   "ret": "tuple(location_id, domain, valid)",
+   "helper": "读 KFD 节点的 location_id 与 domain；按字符串读取，避免 hive_id 这类 64 位值让数字提取提前失败。"
+  },
+  "anvil::readKfdProperties": {
+   "summary": "把 properties 流读成“名字 → 值”；读不到（缺文件或 EPERM）为空。",
+   "params": {
+    "in": "properties 文件的输入流"
+   },
+   "ret": "unordered_map<string, uint64_t>",
+   "helper": "把 properties 文件读成“名字 → 值”。文件缺失，或 KFD 以 EPERM 拒绝（设备 cgroup 不给本进程的卡）时为空。"
+  },
+  "anvil::readKfdProperties#2": {
+   "summary": "按路径读 properties 文件。",
+   "params": {
+    "path": "properties 文件路径"
+   },
+   "ret": "unordered_map<string, uint64_t>",
+   "helper": "按路径打开 properties 文件再读。"
+  },
+  "anvil::kfdNodePath": {
+   "summary": "KFD 节点的 sysfs 目录。",
+   "ret": "std::string",
+   "helper": "KFD 节点的 sysfs 目录 /sys/class/kfd/kfd/topology/nodes/N。"
+  },
+  "anvil::kfdNodeProperty": {
+   "summary": "读 KFD 节点的一个属性；没有时为 0。",
+   "params": {
+    "name": "属性名"
+   },
+   "ret": "uint64_t",
+   "helper": "读 KFD 节点的一个属性（gfx_target_version、device_id、num_sdma_engines …），没有时为 0。"
+  },
+  "anvil::kfdGpuId": {
+   "summary": "读 KFD 节点的 gpu_id 文件；CPU 节点为 0。",
+   "ret": "uint64_t",
+   "helper": "读节点的 gpu_id（单独一个文件）；CPU 节点为 0。"
+  },
+  "anvil::KfdLink": {
+   "summary": "一条 KFD 链路：目的节点与推荐引擎掩码。",
+   "helper": "一条 KFD 链路：目的节点（sysfs 号）与 KFD 推荐的 SDMA 引擎掩码。"
+  },
+  "anvil::kfdLinks": {
+   "summary": "按 libhsakmt 的顺序读节点的 io_links 与 p2p_links；读不到的链路跳过。",
+   "ret": "std::vector<KfdLink>",
+   "helper": "按 libhsakmt 的顺序读节点的 io_links 再读 p2p_links；进程打不开的卡会让一些链路读成 EPERM，跳过即可，与 libhsakmt 的行为一致。"
+  },
+  "anvil::hsakmtNodeForKfdNode": {
+   "summary": "KFD 节点号 → libhsakmt 节点号（按 gpu_id 匹配）；找不到就打印错误并退出。",
+   "ret": "uint32_t"
+  },
+  "anvil::createQueue": {
+   "summary": "分配 256 KiB 的环（显存、主机可见、可执行、未缓存）并映射给 GPU，再请 KFD 在 engineId 上建 SDMA 队列；失败则释放环、返回空。",
+   "params": {
+    "queue": "输出：KFD 返回的队列资源（rptr、wptr、门铃地址）"
+   },
+   "ret": "void*：环，失败为空"
+  },
+  "anvil::SdmaQueue::SdmaQueue": {
+   "summary": "建一条队列并生成设备句柄；KFD 拒绝时退出进程。"
+  },
+  "anvil::SdmaQueue::tryCreate": {
+   "summary": "同构造函数，但 KFD 拒绝时返回空并带回状态。",
+   "ret": "std::unique_ptr<SdmaQueue>",
+   "helper": "建队列但不退出：KFD 拒绝（例如引擎没有空槽）时返回空并带回状态，createKernelRingableQueue 与队列池靠它试探。"
+  },
+  "anvil::SdmaQueue::initDeviceHandle": {
+   "summary": "分配 cachedWptr / committedWptr（未缓存设备内存）与设备句柄，填好后拷到设备。"
+  },
+  "anvil::SdmaQueue::~SdmaQueue": {
+   "summary": "销毁 KFD 队列，释放设备句柄、两个软件指针和环。",
+   "helper": "析构顺序与创建相反：销毁 KFD 队列，释放设备句柄、W、C，解除映射并释放环。"
+  },
+  "anvil::SdmaQueue::deviceHandle": {
+   "summary": "设备内存里的句柄指针，传给 kernel。",
+   "ret": "SdmaQueueDeviceHandle*",
+   "helper": "返回设备内存里的句柄指针，主机把它传给 kernel。"
+  },
+  "anvil::AnvilLib::~AnvilLib": {
+   "summary": "清空所有通道与队列池，关闭 KFD 与 HSA（单例实际不会析构）。",
+   "helper": "清空通道与队列池（析构各条队列），关闭 KFD 与 HSA。getInstance 故意从不析构单例，所以正常退出时不会走到这里。"
+  },
+  "anvil::AnvilLib::init": {
+   "summary": "只执行一次：hsa_init、枚举 GPU 与 CPU agent、打开 KFD。"
+  },
+  "anvil::AnvilLib::nodeForHipDevice": {
+   "summary": "HIP 设备号 → KFD 节点号；找不到抛异常。",
+   "ret": "uint32_t",
+   "helper": "HIP 设备号 → KFD 节点号（connect 用的号）；找不到抛异常。单进程的示例用它，多进程应在带外交换节点号。"
+  },
+  "anvil::AnvilLib::hsakmtNodeForHipDevice": {
+   "summary": "HIP 设备号 → libhsakmt 节点号（直接建队列的调用方用）。",
+   "ret": "uint32_t",
+   "helper": "HIP 设备号 → libhsakmt 节点号：直接把队列钉在某个引擎上的调用方（如 sdma_odd_engine）用它。"
+  },
+  "anvil::AnvilLib::kfdNodeIdForHipDevice": {
+   "summary": "不初始化 HSA，按 PCI 位置在 sysfs 里找 HIP 设备的 KFD 节点号。",
+   "ret": "int：节点号，找不到为 −1"
+  },
+  "anvil::AnvilLib::connect": {
+   "summary": "为链路 srcNode → dstNode 选引擎并补齐 numChannels 条通道（进程级共享）。",
+   "params": {
+    "numChannels": "需要的通道数"
+   },
+   "ret": "bool：总是 true"
+  },
+  "anvil::AnvilLib::mi308xLinkEngine": {
+   "summary": "MI308X：给链路选承载链路最少的 xGMI 引擎（并列时取推荐的、号小的），记住并粘住。",
+   "params": {
+    "recommended": "KFD 推荐（折叠后）的引擎"
+   },
+   "ret": "uint32_t：引擎号"
+  },
+  "anvil::AnvilLib::mi308xQueueEngine": {
+   "summary": "MI308X：链路再要一个队列时用它的引擎，满 8 个则换最空的 xGMI 引擎；全满抛错。",
+   "ret": "uint32_t：引擎号"
+  },
+  "anvil::AnvilLib::getRecommendedEngineMask": {
+   "summary": "KFD 为 srcNode → dstNode 推荐的引擎掩码；没有这条链路时为 0。",
+   "ret": "uint32_t"
+  },
+  "anvil::AnvilLib::getHostLinkEngineMask": {
+   "summary": "到 CPU 节点那条链路的推荐掩码（通用引擎）；没有则 0。",
+   "ret": "uint32_t",
+   "helper": "到 CPU 节点（simd_count = 0）那条链路的推荐掩码，即通用（PCIe 类）引擎；gfx1250 的自拷贝用它分摊。"
+  },
+  "anvil::AnvilLib::getAnyLinkEngineMask": {
+   "summary": "节点所有链路推荐掩码的并集。",
+   "ret": "uint32_t",
+   "helper": "节点所有链路推荐掩码的并集：没有主机链路的 gfx1250 卡的退路。"
+  },
+  "anvil::AnvilLib::isGfx1250": {
+   "summary": "是否 gfx1250（gfx_target_version 主 12、次 5）。",
+   "ret": "bool",
+   "helper": "gfx_target_version 的主版本 12、次版本 5 即 gfx1250。"
+  },
+  "anvil::AnvilLib::hasShaderDoorbellBlockRouting": {
+   "summary": "节点是否使用 kernel 写门铃按 32 B 块路由的布局（gfx942 / gfx950）。",
+   "ret": "bool",
+   "helper": "读节点的 gfx_target_version 交给 HasShaderDoorbellBlockRouting：gfx942 / gfx950 返回 true。"
+  },
+  "anvil::AnvilLib::createKernelRingableQueue": {
+   "summary": "在引擎上要一个 kernel 敲得响的队列，按结果打一次日志。",
+   "params": {
+    "hsakmtNode": "libhsakmt 的节点号"
+   },
+   "ret": "std::unique_ptr<SdmaQueue>：好队列或空"
+  },
+  "anvil::AnvilLib::isMi308x": {
+   "summary": "是否 MI308X（PCI device_id 0x74A2）。",
+   "ret": "bool",
+   "helper": "MI300X 与 MI308X 都是 gfx942，只能按 PCI device_id（0x74A2）区分。"
+  },
+  "anvil::AnvilLib::getSdmaQueue": {
+   "summary": "取链路 (srcNode, dstNode) 的第 idx 条通道；没有则空。",
+   "ret": "SdmaQueue*",
+   "helper": "取链路 (srcNode, dstNode) 的第 idx 条通道；connect 没建到这么多时返回空。"
+  },
+  "anvil::AnvilLib::ensureQueuePool": {
+   "summary": "gfx1250：把卡的队列池扩到 count 条，从最高号引擎往下轮转、每引擎留一个空槽，跳过 KFD 拒绝的引擎。",
+   "params": {
+    "count": "池里要有的队列数"
+   },
+   "ret": "int：池的大小",
+   "helper": "gfx1250 的队列池：所有对端共用，从最高号引擎往下轮转，每个引擎留一个空槽给别人，KFD 拒绝过的引擎从此跳过；池不够大时对端共享队列。"
+  },
+  "anvil::AnvilLib::getPoolQueue": {
+   "summary": "取池里第 idx 条队列；越界为空。",
+   "ret": "SdmaQueue*",
+   "helper": "取池里第 idx 条队列，越界为空。"
+  },
+  "anvil::AnvilLib::getInstance": {
+   "summary": "单例：首次调用时 new 一个，故意不析构。",
+   "ret": "AnvilLib&",
+   "helper": "单例：首次调用时 new，从不释放——避免进程退出时 ~AnvilLib 与 HSA 的关闭顺序互相卡住。首次调用并非线程安全。"
+  },
+  "anvil::AnvilLib::getOamId": {
+   "summary": "读节点的 xgmi_physical_id（PCI sysfs）：卡在 hive 里的 OAM 槽位号。",
+   "ret": "int"
+  },
+  "anvil::AnvilLib::getSdmaEngineId": {
+   "summary": "静态 OAM 表查链路的引擎：2·T[src][dst]，只用偶数引擎。",
+   "ret": "int：引擎号"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 57,
+   "needle": "IsEnvVarEnabled(\"MORI_SDMA_ALIGN_DEVICE_DOORBELL\")",
+   "title": "只读一次",
+   "body": "默认关闭：暂扣会占用奇数引擎最多 4 个槽。"
+  },
+  {
+   "line": 78,
+   "needle": "const HSAKMT_STATUS _st = (call);",
+   "title": "只求值一次",
+   "body": "旧版在报错消息里又调用一遍，造成泄漏、重复释放、多建队列。"
+  },
+  {
+   "line": 88,
+   "needle": "constexpr std::array<uint32_t, 3> kMi308xXgmiEngines = {2u, 4u, 6u};",
+   "title": "MI308X 的 xGMI 引擎",
+   "body": "0 留给主机拷贝与自拷贝。"
+  },
+  {
+   "line": 148,
+   "needle": "return ((bus & 0xFF) << 8) | ((dev & 0x1F) << 3) | (func & 0x7);",
+   "title": "location_id",
+   "body": "KFD 的编码：bus << 8 | dev << 3 | func。"
+  },
+  {
+   "line": 220,
+   "needle": "props[\"recommended_sdma_engine_id_mask\"]",
+   "title": "推荐掩码",
+   "body": "裸机 8 卡 hive 上每链路一个引擎，否则全部 xGMI 引擎。"
+  },
+  {
+   "line": 235,
+   "needle": "props.KFDGpuID == gpuId",
+   "title": "按 gpu_id 匹配",
+   "body": "容器里 libhsakmt 的节点号与 sysfs 号不同。"
+  },
+  {
+   "line": 251,
+   "needle": "memFlags.ui32.NonPaged = 1;",
+   "title": "显存",
+   "body": "GPU 节点 + NonPaged：libhsakmt 走 fmm_allocate_device。"
+  },
+  {
+   "line": 256,
+   "needle": "memFlags.ui32.Uncached = 1;",
+   "title": "未缓存",
+   "body": "kernel 写的包直达显存，引擎读到的就是最新值。"
+  },
+  {
+   "line": 265,
+   "needle": "hsaKmtCreateQueueExt(hsakmtNodeId, HSA_QUEUE_SDMA_BY_ENG_ID",
+   "title": "按引擎建队列",
+   "body": "100% 份额、最高优先级；KFD 写 MQD、分配门铃。"
+  },
+  {
+   "line": 303,
+   "needle": "hipExtMallocWithFlags((void**)&cachedWptr_",
+   "title": "W、C 未缓存",
+   "body": "多 wave 的原子读写直达显存。"
+  },
+  {
+   "line": 307,
+   "needle": "uint64_t cachedWptr = (uint64_t)*(queue_.Queue_write_ptr_aql);",
+   "title": "同一起点",
+   "body": "四个指针从当前 wptr（新队列为 0）出发。"
+  },
+  {
+   "line": 424,
+   "needle": "if (engines.empty()) engines.push_back(0);",
+   "title": "自拷贝",
+   "body": "CDNA3 的自拷贝固定在引擎 0。"
+  },
+  {
+   "line": 438,
+   "needle": "if (engines.size() == 14) {",
+   "title": "14 个引擎",
+   "body": "SPX 下 MI300X 的全部 xGMI 引擎：KFD 没给每链路一个。"
+  },
+  {
+   "line": 441,
+   "needle": "if (mask & (1u << e)) {",
+   "title": "须在掩码里",
+   "body": "OAM 表给的引擎不在 KFD 掩码里就不用。"
+  },
+  {
+   "line": 478,
+   "needle": "uint32_t backing = e & ~1u;",
+   "title": "折到偶数",
+   "body": "奇数号背后的实体引擎。"
+  },
+  {
+   "line": 494,
+   "needle": "engines.push_back(engines[0] ^ 1u);",
+   "title": "奇数兄弟",
+   "body": "通道在偶 / 奇两个引擎间轮流。"
+  },
+  {
+   "line": 506,
+   "needle": "if (static_cast<int>(channels.size()) < numChannels) {",
+   "title": "只补差额",
+   "body": "已有通道不重建。"
+  },
+  {
+   "line": 515,
+   "needle": "SdmaQueueVector parked;",
+   "title": "暂扣区",
+   "body": "离开作用域时释放：链路的通道已建齐。"
+  },
+  {
+   "line": 518,
+   "needle": "balance ? mi308xQueueEngine(srcNode, dstNode) : engines[c % numEngines];",
+   "title": "轮流",
+   "body": "通道 c 落在第 c mod |𝓔| 个引擎上。"
+  },
+  {
+   "line": 526,
+   "needle": "queue = std::make_unique<SdmaQueue>(hsakmtNode, engineId & ~1u);",
+   "title": "退回偶数引擎",
+   "body": "偶数引擎的门铃 kernel 总能敲响。"
+  },
+  {
+   "line": 555,
+   "needle": "if (rank(e) < rank(best)) best = e;",
+   "title": "字典序",
+   "body": "承载链路少者优先，其次推荐的，其次号小的。"
+  },
+  {
+   "line": 568,
+   "needle": "if (use.queues[e] >= kMi308xQueuesPerEngine) {",
+   "title": "满 8 个",
+   "body": "引擎的槽用完才换引擎。"
+  },
+  {
+   "line": 595,
+   "needle": "if (to.empty() || to[\"simd_count\"] != 0) continue;",
+   "title": "找主机链路",
+   "body": "simd_count = 0 的节点是 CPU。"
+  },
+  {
+   "line": 679,
+   "needle": "kfdNodeProperty(node, \"device_id\") == 0x74A2",
+   "title": "MI308X",
+   "body": "与 MI300X 同为 gfx942，只能按 PCI device id 区分。"
+  },
+  {
+   "line": 703,
+   "needle": "const int perEngine = slots > 1 ? slots - 1 : 1;",
+   "title": "留一个空槽",
+   "body": "给 ROCr 的 blit 队列等其他用户。"
+  },
+  {
+   "line": 755,
+   "needle": "static AnvilLib* instance;",
+   "title": "故意泄漏",
+   "body": "不析构，避开进程退出时 HSA 的关闭顺序；首次调用非线程安全。"
+  },
+  {
+   "line": 794,
+   "needle": "return mi300xOamMap[srcOamId][dstOamId] * 2;",
+   "title": "偶数引擎",
+   "body": "引擎号 2·T。"
+  },
+  {
+   "line": 797,
+   "needle": "AnvilLib& anvil = anvil.getInstance();",
+   "title": "全局引用",
+   "body": "经尚未绑定的引用调静态成员：可用，写成 AnvilLib::getInstance() 更清楚。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    71,
+    84
+   ],
+   "title": "CHECK_HSAKMT_SUCCESS 为何只求值一次",
+   "html": "<p>旧版宏在条件里和报错消息里各调用一次 <code>call</code>：失败时 KFD 调用被执行两遍——分配泄漏、释放两次、多建一个队列，打印的还是重试的返回码。现在先存进 _st。</p>"
+  },
+  {
+   "lines": [
+    249,
+    266
+   ],
+   "title": "环的内存属性与建队列",
+   "html": "<p>NonPaged 让 libhsakmt 在显存里分配，HostAccess 让 CPU 经大 BAR 也能访问，ExecuteAccess 允许引擎从中取命令，Uncached 让 kernel 的写直达显存。随后按引擎号建 SDMA 队列。</p>"
+  },
+  {
+   "lines": [
+    307,
+    323
+   ],
+   "title": "设备句柄的内容",
+   "html": "<p>W 与 C 的初值取当前 wptr，rptr 缓存取当前 rptr；环、rptr、wptr、门铃四个地址来自 KFD 的队列资源。整份拷到设备内存，kernel 再读进寄存器。</p>"
+  },
+  {
+   "lines": [
+    408,
+    462
+   ],
+   "title": "从 KFD 掩码到候选引擎",
+   "html": "<p>自拷贝：CDNA3 固定引擎 0（gfx1250 摊到主机链路的引擎）。对端：取 KFD 推荐掩码；恰为 14 个引擎（KFD 没给每链路一个）时改查静态 OAM 表，表里的引擎须在掩码里；掩码读不到时直接用 OAM 表。</p>"
+  },
+  {
+   "lines": [
+    464,
+    485
+   ],
+   "title": "MI308X：折到偶数引擎并去重",
+   "html": "<p>奇数号是熔断的引擎，建队列并敲门铃会挂住；把每个号折到 e &amp; ~1，按出现顺序去重，免得同一引擎的队列预算被算两遍。</p>"
+  },
+  {
+   "lines": [
+    497,
+    533
+   ],
+   "title": "只补差额，暂扣的队列最后释放",
+   "html": "<p>通道按 (s, d) 进程级共享，只建缺的那几条；第 c 条落在 c mod |𝓔| 号引擎（MI308X 走均衡）。在块路由的架构上用 createKernelRingableQueue，拿不到就退回偶数引擎。暂扣的队列在 parked 离开作用域时释放。</p>"
+  },
+  {
+   "lines": [
+    634,
+    672
+   ],
+   "title": "四种结果各打一次日志",
+   "html": "<p>拿到：报告为此暂扣了几个；无槽：引擎满了；布局不认识：报告门铃偏移，只用偶数引擎；被拒：驱动没有 ee1379e6d7da，可设 MORI_SDMA_ALIGN_DEVICE_DOORBELL=1。后两种用静态标志只提示一次。</p>"
+  },
+  {
+   "lines": [
+    699,
+    726
+   ],
+   "title": "队列池的轮转（gfx1250）",
+   "html": "<p>引擎数 = 通用 + xGMI，每引擎最多放“槽数 − 1”个；从最高号引擎往下轮转，KFD 拒绝过的引擎记进 full 跳过，直到池够大或所有引擎都满。</p>"
+  }
+ ]
+}

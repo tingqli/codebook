@@ -1,0 +1,7 @@
+<p>构造前的准入检查（构造函数不满足即抛 <code>ValueError</code>）：</p>
+<ul>
+<li>运行时是 gfx942，且 CU 数在 <a class="line-jump" data-jump="mega_moe.py::39">_XCDS</a> 里：304（8 XCD）或 80（MI308X，4 XCD）——grid 和 8 条 per-XCD 任务队列都按它定；</li>
+<li>EP 4 或 8（<a class="line-jump" data-jump="protocol.py::7">EP_SIZES</a>：rank 是 peer 表的 lane 掩码，源 id 里给 rank 留 3 bit）；<code>experts</code> 能被 <code>world_size</code> 整除；只支持 a8w4 + silu；</li>
+<li>层形状在 <a class="line-jump" data-jump="protocol.py::10">LAYERS</a> 中：DeepSeek-V4-Flash / MiMo-V2.6-Flash（H 4096, I 2048, 256 expert, top-6/8）、DeepSeek-V4.1-Flash（H 5120, I 2304, 384 expert, top-6），允许最多一半的冗余 expert；</li>
+<li>一个 rank 的 w1 小于 2 GiB：内核用 i32 字节偏移寻址 W（<a class="line-jump" data-jump="protocol.py::22">BUFFER_BYTES_MAX</a>）。</li>
+</ul>

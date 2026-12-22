@@ -1,0 +1,1 @@
+<p>fuse_quant_out（batched mxfp8_32）：输出直接量化成 MXFP8。每个线程读 32 个连续列 → amax → E8M0（RoundUp）→ 4 次 <code>v_cvt_scalef32_pk8_fp8_f32</code> 写 e4m3，另写一行 E8M0。下游 GEMM 读的 (x, x_scale) 一次产出，省掉一个独立的量化 kernel。</p>

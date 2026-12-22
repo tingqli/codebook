@@ -1,0 +1,13 @@
+<pre class="algo" title="\code{produce}：按发送表 P2P 写路由">\Input{Producer 任务 $\v{mk.p}$；plan 排好的发送表 $\v{ep.SR}$、$\v{ep.SI}$，共 $n_r$ 条路由}
+\State lane $r &lt;$ world：$\v{mk.peer}_r \gets$ rank $r$ 的 5 个缓冲基址 \Comment{用时以 readlane 取出目标 rank 的那份}
+\State $\v{mk.span} \gets 8$；small_chunks：$\min(8, \max(1, \lceil n_r / 128 \rceil))$ \Comment{路由很少时每个 wave 少发几条，让 16 × 8 个 wave 都参与}
+\State $\v{mk.cl} \gets 0$；barrier；$\v{mk.chi} \gets \v{mk.p} + 16 \cdot \mathrm{atomicAdd}(\v{mk.cl}, 1)$ \Comment{本 WG 负责第 $\v{mk.p}, \v{mk.p} + 16, \dots$ 个 chunk，各 wave 轮流领}
+\While{$\v{mk.chi} &lt; \lceil n_r / \v{mk.span} \rceil$}
+\ForPar{lane $j &lt; \v{mk.span}$} $\mathrm{rt}\lane{j}, \v{ep.info}\lane{j} \gets \v{ep.SR}[i], \v{ep.SI}[i]$，$i = \v{mk.span} \v{mk.chi} + j$ \Comment{$\v{ep.info}\lane{j} &lt; 0$：不发}
+\State $c \gets \mathrm{atomicAdd}(\v{mk.cl}, 1)$ \Comment{先领下一个 chunk}
+\For{$j &lt; \v{mk.span}$} $\v{mk.d}_j \gets$ token $\lfloor \mathrm{rt}\lane{j} / k \rfloor$ 的 $\v{ep.x8}$ 行与 $\v{ep.xs}$，$\v{wts}[\mathrm{rt}\lane{j}]$ \Comment{readlane 取 lane $j$ 的路由；先发出全部 load：store 可能与后面的 load 别名，LLVM 不敢重排}
+\For{$j &lt; \v{mk.span}$，$\v{ep.info}\lane{j} \ge 0$} $\v{mk.d}_j$ 与 down_id 写穿到 rank $d_j$ 的第 $\mathrm{row}_j$ 行 \Comment{$d_j, \mathrm{row}_j$ 拆自 $\v{ep.info}\lane{j}$；P2P_AUX = sc0 | nt | sc1}
+\State wait vmcnt $= 0$ \Comment{先落地，再通知}
+\ForPar{lane $j$，$\v{ep.info}\lane{j} \ge 0$} $\v{ep.arr}^{(d\lane{j})}[\lfloor \mathrm{row}\lane{j} / 128 \rfloor] \mathrel{+}= 1$ \Comment{lane $j$ 自己从 $\v{ep.info}\lane{j}$ 拆出目标卡与行}
+\State $\v{mk.chi} \gets \v{mk.p} + 16c$
+\EndWhile</pre>

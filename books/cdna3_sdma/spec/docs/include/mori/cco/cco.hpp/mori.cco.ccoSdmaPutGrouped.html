@@ -1,0 +1,15 @@
+<pre class="algo" title="\Call{Grouped}{}：同队列的 lane 一组一次">\State $\v{Rm} \gets \Call{Ballot}{\textbf{true}}$
+\While{$\v{Rm} \ne \emptyset$} \Comment{循环条件全 wave 一致}
+\State $\v{l0} \gets \min \v{Rm}$；$k \gets \Call{Bcast}{\v{kq}, \v{l0}}$
+\State $\v{Gm} \gets \Call{Ballot}{\ell \in \v{Rm} \wedge \v{kq}\lane{\ell} = k}$
+\If{本 lane $\in \v{Gm}$}
+\State $c \gets |\v{Gm}|$；$\v{gi} \gets \Call{Below}{\v{Gm}}$
+\If{$\v{gi} = 0$} \State $\v{gb} \gets \Call{ReserveSlot}{\v{U}(c + \v{ks})}$
+\State $\v{gb} \gets \Call{Bcast}{\v{gb}, \v{l0}}$
+\State \Call{WriteCopy}{$\v{Q}, \v{gb} + \v{gi}\,\v{U}, \v{X}, \v{Y}, \v{Lp}$}
+\If{$\v{gi} = c - 1$} \State \Call{WriteSignals}{$\v{Q}, \v{gb} + c\,\v{U}$}
+\State \Call{PublishC}{}；wave_barrier \Comment{每个 lane 自己的存储}
+\If{$\v{gi} = 0$} \State \Call{SubmitC}{$\v{gb}, \v{gb} + \v{U}(c + \v{ks})$}
+\EndIf
+\State $\v{Rm} \gets \v{Rm} \setminus \v{Gm}$
+\EndWhile</pre><p><b>为什么必须分组</b>：如果同一 wave 里两个 lane 打同一条队列、各自 submitPacket，后预留的 lane 要等前一个把 C 推过去，而前一个 lane 的发布语句要等整个 wave 走出自旋循环才执行（没有独立线程调度，分叉的自旋是锁步的）——互等，死锁。同样的结构也在第 2 章 anvil 的 <a class="line-jump" data-jump="include/mori/core/transport/sdma/device_primitives.hpp::mori::core::SdmaPutThread">SdmaPutThread</a> 里：一个 wave 的几个 lane 同时打同一条队列就会卡住。分组后每条队列在一个 wave 里只有一次预留、一次发布。</p><p><b>为什么一次一组</b>：组按最低 lane 依次处理，每组敲完门铃才轮到下一组，所以 wave 手里从不同时握着两个未发布的预留；否则两个 wave 交错预留两条队列，就会各等对方。</p><p>细节：探测 lane 用 <code>ctz(R)</code> 显式命名，广播用 ds_bpermute（<a class="line-jump" data-jump="include/mori/cco/cco.hpp::mori::cco::impl::waveBcastLane32">waveBcastLane32</a>），不读 exec——读 exec 的 readfirstlane 可能被提出循环，导致一直卡在同一个键上。信号只由组里最后一个 lane 写在整组拷贝之后：队列按序执行，这一个信号就代表整组都到了。</p>

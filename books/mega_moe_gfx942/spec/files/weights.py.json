@@ -1,0 +1,58 @@
+{
+ "mod_doc": "将 aiter 的 a16w4 preshuffle 权重（`w1 [E, 2I, H/2]` 且 `gate_up=False`，`w2 [E, H, I/2]`，每 1×32 K 组一个 e8m0 scale）离线一次性转换为内核的 fd2 格式：每 dword 存 `k0..k7` 排列为 `k_j | (k_{j+4} << 4)` 并将 `-0` 清为 `+0`；scale 转为 `min(channel_max_code - group_code, 11) * 8`，末尾附加每通道最大指数 `tail_exp`。低于通道最大 scale 超过 `2^11` 倍的组会解码为 0，因此要求其必须全零；同时拒绝 NaN scale。",
+ "func_docs": {
+  "_fast_decode": {
+   "summary": "将 preshuffled 权重字节重排为 fd2 nibble 顺序：`byte j = k_j | (k_{j+4} << 4)`，并将 `-0 (0x8)` 清洗为 `+0`。",
+   "ret": ""
+  },
+  "_predelta": {
+   "summary": "把每个 32-K group 的 E8M0 scale 折叠成相对通道最大指数的 δ×8（1 字节，δ 上限 11）。通道级公共因子 2^(max−127−5) 留给 epilogue。δ>11 且 FP4 幅值非零的 group 会离线报错，不会静默丢精度。",
+   "params": {
+    "scale_u8": [
+     "Tensor[uint8]",
+     "原始 e8m0 scale 字节视图"
+    ]
+   },
+   "ret": "每 group 的 δ×8 字节（相对指数）"
+  },
+  "prepare_weights": {
+   "summary": "将单层所有本地 expert 的标准 preshuffle 权重转换为 fd2 格式（详见模块说明）。",
+   "ret": ""
+  },
+  "tail_exp": {
+   "summary": "切出拼接在 fd2 `scale` 末尾的 `int32 [E, N]` 每通道最大指数视图。",
+   "params": {
+    "w": [
+     "Tensor",
+     "fd2 W [E, N, K/2]"
+    ],
+    "scale": [
+     "Tensor",
+     "fd2 scale（尾部是 int32 指数）"
+    ]
+   },
+   "ret": "",
+   "helper": "从 fd2 scale 张量尾部切出 <code>int32 [E, N]</code> 每通道最大指数。"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 14,
+   "needle": "def _fast_decode(",
+   "title": "fd2 Nibble 重排（离线一次）",
+   "body": "把 preshuffle 的 8 个 FP4 nibble <code>[k1|k0, k3|k2, k5|k4, k7|k6]</code> 重排为 <code>[k4|k0, k5|k1, k6|k2, k7|k3]</code>，同时将 <code>-0 (0x8)</code> 清成 <code>+0 (0x0)</code>。这样解码时 <code>k4..k7</code> 的符号位已在 bit 7，且绝对不会造出 FP8-FNUZ 的 NaN (<code>0x80</code>)。"
+  },
+  {
+   "line": 23,
+   "needle": "def _predelta(",
+   "title": "相对指数折叠（predelta）",
+   "body": "算出每个输出通道的最大 e8m0 指数 <code>max_code</code>，把每个 32-K group 的 scale 转成 <code>min(max_code - code, 11) * 8</code>（8 正好是 FP8-FNUZ 指数位步长）。若某 group 差值超过 11 个 binade 且含非零权重，直接报错拒绝，防止静默下溢归零。"
+  },
+  {
+   "line": 49,
+   "needle": "def prepare_weights(",
+   "title": "离线打包输出布局",
+   "body": "把每个通道的 <code>int32 max_code</code> 拼接在 <code>scale</code> 字节数组末尾（<code>tail_exp</code>），保持权重仍是 4 个张量接口，零额外参数传递。"
+  }
+ ]
+}

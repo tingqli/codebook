@@ -1,0 +1,3 @@
+<p>WG b 负责 token <code>b, b+GRID, …</code>（没有 token 时 WG 0 也要等，以便本卡的 <code>cflag</code> 被所有对端看到前不退出）。先等全卡 <code>cflag == epoch</code>，然后每线程负责一行中的
+16 B：对 k = 0..topk-1 依次读 <code>cin[t·topk + k]</code>（system-scope load，越过 L2），无效路由 mask 为 0，按固定的 slot 顺序在 f32 里累加，再转 bf16 写 <code>out[t]</code>。
+求和顺序固定 ⇒ 结果 bitwise 可复现。</p>

@@ -1,0 +1,2 @@
+<p>静态方法：把一层本地 expert 的 aiter a16w4 preshuffle 权重（w1 要 <code>gate_up=False</code>）转成内核的 fd2 形式，每层只做一次，交给构造函数或 <code>bind_weights</code>。
+绑定时 <a class="line-jump" data-jump="mega_moe.py::MegaMoEGfx942._weight_dict">_weight_dict</a> 按 (对象, 地址) 校验并缓存每通道指数 <code>tail_exp</code>（只持弱引用，权重释放后缓存项在下次未命中时清掉）。</p>

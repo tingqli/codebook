@@ -1,0 +1,90 @@
+{
+ "mod_doc": "SDMA 延迟分解 kernel：在预留、写包、发布、传输各段前后打墙钟时间戳。",
+ "func_docs": {
+  "multiQueueSDMATransfer": {
+   "summary": "延迟分解 kernel：每个 wave 的 lane 0 提交若干 COPY 和一个 ATOMIC，可选地在预留、写包、发布、传输各段前后打 wall_clock64 时间戳。",
+   "params": {
+    "dstBuf": "目的缓冲",
+    "timestamp_breakdown": "分段时间戳的输出结构"
+   }
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 64,
+   "needle": "const int signalIdx = 0;",
+   "title": "共用计数",
+   "body": "所有 wave 共用一个计数，期望值由主机按 ATOMIC 总数给出。"
+  },
+  {
+   "line": 68,
+   "needle": "start_clock_count[signalIdx] = wall_clock64();",
+   "title": "墙钟",
+   "body": "恒定频率（MI300 为 100 MHz）；各 wave 写同一格，留下最后一个。"
+  },
+  {
+   "line": 83,
+   "needle": "base = handle.ReserveQueueSpace(sizeof(SDMA_PKT_COPY_LINEAR), slot_offset);",
+   "title": "控制：预留",
+   "body": "CAS 推进 W。"
+  },
+  {
+   "line": 99,
+   "needle": "handle.template placePacket<SDMA_PKT_COPY_LINEAR>(packet, pendingWptr, slot_offset);",
+   "title": "控制：写包",
+   "body": "7 个 dword。"
+  },
+  {
+   "line": 106,
+   "needle": "handle.submitPacket(base, pendingWptr);",
+   "title": "调度：发布",
+   "body": "等前驱、写 wptr、敲门铃。"
+  },
+  {
+   "line": 131,
+   "needle": "auto packet = anvil::CreateAtomicIncPacket(signal);",
+   "title": "结尾 ATOMIC",
+   "body": "它完成说明此前的 COPY 都已完成。"
+  },
+  {
+   "line": 160,
+   "needle": "if (anvil::waitForSignal(signal, expectedSignal))",
+   "title": "只会为真",
+   "body": "超时直接 trap，else 分支走不到。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    71,
+    77
+   ],
+   "title": "全局包号与 wave 号",
+   "html": "<p>按 (轮次, workgroup, wave, 第几个包) 展平成下标，时间戳数组按它存放，主机据此还原每个包的各段耗时。</p>"
+  },
+  {
+   "lines": [
+    78,
+    111
+   ],
+   "title": "每个 COPY 的三段计时",
+   "html": "<p>预留、写包、发布前后各打一次 wall_clock64；只有 lane 0 干活，所以三段都是单线程的真实开销。</p>"
+  },
+  {
+   "lines": [
+    116,
+    157
+   ],
+   "title": "结尾 ATOMIC 的计时",
+   "html": "<p>同样三段作用于结尾的 ATOMIC；发布结束的时刻同时记作 TRANSFER_START。</p>"
+  },
+  {
+   "lines": [
+    159,
+    174
+   ],
+   "title": "等待与结束时间",
+   "html": "<p>等共享计数到达期望值，记 TRANSFER_END 与结束时钟。waitForSignal 超时会直接 trap，所以 else 分支（记 −1）实际走不到。</p>"
+  }
+ ]
+}

@@ -1,0 +1,8 @@
+<p>256 行 a2 × 256 列输出：K-loop 同 GateUp；epilogue 把每行乘路由权重与通道因子，以最近偶数舍入打包成 BF16x2（<a class="line-jump" data-jump="large_m/util.py::pack_bf16x2_rne">pack_bf16x2_rne</a>），
+经 LDS 转置使一个原子覆盖<b>两行 × 128 B 连续字节</b>：</p>
+<ul>
+<li>每个 wave 有自己的 16×32 dword 转置区，行距 34 dword 使写与读都无 bank 冲突；</li>
+<li>行地址：排序 id → (源 rank, token)，从 out 的 peer 表取 64 位基址；8 次原子各覆盖 slice 中的两行（lane 0-31 一行、32-63 另一行），地址用 shuffle 从持有该行的 lane 取；</li>
+<li>原子用内联汇编 <code>global_atomic_pk_add_bf16 … off</code>：行是 8 个 rank 上的 64 位地址，没有 wave-uniform 的 buffer 描述符能覆盖；LLVM 不计入 asm 原子的 vmcnt，
+所以先 <code>vmcnt(0)</code> 退休所有 load，再把 8 个 LDS 读值经一个不透明 asm 拷贝取出（避免 LLVM 把读沉到原子的分支里串行化）。</li>
+</ul>

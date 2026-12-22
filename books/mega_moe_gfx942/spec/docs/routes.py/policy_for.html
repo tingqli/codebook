@@ -1,0 +1,2 @@
+<p>按 <code>(cus, world_size, H, I, experts // world_size, topk)</code> 查 <code>_TUNED</code>；没有完全匹配时取只差每卡 expert 数、且最接近的那一条
+（冗余 expert 让每卡 expert 数变化）；都没有就用设备默认 <code>_DEFAULT[cus]</code>，再没有就是「一律 hybrid」的 <code>RoutePolicy()</code>。</p>

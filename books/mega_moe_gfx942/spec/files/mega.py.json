@@ -1,0 +1,328 @@
+{
+ "mod_doc": "Main 与 Hybrid 路径共用的持久化 Mega Kernel：单次 launch 融合 Dispatch、GEMM1 与 GEMM2（含 Combine）。Workgroup 从 8 条 per-XCD 队列（各占 1/8 的 block）领 ticket：先执行 Producer（按 plan 发送顺序 P2P 写出本卡路由并原子递增目标 `arrived[block]`），再依次执行 `GEMM1(pair u)` 与 `GEMM2(pair u - lag)`。任务只依赖同队列更低 ticket 或永不等待的 Producer，因此无需全卡 co-residency 也不死锁。",
+ "func_docs": {
+  "kernel_params": {
+   "summary": "按 kernarg 顺序拼接内核参数列表：先 `pointers`，后 i32 标量 `SCALARS`。",
+   "params": {
+    "pointers": [
+     "list[str]",
+     "指针参数名（kernarg 顺序）"
+    ]
+   },
+   "ret": ""
+  },
+  "mega_grid": {
+   "summary": "计算覆盖全部任务所需的总 workgroup 数（每队列至多补 1 个空 pair 搭档）。",
+   "ret": "",
+   "helper": "大核的 grid 上限：16 个 Producer + 每 block 的 (GEMM1 + GEMM2) tile 数 ×（block 数 + 每队列一个空搭档）。"
+  },
+  "mega_kernel": {
+   "summary": "构建持久化 Mega Kernel launcher（每 WG 512 线程，约每 CU 1 个 WG）。`shared` 为 LDS 结构体（`ab[0..4]` 供任务间领票与 Producer 使用）；`gate`/`down` 为单 tile GEMM 回调，返回 epilogue 预取的下一 ticket（-1 表示无）；`wide=True` 支持超 2 GiB 缓冲；`tasks=True`（Hybrid）时队列遍历 `sched` 任务列表，`block` 为 `first_block * 2 + is_large`。",
+   "params": {
+    "shared": [
+     "fx.struct",
+     "Workgroup LDS 结构体类"
+    ],
+    "gate": [
+     "Callable",
+     "GEMM1 任务回调"
+    ],
+    "down": [
+     "Callable",
+     "GEMM2 任务回调"
+    ],
+    "gate_tiles": [
+     "int",
+     "每块 GEMM1 tile 数 (I // 128)"
+    ],
+    "down_tiles": [
+     "int",
+     "每块 GEMM2 tile 数 (H // 256)"
+    ],
+    "token_shift": [
+     "int (constexpr)",
+     "down_id 中编码本卡 token 号所需的 bit 数。（ceil(log2(mtpr))）"
+    ],
+    "lag": [
+     "int",
+     "GEMM2 滞后 GEMM1 的 pair 组数 (2)"
+    ],
+    "npes": [
+     "int",
+     "EP 并行卡数 (4 或 8)"
+    ],
+    "setup": [
+     "Callable | None",
+     "内核启动后初始化 task_context 的回调"
+    ],
+    "prefetch": [
+     "bool",
+     "是否在 epilogue 中预取下一个 ticket"
+    ],
+    "small_chunks": [
+     "bool",
+     "小路由数时是否缩小 Producer chunk 大小"
+    ]
+   },
+   "ret": ""
+  },
+  "mega_kernel.mega_kernel": {
+   "summary": "持久化 Mega Kernel 设备端主函数：循环领票（take_ticket）→ 重绑参数（rebind）→ 执行任务（run_task）直至所有队列清空。",
+   "params": {
+    "args": [
+     "**kwargs",
+     "内核参数（按 params 的名字）"
+    ]
+   },
+   "ret": "None"
+  },
+  "mega_kernel.mega_kernel.queue_bounds": {
+   "summary": "单次加载 8 个队列的任务边界：lane `q <= 8` 拿到队列 `q` 的起始任务号（lane 8 为末队列终点）。",
+   "ret": ""
+  },
+  "mega_kernel.mega_kernel.queue_layout": {
+   "summary": "根据 `queue_bounds()` 返回指定队列的 `(起始任务, 步长 1, 任务数)`。",
+   "ret": ""
+  },
+  "mega_kernel.mega_kernel.queue_bounds#2": {
+   "summary": "Main 模式无需加载边界表：队列 block 范围直接由 `valid_rows` 计算。",
+   "ret": ""
+  },
+  "mega_kernel.mega_kernel.queue_layout#2": {
+   "summary": "返回指定队列的 `(起始 block, 步长 1, block 数)`。",
+   "ret": ""
+  },
+  "mega_kernel.mega_kernel.queue_tickets": {
+   "summary": "计算含 tasks_of_queue 个任务的队列所需总 ticket 数（Producer 数 + 按 pair 向上对齐的 GEMM1/2 单元数）。",
+   "params": {
+    "tasks_of_queue": [
+     "fx.Int32",
+     "队列的 block（或 hybrid 任务）数"
+    ]
+   },
+   "ret": "fx.Int32"
+  },
+  "mega_kernel.mega_kernel.queue_tasks": {
+   "summary": "返回第 queue 号队列的总 ticket 数。",
+   "ret": "fx.Int32"
+  },
+  "mega_kernel.mega_kernel.take_ticket": {
+   "summary": "领取当前 WG 的下一个 `(queue, ticket)`（`ticket == -1` 表示全部队列已空；Hybrid 下额外返回该队列的 `first, own`）。若传入上次任务预取的 `prefetched` 则优先消费；否则强制优先派发任意队列未领完的 Producer ticket（防止仅在部分 XCD 运行时 GEMM1 永久等待未启动的 Producer）。",
+   "params": {
+    "after_task": [
+     "bool",
+     "是否为任务结束后再次领票（需先 barrier）"
+    ],
+    "prefetched": [
+     "fx.Int32 | None",
+     "上次任务 epilogue 预取的本队列 ticket"
+    ]
+   },
+   "ret": ""
+  },
+  "mega_kernel.mega_kernel.produce": {
+   "summary": "Producer 任务（工作组 index）：循环从 LDS 领 CHUNK=8 条路由，批量读本地 x/xs/w，写穿远端 MORI 堆，等 vmcnt(0) 后原子递增目标 ARRIVED。",
+   "ret": "None"
+  },
+  "mega_kernel.mega_kernel.produce.peer_rsrc": {
+   "summary": "构造目标 rank 的第 `which` 个远端缓冲描述符；传入 wave-uniform `row` 时基址偏移至该行（每行 H 字节）。",
+   "params": {
+    "which": [
+     "int",
+     "第几个 peer 表：0 recv_a, 1 recv_scale, 2 down_ids, 3 recv_w, 4 ws"
+    ],
+    "num_bytes": [
+     "int | fx.Int32",
+     "描述符长度（0：丢弃所有 store）"
+    ]
+   },
+   "ret": ""
+  },
+  "mega_kernel.mega_kernel.produce.lane_value": {
+   "summary": "通过 v_readlane 读取当前 wave 第 j 个 lane 的标量值（用于展开 CHUNK 内各路由）。",
+   "params": {
+    "values": [
+     "fx.Int32",
+     "每 lane 一个值"
+    ],
+    "j": [
+     "int",
+     "lane 号"
+    ]
+   },
+   "ret": "fx.Int32"
+  },
+  "mega_kernel.mega_kernel.produce.token_slot": {
+   "summary": "将路由编号 `route = token * topk + slot` 拆解为 `(token, slot)`。",
+   "ret": ""
+  },
+  "mega_kernel.mega_kernel.produce.expert_rank": {
+   "summary": "计算全局 expert 编号所属的目标 rank（无效 id 返回垃圾值）。",
+   "ret": ""
+  },
+  "mega_kernel.mega_kernel.produce.claim": {
+   "summary": "Producer wave 内 lane 0 原子递增 LDS word 2，领取下一个待发送 chunk 序号。",
+   "ret": "fx.Int32"
+  },
+  "mega_kernel.mega_kernel.prefetch_hook": {
+   "summary": "构造 epilogue 预取钩子（此时任务已无任何等待）→ `(hook, holder)`，由 wave 0 提前抢本 XCD 队列下一个 ticket。未开启 `prefetch` 时不领票（存 -1），防止 `take_ticket` 丢票。",
+   "ret": ""
+  },
+  "mega_kernel.mega_kernel.prefetch_hook.hook": {
+   "summary": "实际执行 epilogue ticket 预取的闭包：wave 0 对本 XCD 队列原子加 1 并将结果写入 holder。",
+   "ret": "None"
+  },
+  "mega_kernel.mega_kernel.run_task": {
+   "summary": "执行单个 ticket 对应的任务（Producer / GEMM1 / GEMM2）→ 返回执行期间预取的下一 ticket（-1 表示无）。",
+   "params": {
+    "ticket": [
+     "fx.Int32",
+     "从队列领到的任务票号"
+    ],
+    "spread": [
+     "tuple | None",
+     "Hybrid 队列的 (first_task, num_tasks)"
+    ]
+   },
+   "ret": ""
+  },
+  "mega_kernel.mega_kernel.rebind": {
+   "summary": "通过 LLVM 看不透的值重读 kernarg 与线程 id：若直接用普通参数，LLVM 会把所有任务分支的地址计算 hoist 出大循环（`large_M` VGPR spill 2→26，SGPR spill 56→252）。",
+   "ret": ""
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 41,
+   "needle": "P2P_AUX = 19",
+   "title": "P2P 写穿缓存策略（sc0|nt|sc1 = 19）",
+   "body": "写远端 MORI 堆时强制写穿到内存，因此紧跟其后的 <code>s_waitcnt vmcnt(0)</code> 就能确保数据全局可见，然后再发 <code>arrived</code> 原子信号。"
+  },
+  {
+   "line": 135,
+   "needle": "def queue_bounds(",
+   "title": "Hybrid vs Main 队列边界读取",
+   "body": "Hybrid 模式下从 <code>sched[SCHED_QEND]</code> 一次向量加载 8 个队列的任务起止；Main 模式下直接根据 <code>valid_rows</code> 均匀切分 8 个队列。"
+  },
+  {
+   "line": 175,
+   "needle": "def take_ticket(",
+   "title": "8-XCD 持久化领票 + 无死锁优先策略",
+   "body": "① 优先消费 <code>prefetch_hook</code> 预取的本 XCD ticket；② 否则用普通 <code>agent</code> load 扫描 8 队列得到 <code>prod_mask</code> 与 <code>open_mask</code>（避免空队列原子风暴）；③ 只要还有未领完的 Producer，强制优先领 Producer（保证无需全卡 co-residency 也不死锁）。"
+  },
+  {
+   "line": 250,
+   "needle": "def produce(",
+   "title": "Producer：批量 Load → P2P 写穿 → vmcnt(0) → 原子信号",
+   "body": "每个 Producer wave 从 LDS 领 <code>CHUNK=8</code> 条路由：先发完本 chunk 全部本地 load（避免 LLVM 别名分析插入多余等待），再发全部远端 P2P store，等 <code>vmcnt(0)</code> 确认落盘后对目标 <code>ws.ARRIVED[block]</code> 做 <code>atomic_add(1, 'one-as')</code>。"
+  },
+  {
+   "line": 416,
+   "needle": "def prefetch_hook(",
+   "title": "Epilogue 预取下一个 Ticket",
+   "body": "在 GEMM 的 K-loop 结束、不再有任何等待后，wave 0 提前对本 XCD 队列发 <code>lane0_add(..., 1)</code>，把全局原子延迟完全隐藏在 epilogue 写回之中。"
+  },
+  {
+   "line": 435,
+   "needle": "def run_task(",
+   "title": "Pair 交错 + LAG=2 流水线映射",
+   "body": "把队列内的 block 两两成组（<code>pair=2</code>），同组两块交替跑同一 W tile 提升 L2 命中；并按 <code>Head(前 LAG 组 G1) → Mid(G1(u) + G2(u-LAG)) → Tail(最后 LAG 组 G2)</code> 排布，让 GEMM2 的 Combine 紧跟 GEMM1 流水执行。"
+  },
+  {
+   "line": 516,
+   "needle": "def rebind(",
+   "title": "对抗 LLVM 的寄存器救星",
+   "body": "每轮任务循环开头通过不可见的内联汇编重读 kernarg 和 <code>tid</code>，阻止 LLVM 把所有任务分支的地址计算 hoist 出大循环（否则 VGPR/SGPR spill 会暴涨数倍）。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    198,
+    204
+   ],
+   "title": "上一任务预取的票：直接用",
+   "html": "<p>prefetch_hook 在上一个任务的 epilogue 里已经对本 XCD 队列原子加过了：只要票号还在本队列的范围内就直接用，这一轮不再访问全局计数。越界（本队列已空）则丢弃，走下面的扫描。</p>"
+  },
+  {
+   "lines": [
+    205,
+    231
+   ],
+   "title": "扫描 8 条队列：Producer 优先，空了就退",
+   "html": "<p>普通 load（agent scope，非原子）读 8 个票号，得到 <code>open_mask</code>（还有票）与 <code>prod_mask</code>（还有 Producer 票）。有 Producer 没领完就只在 <code>prod_mask</code>\n里挑：保证 Producer 一定先被领走，GEMM1 才不会永远等。从本 XCD 的队列开始轮询，<code>lane0_add</code> 原子领票，领到越界票就试下一条；所有队列都空时 mask 为 0，\n一次原子都不发就退出。</p>"
+  },
+  {
+   "lines": [
+    232,
+    248
+   ],
+   "title": "wave 0 的决定经 LDS 广播",
+   "html": "<p>只有 wave 0 做了上面的决定；它把 (queue, ticket[, first, own]) 写进 LDS <code>ab[0..4]</code>，<code>lgkmcnt(0)</code> + barrier 后所有 wave 读回并 readfirstlane 成标量，\n再一个 barrier 防止下一次写覆盖还没读的值。分支都是 wave-uniform 的，否则 LLVM 可能移动 barrier。</p>"
+  },
+  {
+   "lines": [
+    259,
+    269
+   ],
+   "title": "peer 表进寄存器：lane r 持有 rank r",
+   "html": "<p>5 张 peer 表（recv_a、recv_scale、down_ids、recv_w、ws）每张 <code>NPES × 8</code> 字节，lane r 读 rank r 的 lo / hi 两个半字。之后要某个 rank 的地址时，用\n<code>_readlane(half, rank)</code> 取成 SGPR 拼出 64 位基址（<code>peer_rsrc</code>），ARRIVED 地址则用 <code>shuffle_idx</code> 让每个 lane 取各自目标 rank 的基址。</p>"
+  },
+  {
+   "lines": [
+    296,
+    321
+   ],
+   "title": "chunk：多大、谁来发",
+   "html": "<p>发送表按对端需要的先后排好，Producer <code>index</code> 负责第 <code>index, index+16, …</code> 个 chunk；WG 内各 wave 用 LDS 计数 <code>ab[2]</code> 领下一个（每个 wave 一次领一个）。\n路由很少时（<code>small_chunks</code>）把 chunk 缩到 <code>⌈routes / 128 wave⌉</code> 条，让所有 Producer wave 都有活干。注释里的两条实测：全局计数器一样快；把一个 chunk 的 store\n留到下一个 chunk 的 load 下面退休反而更慢（首批 GEMM1 遇到更多访存和功耗争抢）。</p>"
+  },
+  {
+   "lines": [
+    322,
+    363
+   ],
+   "title": "先发出整个 chunk 的 load",
+   "html": "<p>lane j 读第 j 条路由的 <code>route</code> 与 <code>info</code>（info &lt; 0：不发）。然后对 chunk 内的 8 条路由依次：<code>_readlane</code> 取成标量，拆出 (token, slot)，\n发出 x 行（每 lane 16 B × H/1024 段）、scale（前 <code>scale_lanes</code> 个 lane 各 16 B，或 per_token 时 4 B）和路由权重的读取。<b>所有 load 在任何 store 之前</b>：\nstore 可能与后面的 load 别名，LLVM 不会把 load 提到 store 前面。不发的路由读 <code>OOB_OFFSET</code>（越界读 0）。</p>"
+  },
+  {
+   "lines": [
+    364,
+    401
+   ],
+   "title": "写穿到目标卡的第 row 行",
+   "html": "<p>info 的低 <code>row_bits</code> 位是目标行，高位是全局 expert（→ 目标 rank）。目标行写：x 段（每 lane 16 B）、scale、<code>down_id = (me &lt;&lt; token_shift | token) | slot &lt;&lt; 24</code>、\n路由权重，全部 <code>aux = P2P_AUX</code>（sc0|nt|sc1，写穿）。<code>wide</code> 时行可能超过 i32 偏移：改为每条路由一个从该行起的描述符，不发的路由用长度 0 的描述符丢弃 store。</p>"
+  },
+  {
+   "lines": [
+    402,
+    414
+   ],
+   "title": "落地后再加对端 ARRIVED",
+   "html": "<p><code>vmcnt(0)</code>：本 wave 所有写穿 store 都已完成。然后 lane j 对第 j 条路由的目标 rank 的 <code>ARRIVED[row / 128]</code> 原子加 1（one-as，system scope）。\n对端 GEMM1 看到 <code>ARRIVED[b] ≥ 期望行数</code> 就能读这些行。</p>"
+  },
+  {
+   "lines": [
+    447,
+    477
+   ],
+   "title": "ticket → (block, tile)：Head / Mid / Tail",
+   "html": "<p><code>groups = ⌈own/2⌉</code> 组，每组 <code>gate_tasks = 2·gate_tiles</code> 个 GEMM1 单元、<code>down_tasks = 2·down_tiles</code> 个 GEMM2 单元，<code>lead = min(groups, LAG)</code>：</p>\n<ul><li>Head（<code>index &lt; gate_tasks·lead</code>）：前 lead 组的 GEMM1，<code>group = index / gate_tasks</code>；</li>\n<li>Mid：每 <code>group_tasks</code> 张票先是第 <code>lead + u</code> 组的 GEMM1，再是第 <code>u</code> 组的 GEMM2（<code>slot ≥ gate_tasks</code>）；</li>\n<li>Tail：最后 lead 组的 GEMM2。</li></ul>\n<p>组内 <code>sub % 2</code> 选两个 block 之一，<code>sub / 2</code> 是 tile：两个 block 的同一 tile 相邻出票。</p>"
+  },
+  {
+   "lines": [
+    489,
+    513
+   ],
+   "title": "取任务并执行",
+   "html": "<p>奇数个 block 时最后一组的搭档为空（<code>local ≥ own</code>），这张票什么也不做。hybrid：从 sched 的任务表读 <code>(e &lt;&lt; 20) | (首 block·2 + is_large)</code>；\nmain：task 就是 block，expert 从 <code>expert_ids</code> 读。GEMM1 / GEMM2 任务返回它在 epilogue 里预取的票。</p>"
+  },
+  {
+   "lines": [
+    527,
+    542
+   ],
+   "title": "持久化主循环",
+   "html": "<p>领票 → <code>rebind</code>（重读参数与 tid）→ <code>run_task</code> → 领下一张票（<code>after_task=True</code>：先 barrier，等上一任务的 LDS 读完；有预取的票就交给它）。\n票为 -1 时退出——所有队列的所有票都已发完。</p>"
+  }
+ ]
+}

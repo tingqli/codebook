@@ -1,0 +1,3 @@
+<p>LDS 里的 bf16 tile <code>[R, 256]</code> → 每行写到它的源卡：源 id 解出 <code>src = (sid&gt;&gt;16)&amp;(NPES−1)</code>、<code>slot = token·topk + k</code>，目标地址
+<code>base[src] + O_CIN + (slot·H + nb·256)·2</code>；wave w 负责行 <code>w, w+8, …</code>，每 lane 写一行中的 <code>VW</code> 个 i32。padding 行用长度为 0 的 buffer 描述符，store 被硬件丢弃。
+写穿（<code>P2P</code>），不是原子加——每条路由有自己的槽。</p>

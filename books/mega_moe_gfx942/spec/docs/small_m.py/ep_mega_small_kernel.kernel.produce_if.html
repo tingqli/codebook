@@ -1,0 +1,7 @@
+<p>只有 <code>bid &lt; P</code> 的 16 个 WG 是 Producer（小 batch 分散到多个 CU 上发：一个 CU 的远端 store 很慢）。<a class="line-jump" data-jump="small_m.py::ep_mega_small_kernel.kernel.produce">produce</a> 发完后：</p>
+<pre class="algo" title="\Call{ProduceIf}{}：前 $\v{sm.P}$ 个 WG 当 Producer">\If{$\v{sm.bid} &lt; \v{sm.P}$}
+\State \Call{Produce}{}
+\State wait vmcnt $= 0$；barrier \Comment{整个 WG 的 P2P store 都已落地}
+\ForPar{wave 0 的 lane $r &lt;$ world} $\v{sm.done}^{(r)}[\mathrm{me}] \mathrel{+}= 64 / \v{sm.P}$ \Comment{one-as 系统 scope；16 个 Producer 加满即 64}
+\EndIf</pre>
+<p>这就是「先落盘，再通知」：<code>done</code> 若先于数据可见，消费方会读到脏行。</p>

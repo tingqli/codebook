@@ -1,0 +1,1328 @@
+{
+ "package": "aiter.ops.flydsl.kernels.mega_moe_gfx942",
+ "ext": {
+  "aiter": {
+   "kind": "module",
+   "src": "aiter@4bd2c36 · aiter/",
+   "uses": 1
+  },
+  "aiter.jit": {
+   "kind": "module",
+   "src": "aiter@4bd2c36 · aiter/jit/",
+   "uses": 1
+  },
+  "aiter.jit.utils": {
+   "kind": "module",
+   "src": "aiter@4bd2c36 · aiter/jit/utils/__init__.py",
+   "uses": 1
+  },
+  "aiter.jit.utils.chip_info": {
+   "kind": "module",
+   "src": "aiter@4bd2c36 · aiter/jit/utils/chip_info.py",
+   "uses": 1
+  },
+  "aiter.jit.utils.chip_info.get_gfx_runtime": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/jit/utils/chip_info.py:L112",
+   "sig": "get_gfx_runtime() -> str",
+   "doc": "Return the live GPU arch, using Torch if Windows hipinfo is unavailable.\n\nUnlike get_gfx(), ignores GPU_ARCHS -- always detects the actual running\nGPU.  Use for runtime dispatch decisions (selecting tuned kernels, picking\ncode paths).  Use get_gfx() for build-time codegen paths (gen_instances,\ncsrc module-level arch selection) where no GPU may be available.\n\nThe exception is an AOT replay process (AITER_AOT_REPLAY=1, started by\naiter.aot.flydsl.common.replay_env): it runs the runtime without a GPU for\nthe one arch GPU_ARCHS names, which stands in for the live GPU there.",
+   "uses": 2
+  },
+  "aiter.ops.flydsl.kernels.act": {
+   "kind": "module",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/act.py",
+   "doc": "Shared device-side gate/up activation helpers for FlyDSL MoE kernels.\n\nElementwise f32-register helpers (exp2/rcp-based sigmoid, sign-restored tanh, and the\ngate*up batch forms) usable by any FlyDSL gemm1 fused gate+up epilog, plus\n:func:`gate_up_act`, which picks between them so kernels carry no ``act`` branch.",
+   "uses": 1
+  },
+  "aiter.ops.flydsl.kernels.act.silu_clamped_mul_batch": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/act.py:L41",
+   "sig": "silu_clamped_mul_batch(gates, ups, neg_clamp_limit)",
+   "code": "def silu_clamped_mul_batch(gates, ups, neg_clamp_limit):\n    clamped = [clamp_gate_up(gate, up, neg_clamp_limit) for gate, up in zip(gates, ups)]\n    return silu_mul_batch([gate for gate, _ in clamped], [up for _, up in clamped])",
+   "doc": "Clamped SiLU with unit sigmoid slope and no offset on the up branch.",
+   "uses": 2
+  },
+  "aiter.ops.flydsl.kernels.act.silu_mul_batch": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/act.py:L36",
+   "sig": "silu_mul_batch(gs, us)",
+   "code": "def silu_mul_batch(gs, us):\n    sig = sigmoid_batch(gs)\n    return [gs[i] * sig[i] * us[i] for i in range(len(gs))]",
+   "uses": 2
+  },
+  "aiter.ops.flydsl.kernels.buffer_ops": {
+   "kind": "module",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/buffer_ops.py",
+   "doc": "AMD buffer load/store operations, vendored into aiter.\n\nflydsl moved these from ``flydsl.expr.buffer_ops`` to its repo-level\n``kernels/common/``, which its wheel does not ship, so aiter keeps an\nequivalent copy here. Only published flydsl APIs are used.\n\nBuffer instructions are an AMD hardware feature (buffer resource descriptor\nplus ROCDL intrinsics) providing out-of-bounds protection and better memory\nthroughput; plain memref load/store is not a substitute.\n\nUpstream: FlyDSL ``kernels/common/buffer_ops.py`` @ ROCm/FlyDSL#880, minus\n``create_llvm_ptr`` (now ``kernels_common.create_llvm_ptr``, built on fx so the\nbackend resolves the address space). Everything kept behaves as upstream.\n\n``buffer_load(is_scalar=True)`` stays here for kernels not yet moved to the\nbuffer-view API; migrated kernels should prefer ``tensor_shim.buf_scalar_load``.\n\nExample:\n    >>> from aiter.ops.flydsl.kernels import buffer_ops\n    >>> from flydsl.expr import arith\n    >>>\n    >>> rsrc = buffer_ops.create_buffer_resource(A)\n    >>> offset = row * arith.index(4096) + col\n    >>> data = buffer_ops.buffer_load(rsrc, offset, vec_width=4)\n    >>> buffer_ops.buffer_store(data, rsrc, offset)",
+   "uses": 1
+  },
+  "aiter.ops.flydsl.kernels.buffer_ops.buffer_load": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/buffer_ops.py:L390",
+   "sig": "buffer_load(rsrc, offset, vec_width=4, dtype=None, mask=None, cache_modifier=0, soffset_bytes=None, is_scalar=False) -> ir.Value",
+   "doc": "AMD buffer load operation.\n\nLoad data from global memory using buffer descriptor and offset.\nUses hardware-level bounds checking and vectorization.\n\nArgs:\n    rsrc: Buffer resource descriptor (!llvm.ptr<8>)\n    offset: Offset in elements (i32 type)\n    vec_width: Vector width (1, 2, or 4)\n    dtype: Element data type (None for f32, or ir.F32Type, etc.)\n    mask: Optional mask for predicated load (i1 type)\n    cache_modifier: Cache control flags (0 for default)\n    soffset_bytes: Optional scalar offset (in BYTES) added by the buffer instruction (soffset).\n                  Use this to fold small constant deltas into the instruction instead of emitting\n                  extra VGPR address arithmetic.\n    is_scalar: Emit a uniform/SGPR scalar load (llvm.amdgcn.s.buffer.load) instead of the\n                  vector buffer load. Use only for wave-uniform addresses to route through the\n                  SMEM cache and land the result directly in SGPRs. Restricted to vec_width 1, 4, 8 or 16;\n                  dtype is forced to i32 (the result is raw i32 dwords). mask and soffset_bytes\n                  are not supported in this mode and raise ValueError if provided. …",
+   "uses": 4
+  },
+  "aiter.ops.flydsl.kernels.buffer_ops.buffer_store": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/buffer_ops.py:L503",
+   "sig": "buffer_store(data, rsrc, offset, mask=None, cache_modifier=0, *, soffset_bytes=None, offset_is_bytes=False)",
+   "doc": "AMD buffer store operation.\n\nStore data to global memory using buffer descriptor and offset.\n\nArgs:\n    data: Data to store (scalar or vector)\n    rsrc: Buffer resource descriptor (!llvm.ptr<8>)\n    offset: Offset in elements (i32 type)\n    mask: Optional mask for predicated store (i1 type)\n    cache_modifier: Cache control flags (0 for default)\n\nExample:\n    >>> buffer_store(data, rsrc, offset)\n    >>>\n    >>> # Store with mask\n    >>> buffer_store(data, rsrc, offset, mask=valid)",
+   "uses": 19
+  },
+  "aiter.ops.flydsl.kernels.buffer_ops.create_buffer_resource_from_addr": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/buffer_ops.py:L312",
+   "sig": "create_buffer_resource_from_addr(addr_i64, *, num_records_bytes=None) -> ir.Value",
+   "doc": "Create AMD buffer resource descriptor from a raw i64 device address.\n\nUseful when working with runtime pointer arrays (e.g. IPC-mapped addresses\nor device-side pointer tables) where no fly.memref is available.\nThe full address is encoded as the buffer base; callers should pass\nbyte offset 0 to buffer_load / buffer_store.\n\nArgs:\n    addr_i64: Raw 64-bit device address (i64 MLIR value).\n    num_records_bytes: Optional buffer size in bytes for hardware OOB checking.\n\nReturns:\n    ROCDL buffer resource descriptor (!llvm.ptr<8>).\n\nExample:\n    >>> rsrc = create_buffer_resource_from_addr(raw_addr_i64)\n    >>> data = buffer_load(rsrc, i32_zero, vec_width=4, dtype=T.i32)",
+   "uses": 3
+  },
+  "aiter.ops.flydsl.kernels.buffer_ops.get_element_ptr": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/buffer_ops.py:L135",
+   "sig": "get_element_ptr(base_ptr, byte_offset=None, static_byte_offset=0, elem_type=None, no_wrap_flags=None) -> ir.Value",
+   "doc": "Build an LLVM GEP from a base pointer plus byte offsets.",
+   "uses": 3
+  },
+  "aiter.ops.flydsl.kernels.communication_ops_utils": {
+   "kind": "module",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/communication_ops_utils.py",
+   "doc": "Cross-card (P2P) communication primitives for communication kernels.\n\nFlyDSL's generic memory and atomic APIs carry the required memory ordering,\nsyncscope, address space, and alignment for dispatch/combine synchronization.\n\nAlso hosts :class:`GeometryTuningTable`, the per-shape launch-geometry lookup\nshared by the dispatch/combine ops.",
+   "uses": 6
+  },
+  "aiter.ops.flydsl.kernels.communication_ops_utils._device_trap": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/communication_ops_utils.py:L407",
+   "sig": "_device_trap()",
+   "code": "def _device_trap():\n    # s_trap 2 is what llvm.trap lowers to on AMDGPU; it aborts the dispatch.\n    llvm.InlineAsmOp(None, [], \"s_trap 2\", \"\", has_side_effects=True)",
+   "uses": 6
+  },
+  "aiter.ops.flydsl.kernels.communication_ops_utils.atomic_add_global_at": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/communication_ops_utils.py:L630",
+   "sig": "atomic_add_global_at(addr_i64, val, syncscope='one-as')",
+   "code": "def atomic_add_global_at(addr_i64, val, syncscope=\"one-as\"):\n    dtype = (\n        fx.Int32\n        if isinstance(val, int)\n        else fx.Int64 if fx.as_ir_value(val).type == T.i64 else fx.Int32\n    )\n    ptr = _to_ptr_global(addr_i64, dtype, dtype.width // 8)\n    return fx.atomic_add(ptr, dtype(val), syncscope=syncscope)",
+   "doc": "Monotonic global fetch-add with configurable agent/system visibility.",
+   "uses": 10
+  },
+  "aiter.ops.flydsl.kernels.communication_ops_utils.hw_xcc_id": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/communication_ops_utils.py:L545",
+   "sig": "hw_xcc_id()",
+   "code": "def hw_xcc_id():\n    return fx.Int32(\n        llvm.InlineAsmOp(\n            T.i32,\n            [],\n            \"s_getreg_b32 $0, hwreg(HW_REG_XCC_ID, 0, 4)\",\n            \"=s\",\n            has_side_effects=True,\n        ).result\n    )",
+   "doc": "Wave-uniform XCC (die) index of the executing wave.",
+   "uses": 2
+  },
+  "aiter.ops.flydsl.kernels.communication_ops_utils.load_i32_global_agent": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/communication_ops_utils.py:L371",
+   "sig": "load_i32_global_agent(addr_i64)",
+   "code": "def load_i32_global_agent(addr_i64):\n    return fx.generic_load(\n        _to_ptr_global(addr_i64),\n        volatile=True,\n        memory_order=fx.AtomicOrdering.Monotonic,\n        syncscope=fx.rocdl.SyncScope.AgentOneAs,\n    )",
+   "doc": "Volatile monotonic i32 load with agent-one-as visibility.",
+   "uses": 6
+  },
+  "aiter.ops.flydsl.kernels.communication_ops_utils.load_i32_global_system": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/communication_ops_utils.py:L359",
+   "sig": "load_i32_global_system(addr_i64, *, acquire=False)",
+   "code": "def load_i32_global_system(addr_i64, *, acquire=False):\n    return fx.generic_load(\n        _to_ptr_global(addr_i64),\n        volatile=True,\n        memory_order=(\n            fx.AtomicOrdering.Acquire if acquire else fx.AtomicOrdering.Monotonic\n        ),\n        syncscope=fx.rocdl.SyncScope.OneAs,\n    )",
+   "doc": "Volatile i32 load with system visibility for a spin-wait.",
+   "uses": 14
+  },
+  "aiter.ops.flydsl.kernels.communication_ops_utils.load_i64_global": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/communication_ops_utils.py:L625",
+   "sig": "load_i64_global(addr_i64)",
+   "code": "def load_i64_global(addr_i64):\n    return fx.ptr_load(_to_ptr_global(addr_i64, fx.Int64, 8))",
+   "doc": "Relaxed global i64 load from ``addr_i64``.",
+   "uses": 3
+  },
+  "aiter.ops.flydsl.kernels.communication_ops_utils.store_i32_global_system_monotonic": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/communication_ops_utils.py:L575",
+   "sig": "store_i32_global_system_monotonic(addr_i64, val)",
+   "code": "def store_i32_global_system_monotonic(addr_i64, val):\n    fx.generic_store(\n        _to_ptr_global(addr_i64),\n        fx.Int32(val),\n        memory_order=fx.AtomicOrdering.Monotonic,\n        syncscope=fx.rocdl.SyncScope.OneAs,\n    )",
+   "doc": "System-visible monotonic store to a global i32 address.",
+   "uses": 15
+  },
+  "aiter.ops.flydsl.kernels.communication_ops_utils.wave_uniform_i32": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/communication_ops_utils.py:L253",
+   "sig": "wave_uniform_i32(value)",
+   "code": "def wave_uniform_i32(value):\n    # FlyDSL has no typed broadcast API; prior ISA uses v_readfirstlane_b32.\n    return fx.Int32(readfirstlane(T.i32, fx.Int32(value).ir_value()))",
+   "doc": "Broadcast an i32 value from the first lane of the wave.",
+   "uses": 53
+  },
+  "aiter.ops.flydsl.kernels.mxfp4_gemm_common": {
+   "kind": "module",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/mxfp4_gemm_common.py",
+   "uses": 1
+  },
+  "aiter.ops.flydsl.kernels.mxfp4_gemm_common._global_base_ptr1": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/mxfp4_gemm_common.py:L68",
+   "sig": "_global_base_ptr1(addr_i64)",
+   "code": "def _global_base_ptr1(addr_i64):\n    ptr_ty = fx.PointerType.get(T.i8, fx.AddressSpace.Global)\n    return fx.to_llvm_ptr(fx.inttoptr(ptr_ty, fx.Int64(addr_i64)))",
+   "via": "flydsl 0.5.3 · flydsl/expr/primitive.py:L1292",
+   "doc": "Expose a ``fly.ptr`` as an ``!llvm.ptr``.\n\nThe active compile backend maps the pointer's semantic address space to the\nexplicit LLVM address-space number.",
+   "uses": 3
+  },
+  "aiter.ops.flydsl.kernels.mxfp4_gemm_common._global_i32_at": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/mxfp4_gemm_common.py:L83",
+   "sig": "_global_i32_at(addr_i64, idx)",
+   "code": "def _global_i32_at(addr_i64, idx):\n    return global_typed_ptr(addr_i64, T.i32)[idx]",
+   "uses": 4
+  },
+  "aiter.ops.flydsl.kernels.mxfp4_gemm_common._global_i32_buffer_tiles": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/mxfp4_gemm_common.py:L166",
+   "sig": "_global_i32_buffer_tiles(addr_i64, num_bytes, tile_elems)",
+   "code": "def _global_i32_buffer_tiles(addr_i64, num_bytes, tile_elems):\n    return fx.logical_divide(\n        _global_i32_buffer_view(addr_i64, num_bytes), fx.make_layout(tile_elems, 1)\n    )",
+   "op": "fly.logical_divide",
+   "via": "flydsl 0.5.3 · flydsl/expr/primitive.py:L956",
+   "uses": 4
+  },
+  "aiter.ops.flydsl.kernels.mxfp4_gemm_common._global_i32_buffer_view": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/mxfp4_gemm_common.py:L151",
+   "sig": "_global_i32_buffer_view(addr_i64, num_bytes)",
+   "code": "def _global_i32_buffer_view(addr_i64, num_bytes):\n    # BufferCopy soffset is in elements; make_layout's dynamic shape must be\n    # i32/i64 rather than Index. Keep the hardware OOB bound in bytes.\n    num_bytes_i64 = fx.Int64(num_bytes)\n    view = fx.Tensor(\n        fx.make_view(\n            global_typed_ptr(addr_i64, T.i32),\n            fx.make_layout(num_bytes_i64 // 4, 1),\n        )\n    )\n    return fx.rocdl.make_buffer_tensor(\n        view, max_size=False, num_records_bytes=num_bytes_i64\n    )",
+   "via": "flydsl 0.5.3 · flydsl/expr/rocdl/universal.py:L290",
+   "doc": "Construct a new buffer-resource-backed tensor from a global-pointer\ntensor, for hardware OOB-checked loads / stores and buffer_copy atoms\n(CDNA buffer copy); layout is unchanged. For the gfx1250 TDM DMA use\n:func:`flydsl.expr.rocdl.cdna5.make_tiled_tdm_atom` instead — TDM needs a raw\nVA, not a buffer resource.\n\n``max_size=True`` (default) leaves RDNA bounds checking disabled and sets\nthe descriptor size to ``0xFFFFFFFF``. Pass ``num_records_bytes`` to enable\nchecking against an explicit byte count. Otherwise, with\n``max_size=False``, the byte count is derived at runtime from\n``cosize(layout) * elem_bytes`` and checking is enabled.",
+   "uses": 3
+  },
+  "aiter.ops.flydsl.kernels.mxfp4_gemm_common.global_typed_ptr": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/mxfp4_gemm_common.py:L141",
+   "sig": "global_typed_ptr(arg, elem_ty, align=4, *, byte_offset=None)",
+   "code": "def global_typed_ptr(arg, elem_ty, align=4, *, byte_offset=None):\n    ptr_ty = fx.PointerType.get(elem_ty, fx.AddressSpace.Global, align)\n    if byte_offset is not None:\n        byte_ptr_ty = fx.PointerType.get(T.i8, fx.AddressSpace.Global, align)\n        base = fx.inttoptr(byte_ptr_ty, fx.Int64(arg))\n        return fx.recast_iter(ptr_ty, fx.add_offset(base, byte_offset))\n    return fx.inttoptr(ptr_ty, fx.Int64(arg))",
+   "doc": "Typed global fx.Pointer over a raw i64 device address; index in ELEMENTS (ptr[i]), not bytes.",
+   "uses": 10
+  },
+  "aiter.ops.flydsl.kernels.mxfp4_gemm_common.lds_typed_ptr": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/mxfp4_gemm_common.py:L178",
+   "sig": "lds_typed_ptr(base_i32, elem_ty, align=4, *, byte_offset=None)",
+   "code": "def lds_typed_ptr(base_i32, elem_ty, align=4, *, byte_offset=None):\n    ptr_ty = fx.PointerType.get(elem_ty, fx.AddressSpace.Shared, align)\n    if byte_offset is not None:\n        byte_ptr_ty = fx.PointerType.get(T.i8, fx.AddressSpace.Shared, align)\n        base = fx.inttoptr(byte_ptr_ty, fx.Int32(base_i32))\n        return fx.recast_iter(ptr_ty, fx.add_offset(base, byte_offset))\n    return fx.inttoptr(ptr_ty, fx.Int32(base_i32))",
+   "doc": "Typed LDS (Shared) fx.Pointer over an i32 LDS base; index in ELEMENTS (ptr[i]), not bytes.",
+   "uses": 5
+  },
+  "aiter.ops.flydsl.kernels.mxfp4_gemm_common.lds_vec_load": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/mxfp4_gemm_common.py:L188",
+   "sig": "lds_vec_load(base_i32, byte_off_i32, result_type, elem_ty, align=4)",
+   "code": "def lds_vec_load(base_i32, byte_off_i32, result_type, elem_ty, align=4):\n    elem_ir_ty = elem_ty.ir_type if hasattr(elem_ty, \"ir_type\") else elem_ty\n    ptr = lds_typed_ptr(base_i32, elem_ir_ty, align=align, byte_offset=byte_off_i32)\n    return fx.ptr_load(ptr, result_type=result_type)",
+   "doc": "Typed LDS ds-read at a BYTE offset from the i32 LDS base; mirrors raw llvm.load (vector or scalar).",
+   "uses": 8
+  },
+  "aiter.ops.flydsl.kernels.tensor_shim": {
+   "kind": "module",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/tensor_shim.py",
+   "uses": 3
+  },
+  "aiter.ops.flydsl.kernels.tensor_shim._run_compiled": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/tensor_shim.py:L344",
+   "sig": "_run_compiled(exe, *args, specialization_key=None)",
+   "doc": "First call: ``flyc.compile(exe, *args)`` compiles **and** executes the kernel.\nSubsequent calls: fast dispatch via the cached ``CompiledFunction``.\n\nA specialization key gives a multi-constexpr JitFunction one compiled\ncallable per configuration. Factory-style launchers should leave it unset.\n\nA launcher bound by ``aiter.ops.flydsl.aot_launch`` launches through its\n``FlyDSLAotCache`` instead.",
+   "uses": 2
+  },
+  "aiter.ops.flydsl.kernels.tensor_shim._to_raw": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/tensor_shim.py:L473",
+   "sig": "_to_raw(v)",
+   "code": "def _to_raw(v):\n    if isinstance(v, ir.Value):\n        return v\n    if hasattr(v, \"ir_value\"):\n        return _to_raw(v.ir_value())\n    return ir.Value._CAPICreate(v._CAPIPtr)",
+   "doc": "Convert ArithValue / Numeric (Int32, Boolean, …) to raw ir.Value.",
+   "uses": 13
+  },
+  "aiter.ops.flydsl.kernels.tensor_shim.current_stream_arg": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/tensor_shim.py:L313",
+   "sig": "current_stream_arg(device=None)",
+   "code": "def current_stream_arg(device=None):\n    return fx.Stream(current_raw_stream(device))",
+   "doc": "The current stream on ``device`` as a FlyDSL launch argument.",
+   "uses": 2
+  },
+  "aiter.ops.flydsl.kernels.tensor_shim.torch_stream": {
+   "kind": "def",
+   "src": "aiter@4bd2c36 · aiter/ops/flydsl/kernels/tensor_shim.py:L245",
+   "sig": "torch_stream(stream)",
+   "code": "def torch_stream(stream):\n    if stream is None:\n        return torch.cuda.current_stream()\n    if isinstance(stream, fx.Stream):\n        stream = 0 if stream.value is None else stream.value\n    if isinstance(stream, int):\n        # ExternalStream(0) would take a new pool stream instead of the null stream the kernel runs on.\n        return (\n            torch.cuda.default_stream()\n            if stream == 0\n            else torch.cuda.ExternalStream(stream)\n        )\n    return stream",
+   "doc": "The torch stream for ``stream`` (None, a torch stream, an fx.Stream or a raw handle).",
+   "uses": 2
+  },
+  "contextlib": {
+   "kind": "module",
+   "src": "Python 3.11 · contextlib.py",
+   "doc": "Utilities for with-statement contexts.  See PEP 343.",
+   "uses": 1
+  },
+  "contextlib.nullcontext": {
+   "kind": "class",
+   "src": "Python 3.11 · contextlib.py:L752",
+   "sig": "class nullcontext(AbstractContextManager, AbstractAsyncContextManager)\nnullcontext(enter_result=None)",
+   "doc": "Context manager that does no additional processing.\n\nUsed as a stand-in for a normal context manager, when a particular\nblock of code is only sometimes used with a normal context manager:\n\ncm = optional_cm if condition else nullcontext()\nwith cm:\n    # Perform operation, using optional_cm if condition is True",
+   "uses": 2
+  },
+  "dataclasses": {
+   "kind": "module",
+   "src": "Python 3.11 · dataclasses.py",
+   "uses": 4
+  },
+  "dataclasses.KW_ONLY": {
+   "kind": "var",
+   "src": "Python 3.11 · dataclasses.py:L193",
+   "code": "KW_ONLY = _KW_ONLY_TYPE()",
+   "uses": 2
+  },
+  "dataclasses.dataclass": {
+   "kind": "def",
+   "src": "Python 3.11 · dataclasses.py:L1204",
+   "sig": "dataclass(cls=None, /, *, init=True, repr=True, eq=True, order=False, unsafe_hash=False, frozen=False, match_args=True, kw_only=False, slots=False, weakref_slot=False)",
+   "code": "def dataclass(cls=None, /, *, init=True, repr=True, eq=True, order=False,\n              unsafe_hash=False, frozen=False, match_args=True,\n              kw_only=False, slots=False, weakref_slot=False):\n\n    def wrap(cls):\n        return _process_class(cls, init, repr, eq, order, unsafe_hash,\n                              frozen, match_args, kw_only, slots,\n                              weakref_slot)\n\n    # See if we're being called as @dataclass or @dataclass().\n    if cls is None:\n        # We're called with parens.\n        return wrap\n\n    # We're called as @dataclass without parens.\n    return wrap(cls)",
+   "doc": "Add dunder methods based on the fields defined in the class.\n\nExamines PEP 526 __annotations__ to determine fields.\n\nIf init is true, an __init__() method is added to the class. If repr\nis true, a __repr__() method is added. If order is true, rich\ncomparison dunder methods are added. If unsafe_hash is true, a\n__hash__() method is added. If frozen is true, fields may not be\nassigned to after instance creation. If match_args is true, the\n__match_args__ tuple is added. If kw_only is true, then by default\nall fields are keyword-only. If slots is true, a new class with a\n__slots__ attribute is returned.",
+   "uses": 4
+  },
+  "dataclasses.replace": {
+   "kind": "def",
+   "src": "Python 3.11 · dataclasses.py:L1455",
+   "sig": "replace(obj, /, **changes)",
+   "doc": "Return a new object replacing specified fields with new values.\n\nThis is especially useful for frozen classes.  Example usage::\n\n  @dataclass(frozen=True)\n  class C:\n      x: int\n      y: int\n\n  c = C(1, 2)\n  c1 = replace(c, x=3)\n  assert c1.x == 3 and c1.y == 2",
+   "uses": 1
+  },
+  "flydsl": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/__init__.py",
+   "uses": 76
+  },
+  "flydsl._mlir": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/",
+   "uses": 8
+  },
+  "flydsl._mlir.dialects": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/",
+   "uses": 5
+  },
+  "flydsl._mlir.dialects.llvm": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/llvm.py",
+   "uses": 16
+  },
+  "flydsl._mlir.dialects.llvm.LoadOp": {
+   "kind": "MLIR op",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_llvm_ops_gen.py:L14917",
+   "sig": "class LoadOp(_ods_ir.OpView)",
+   "op": "llvm.load",
+   "doc": "The `load` operation is used to read from memory. A load may be marked as\natomic, volatile, and/or nontemporal, and takes a number of optional\nattributes that specify aliasing information.\n\nAn atomic load only supports a limited set of pointer, integer, and\nfloating point types, and requires an explicit alignment.\n\nExamples:\n```mlir\n// A volatile load of a float variable.\n%0 = llvm.load volatile %ptr : !llvm.ptr -> f32\n\n// A nontemporal load of a float variable.\n%0 = llvm.load %ptr {nontemporal} : !llvm.ptr -> f32\n\n// An atomic load of an integer variable.\n%0 = llvm.load %ptr atomic monotonic {alignment = 8 : i64}\n    : !llvm.ptr -> i64\n```\n\nSee the following link for more details:\nhttps://llvm.org/docs/LangRef.html#load-instruction",
+   "uses": 1
+  },
+  "flydsl._mlir.dialects.llvm.call_intrinsic": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_llvm_ops_gen.py:L2104",
+   "sig": "call_intrinsic(results_, intrin, args, op_bundle_operands, op_bundle_sizes, *, fastmath_flags=None, op_bundle_tags=None, arg_attrs=None, res_attrs=None, loc=None, ip=None) -> _Union[_ods_ir.OpResult, _ods_ir.OpResu…",
+   "code": "def call_intrinsic(results_: _Optional[_ods_ir.Type], intrin: _Union[str, _ods_ir.StringAttr], args: _Sequence[_ods_ir.Value], op_bundle_operands: _Sequence[_ods_ir.Value], op_bundle_sizes: _Union[_Sequence[int], _ods_ir.DenseI32ArrayAttr], *, fastmath_flags: _Optional[_Union[_Any, _ods_ir.Attribute]] = None, op_bundle_tags: _Optional[_Union[_Sequence[_ods_ir.Attribute], _ods_ir.ArrayAttr]] = None, arg_attrs: _Optional[_Union[_Any, _ods_ir.ArrayAttr]] = None, res_attrs: _Optional[_Union[_Any, _ods_ir.ArrayAttr]] = None, loc: _Optional[_ods_ir.Location] = None, ip: _Optional[_ods_ir.InsertionPoint] = None) -> _Union[_ods_ir.OpResult, _ods_ir.OpResultList, CallIntrinsicOp]:\n  op = CallIntrinsicOp(results_=results_, intrin=intrin, args=args, op_bundle_operands=op_bundle_operands, op_bundle_sizes=op_bundle_sizes, fastmathFlags=fastmath_flags, op_bundle_tags=op_bundle_tags, arg_attrs=arg_attrs, res_attrs=res_attrs, loc=loc, ip=ip); results = op.results\n  return results if len(results) > 1 else (results[0] if len(results) == 1 else op)",
+   "uses": 1
+  },
+  "flydsl._mlir.dialects.llvm.extractvalue": {
+   "kind": "MLIR op",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_llvm_ops_gen.py:L9486",
+   "op": "llvm.extractvalue",
+   "sig": "extractvalue(res, container, position) -> _ods_ir.OpResult",
+   "uses": 1
+  },
+  "flydsl._mlir.dialects.llvm.inline_asm": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_llvm_ops_gen.py:L12180",
+   "sig": "inline_asm(res, operands_, asm_string, constraints, *, has_side_effects=None, is_align_stack=None, tail_call_kind=None, asm_dialect=None, operand_attrs=None, loc=None, ip=None) -> _Union[_ods_ir.OpResult, _ods_ir.OpResu…",
+   "code": "def inline_asm(res: _Optional[_ods_ir.Type], operands_: _Sequence[_ods_ir.Value], asm_string: _Union[str, _ods_ir.StringAttr], constraints: _Union[str, _ods_ir.StringAttr], *, has_side_effects: _Optional[bool] = None, is_align_stack: _Optional[bool] = None, tail_call_kind: _Optional[_Union[_Any, _ods_ir.Attribute]] = None, asm_dialect: _Optional[_Union[_Any, _ods_ir.Attribute]] = None, operand_attrs: _Optional[_Union[_Sequence[_ods_ir.Attribute], _ods_ir.ArrayAttr]] = None, loc: _Optional[_ods_ir.Location] = None, ip: _Optional[_ods_ir.InsertionPoint] = None) -> _Union[_ods_ir.OpResult, _ods_ir.OpResultList, InlineAsmOp]:\n  op = InlineAsmOp(res=res, operands_=operands_, asm_string=asm_string, constraints=constraints, has_side_effects=has_side_effects, is_align_stack=is_align_stack, tail_call_kind=tail_call_kind, asm_dialect=asm_dialect, operand_attrs=operand_attrs, loc=loc, ip=ip); results = op.results\n  return results if len(results) > 1 else (results[0] if len(results) == 1 else op)",
+   "uses": 7
+  },
+  "flydsl._mlir.dialects.llvm.inttoptr": {
+   "kind": "MLIR op",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_llvm_ops_gen.py:L12357",
+   "op": "llvm.inttoptr",
+   "sig": "inttoptr(res, arg, *, dereferenceable=None) -> _ods_ir.OpResult",
+   "uses": 1
+  },
+  "flydsl._mlir.dialects.llvm.ptrtoint": {
+   "kind": "MLIR op",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_llvm_ops_gen.py:L18394",
+   "op": "llvm.ptrtoint",
+   "sig": "ptrtoint(res, arg) -> _ods_ir.OpResult",
+   "uses": 1
+  },
+  "flydsl._mlir.dialects.rocdl": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/rocdl.py",
+   "uses": 2
+  },
+  "flydsl._mlir.dialects.rocdl.raw_ptr_buffer_store": {
+   "kind": "MLIR op",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_rocdl_ops_gen.py:L16314",
+   "op": "rocdl.raw.ptr.buffer.store",
+   "sig": "raw_ptr_buffer_store(vdata, rsrc, offset, soffset, *, aux=None, alias_scopes=None, noalias_scopes=None, tbaa=None) -> RawPtrBufferStoreOp",
+   "uses": 1
+  },
+  "flydsl._mlir.ir": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/ir.py",
+   "uses": 6
+  },
+  "flydsl._mlir.ir.IntegerAttr": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/_mlir_libs/_mlir/ir.pyi:L2444",
+   "sig": "class IntegerAttr(Attribute)\nIntegerAttr(cast_from_attr) -> None",
+   "uses": 1
+  },
+  "flydsl._mlir.ir.IntegerAttr.get": {
+   "kind": "method",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/_mlir_libs/_mlir/ir.pyi:L2462",
+   "sig": "get(type, value) -> IntegerAttr",
+   "doc": "Gets an uniqued integer attribute associated to a type",
+   "uses": 1
+  },
+  "flydsl._mlir.ir.Type": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/_mlir_libs/_mlir/ir.pyi:L754",
+   "sig": "class Type\nType(cast_from_type) -> None",
+   "uses": 2
+  },
+  "flydsl._mlir.ir.Type.parse": {
+   "kind": "method",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/_mlir_libs/_mlir/ir.pyi:L759",
+   "sig": "parse(asm, context=None) -> Type",
+   "doc": "Parses the assembly form of a type.\n\nReturns a Type object or raises an `MLIRError` if the type cannot be parsed.\n\nSee also: https://mlir.llvm.org/docs/LangRef/#type-system",
+   "uses": 2
+  },
+  "flydsl.compiler": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/compiler/__init__.py",
+   "uses": 49
+  },
+  "flydsl.compiler.from_c_void_p": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/compiler/jit_argument.py:L658",
+   "sig": "from_c_void_p(element_type, pointer, *, address_space=AddressSpace.Global, assumed_align=None) -> PointerJitArg",
+   "code": "def from_c_void_p(\n    element_type: Type[Numeric],\n    pointer: ctypes.c_void_p | int | None,\n    *,\n    address_space=AddressSpace.Global,\n    assumed_align: Optional[int] = None,\n) -> PointerJitArg:\n    return PointerJitArg(element_type, pointer, address_space, assumed_align)",
+   "uses": 1
+  },
+  "flydsl.compiler.jit": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/compiler/jit_function.py:L1369",
+   "sig": "jit(func=None) -> JitFunction",
+   "code": "def jit(func: Optional[Callable] = None) -> JitFunction:\n    if func is None:\n        return lambda f: JitFunction(f)\n    return JitFunction(func)",
+   "doc": "JIT decorator for host launcher functions.",
+   "uses": 21
+  },
+  "flydsl.compiler.kernel": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/compiler/kernel_function.py:L637",
+   "sig": "kernel(func=None, *, name=None, known_block_size=None) -> KernelFunction",
+   "code": "def kernel(\n    func: Optional[Callable] = None,\n    *,\n    name: Optional[str] = None,\n    known_block_size=None,\n) -> KernelFunction:\n    if func is None:\n        return lambda f: KernelFunction(f, name=name, known_block_size=known_block_size)\n    return KernelFunction(func, name=name, known_block_size=known_block_size)",
+   "doc": "Decorator for GPU kernel functions.\n\nUsage:\n    @kernel\n    def my_kernel(a: Tensor, b: Tensor):\n        # kernel body\n        ...\n\n    # With explicit kernel name (visible in profiler):\n    @kernel(name=\"gemm_m16n128k128_bf16\")\n    def my_kernel(a: Tensor):\n        ...\n\n    # With an explicit block size contract (normally inferred at launch):\n    @kernel(known_block_size=[512, 1, 1])\n    def my_kernel(a: Tensor):\n        ...\n\nThe decorated function can be called inside a @jit function to\ncapture a pending kernel call. ``.launch(config)`` emits the specialized\nkernel definition and launch op together.\n\nArgs:\n    func: Function to decorate\n    name: Optional kernel name override; shown in profiler instead of the\n          Python function name. Tile/dtype info can be embedded here.\n    known_block_size: Optional list of [x, y, z] block dimensions. Sets\n          the ``known_block_size`` attribute on the GPU function, which the\n          AMDGPU backend uses to derive ``max_flat_workgroup_size``.\n          When omitted, static integer launch dimensions are inferred\n          automatically. Explicit values remain useful as a contract for\n          dynamic launch dimensions. …",
+   "uses": 1
+  },
+  "flydsl.expr": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/expr/__init__.py",
+   "uses": 746
+  },
+  "flydsl.expr.AddressSpace": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_fly_enum_gen.py:L9",
+   "sig": "class AddressSpace(IntEnum)",
+   "doc": "allowed 32-bit signless integer cases: 0, 1, 2, 3",
+   "uses": 1
+  },
+  "flydsl.expr.AddressSpace.Global": {
+   "kind": "attr",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_fly_enum_gen.py:L13",
+   "code": "Global = 1",
+   "uses": 1
+  },
+  "flydsl.expr.Array": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L2308",
+   "sig": "class Array",
+   "uses": 4
+  },
+  "flydsl.expr.BFloat16": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/numeric.py:L871",
+   "sig": "class BFloat16(Float, metaclass=NumericMeta, width=16, ir_type=T.bf16)",
+   "uses": 10
+  },
+  "flydsl.expr.Float32": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/numeric.py:L881",
+   "sig": "class Float32(Float, metaclass=NumericMeta, width=32, ir_type=T.f32)",
+   "uses": 62
+  },
+  "flydsl.expr.Float8E4M3FNUZ": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/numeric.py:L903",
+   "sig": "class Float8E4M3FNUZ(Float, metaclass=NumericMeta, width=8, ir_type=lambda: ir.Float8E4M3FNUZType.get())",
+   "uses": 6
+  },
+  "flydsl.expr.Int32": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/numeric.py:L828",
+   "sig": "class Int32(Integer, metaclass=NumericMeta, width=32, signed=True, ir_type=T.i32)",
+   "uses": 289
+  },
+  "flydsl.expr.Int32.ir_type": {},
+  "flydsl.expr.Int64": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/numeric.py:L832",
+   "sig": "class Int64(Integer, metaclass=NumericMeta, width=64, signed=True, ir_type=T.i64)",
+   "uses": 109
+  },
+  "flydsl.expr.Pointer": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L967",
+   "sig": "class Pointer(BuiltinDslType)",
+   "uses": 3
+  },
+  "flydsl.expr.PointerType": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/_mlir_libs/_mlirDialectsFly.pyi:L292",
+   "sig": "class PointerType(flydsl._mlir._mlir_libs._mlir.ir.Type)\nPointerType(cast_from_type) -> None",
+   "uses": 1
+  },
+  "flydsl.expr.PointerType.get": {
+   "kind": "method",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/_mlir_libs/_mlirDialectsFly.pyi:L304",
+   "sig": "get(elem_ty, address_space=None, alignment=None, *, context=None) -> PointerType",
+   "doc": "Create a PointerType. address_space accepts an int (Fly_AddressSpace case) or a target-specific MLIR Attribute (e.g. `#fly_rocdl.buffer_desc`).",
+   "uses": 1
+  },
+  "flydsl.expr.SharedAllocator": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/gpu.py:L158",
+   "sig": "class SharedAllocator(Arena)\nSharedAllocator(base_alignment=Arena.DEFAULT_BASE_ALIGNMENT, *, static=True)",
+   "doc": "LDS allocator with static / dynamic placement modes.\n\n``static=True`` (default): each ``allocate(T)`` emits a separate\n``fly.make_ptr`` per logical leaf / union. Like `__shared__` in C/C++.\n\n``static=False``: ``allocate(T)`` hands out compile-time offsets into a\nsingle ``fly.get_dyn_shared`` base pointer, and all sub-pointers GEP off\nthe same LDS global. Like `extern __shared__` in C/C++.",
+   "uses": 4
+  },
+  "flydsl.expr.Stream": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L1467",
+   "sig": "class Stream\nStream(value=None)",
+   "doc": "Opaque async queue handle for kernel launch.\n\n``None`` is the default queue; an :class:`int` is a raw pointer. Any other\nvalue is interpreted by the active device runtime\n(:mod:`flydsl.runtime.device_runtime`).",
+   "uses": 1
+  },
+  "flydsl.expr.Uint32": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/numeric.py:L849",
+   "sig": "class Uint32(Integer, metaclass=NumericMeta, width=32, signed=False, ir_type=T.i32)",
+   "uses": 33
+  },
+  "flydsl.expr.Uint64": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/numeric.py:L853",
+   "sig": "class Uint64(Integer, metaclass=NumericMeta, width=64, signed=False, ir_type=T.i64)",
+   "uses": 15
+  },
+  "flydsl.expr.Uint8": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/numeric.py:L841",
+   "sig": "class Uint8(Integer, metaclass=NumericMeta, width=8, signed=False, ir_type=T.i8)",
+   "uses": 1
+  },
+  "flydsl.expr.Vector": {
+   "see": "flydsl.expr.typing.Vector"
+  },
+  "flydsl.expr.Vector.from_elements": {
+   "see": "flydsl.expr.typing.Vector.from_elements"
+  },
+  "flydsl.expr.absf": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/math.py:L150",
+   "sig": "absf(x, *, fastmath=None, **kwargs)",
+   "code": "@dsl_loc_tracing\n@dsl_math_wrap_result\ndef absf(x, *, fastmath=None, **kwargs):\n    return math.absf(as_ir_value(x), fastmath=fastmath, **kwargs)",
+   "op": "math.absf",
+   "via": "flydsl 0.5.3 · flydsl/_mlir/dialects/_math_ops_gen.py:L93",
+   "doc": "The `absf` operation computes the absolute value. It takes one operand of\nfloating point type (i.e., scalar, tensor or vector) and returns one result\nof the same type.\n\nExample:\n\n```mlir\n// Scalar absolute value.\n%a = math.absf %b : f64\n```",
+   "uses": 1
+  },
+  "flydsl.expr.atomic_add": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/llvm.py:L297",
+   "sig": "atomic_add(ptr, value, *, syncscope=None, ordering=AtomicOrdering.Monotonic)",
+   "code": "@dsl_loc_tracing\ndef atomic_add(\n    ptr: Pointer,\n    value,\n    *,\n    syncscope: SyncScope | str | None = None,\n    ordering: AtomicOrdering = AtomicOrdering.Monotonic,\n):\n    return _emit_atomic_rmw(_llvm.AtomicBinOp.add, ptr, value, syncscope, ordering)",
+   "doc": "Atomically add ``value`` and return the previous value.\n\nArgs:\n    ptr: Destination ``fly.ptr`` or MLIR ``!llvm.ptr``.\n    value: Value to add. Raw Python numbers are converted to the pointer's\n        element type when it is available.\n    syncscope: LLVM scope or target-specific synchronization scope. ``None``\n        selects LLVM's system scope; target-specific scopes include\n        ``fx.rocdl.SyncScope.Agent`` and ``fx.rocdl.SyncScope.Workgroup``.\n    ordering: An ``fx.AtomicOrdering`` value. LLVM requires ``Monotonic``\n        or a stronger ordering for ``atomicrmw`` operations.\n\nReturns:\n    The value stored at ``ptr`` before the addition, represented using the\n    same DSL scalar or vector type as ``value``.\n\nRaises:\n    TypeError: If the pointer, value type, or ordering is unsupported.",
+   "uses": 2
+  },
+  "flydsl.expr.block_idx": {
+   "kind": "var",
+   "src": "flydsl 0.5.3 · flydsl/expr/gpu.py:L134",
+   "code": "block_idx = Tuple3D(gpu.block_id)",
+   "uses": 5
+  },
+  "flydsl.expr.block_idx.x": {
+   "see": "flydsl.expr.thread_idx.x"
+  },
+  "flydsl.expr.const_expr": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/primitive.py:L332",
+   "sig": "const_expr(x)",
+   "code": "def const_expr(x):\n    return x",
+   "uses": 81
+  },
+  "flydsl.expr.copy": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/primitive.py:L1146",
+   "sig": "copy(copy_atom, src, dst, *, pred=None, **kwargs)",
+   "code": "@dsl_loc_tracing\ndef copy(copy_atom, src, dst, *, pred=None, **kwargs):\n    return fly.copy(copy_atom.set_value(kwargs) if kwargs else copy_atom, src, dst, pred=pred)",
+   "op": "fly.copy",
+   "via": "flydsl 0.5.3 · flydsl/_mlir/dialects/_fly_ops_gen.py:L847",
+   "uses": 3
+  },
+  "flydsl.expr.exp2": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/math.py:L192",
+   "sig": "exp2(x, *, fastmath=None, **kwargs)",
+   "code": "@dsl_loc_tracing\n@dsl_math_wrap_result\ndef exp2(x, *, fastmath=None, **kwargs):\n    return math.exp2(as_ir_value(x), fastmath=fastmath, **kwargs)",
+   "op": "math.exp2",
+   "via": "flydsl 0.5.3 · flydsl/_mlir/dialects/_math_ops_gen.py:L1416",
+   "doc": "The `exp` operation takes one operand of floating point type (i.e., scalar,\ntensor or vector) and returns one result of the same type. It has no standard\nattributes.\n\nExample:\n\n```mlir\n// Scalar natural exponential.\n%a = math.exp2 %b : f64\n```",
+   "uses": 1
+  },
+  "flydsl.expr.fastmath": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/utils/arith.py:L47",
+   "sig": "fastmath(flags)",
+   "code": "@contextlib.contextmanager\ndef fastmath(flags):\n    with tracing_context(fastmath=_normalize_fastmath(flags)):\n        yield",
+   "doc": "Apply *flags* to floating-point ops built inside the ``with`` block.",
+   "uses": 3
+  },
+  "flydsl.expr.fma": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/math.py:L411",
+   "sig": "fma(a, b, c, *, fastmath=None, **kwargs)",
+   "code": "@dsl_loc_tracing\n@dsl_math_wrap_result\ndef fma(a, b, c, *, fastmath=None, **kwargs):\n    return math.fma(as_ir_value(a), as_ir_value(b), as_ir_value(c), fastmath=fastmath, **kwargs)",
+   "op": "math.fma",
+   "via": "flydsl 0.5.3 · flydsl/_mlir/dialects/_math_ops_gen.py:L1822",
+   "doc": "The `fma` operation takes three operands and returns one result, each of\nthese is required to be the same type. Operands must be of floating point type\n(i.e., scalar, tensor or vector).\n\nExample:\n\n```mlir\n// Scalar fused multiply-add: d = a*b + c\n%d = math.fma %a, %b, %c : f64\n\n// With an explicit IEEE-754 rounding mode.\n%e = math.fma %a, %b, %c to_nearest_even : f64\n```\n\nThe semantics of the operation correspond to those of the `llvm.fma`\n[intrinsic](https://llvm.org/docs/LangRef.html#llvm-fma-intrinsic). When\nno rounding mode is set, lowering to LLVM is guaranteed to produce the\n`llvm.fma.*` intrinsic. When a rounding mode is set, the LLVM lowering\ninstead produces `llvm.experimental.constrained.fma`.",
+   "uses": 2
+  },
+  "flydsl.expr.gemm": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/primitive.py:L1151",
+   "sig": "gemm(mma_atom, d, a, b, c, *, traversal_order=None, traversal_layout=None, atom_callback=None, **kwargs)",
+   "doc": "Multiply register tiles, fully unrolling their static M/N/K dimensions.\n\n``a`` and ``b`` accept a Tensor or a nonempty list/tuple of Tensors whose first value is the\nprimary tensor. Auxiliary Tensors are sliced at the same tile coordinate.\nFor scaled MMA, use ``gemm(mma, d, [a, scale_a], [b, scale_b], c)``. Scale\nfragments have shape ``(1, M[, K])`` for A and ``(1, N[, K])`` for B.\n\nWith ``atom_callback``, Python expands the GEMM and calls ``atom_callback(atom, (m, n, k))`` for\neach atom call. It receives the original MMA atom (including updated state) and static integer\ntile coordinates, and must return the MmaAtom for that call.",
+   "uses": 3
+  },
+  "flydsl.expr.get_iter": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/primitive.py:L652",
+   "sig": "get_iter(memref)",
+   "code": "@dsl_loc_tracing\ndef get_iter(memref):\n    return fly.get_iter(memref)",
+   "op": "fly.get_iter",
+   "via": "flydsl 0.5.3 · flydsl/_mlir/dialects/_fly_ops_gen.py:L1653",
+   "uses": 1
+  },
+  "flydsl.expr.gpu": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/expr/gpu.py",
+   "doc": "GPU intrinsics and address space helpers.\n\nProvides thread/block indexing (``thread_idx``, ``block_idx``),\nsynchronization (``barrier``), and shared memory address space\n(``smem_space``/``lds_space``) for kernel authoring.\n\nUsage::\n\n    import flydsl.expr as fx\n\n    tid = fx.thread_idx.x\n    bid = fx.block_idx.x\n    fx.gpu.barrier()",
+   "uses": 56
+  },
+  "flydsl.expr.gpu.barrier": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/gpu.py:L74",
+   "sig": "barrier(*args, **kwargs)",
+   "code": "@dsl_loc_tracing\ndef barrier(*args, **kwargs):\n    return gpu.barrier(*args, **kwargs)",
+   "op": "gpu.barrier",
+   "via": "flydsl 0.5.3 · flydsl/_mlir/dialects/_gpu_ops_gen.py:L461",
+   "doc": "The `barrier` op synchronizes work items within the specified execution\nscope. By default, the scope is `workgroup`, synchronizing all work items\nin a workgroup.\n\n```mlir\n// Synchronize all work items in the workgroup, making all prior\n// memory accesses visible.\ngpu.barrier\n```\n\nwaits until all work items in the workgroup have reached the operation\nand all memory accesses made by these work items prior to the op are\nvisible to all work items in the workgroup. Data hazards between work items\naccessing the same memory can be avoided by synchronizing work items\nin-between these accesses.\n\nThe `scope` attribute controls the execution scope of the barrier:\n\n```mlir\n// Synchronize within a subgroup (warp/wavefront).\ngpu.barrier scope <subgroup>\n// Synchronize within a cluster.\ngpu.barrier scope <cluster>\n```\n\nA `named` barrier allows synchronizing a specific subset of subgroups\nthat have been associated with a named barrier handle. Named barriers\nrequire workgroup scope.\n\n```mlir\n// Initialize a named barrier for 4 participating members.\n%nb = gpu.initialize_named_barrier %c4 : i32 -> !gpu.named_barrier\n// Wait on the named barrier.\ngpu.barrier named(%nb : !gpu.named_barrier)\n``` …",
+   "uses": 40
+  },
+  "flydsl.expr.gpu.shuffle_idx": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/gpu.py:L112",
+   "sig": "shuffle_idx(value, lane, width)",
+   "code": "def shuffle_idx(value, lane, width):\n    return shuffle(value, lane, width, mode=\"idx\")",
+   "doc": "``shuffle`` in ``\"idx\"`` mode: every lane reads lane ``lane``.",
+   "uses": 7
+  },
+  "flydsl.expr.inttoptr": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/primitive.py:L1262",
+   "sig": "inttoptr(result_type, src)",
+   "code": "@dsl_loc_tracing\ndef inttoptr(result_type, src):\n    from .typing import as_ir_value, is_generic_address_space\n\n    if is_generic_address_space(result_type.address_space, AddressSpace.Register):\n        raise ValueError(\"inttoptr is not supported for register address space\")\n    return fly.inttoptr(result_type, as_ir_value(src))",
+   "doc": "Interpret an integer address *src* as a pointer of *result_type*.\n\nRequirement: ptr.address_space != Register",
+   "uses": 2
+  },
+  "flydsl.expr.logical_divide": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/primitive.py:L956",
+   "sig": "logical_divide(layout, divisor)",
+   "code": "@dsl_loc_tracing\ndef logical_divide(layout, divisor):\n    if not isinstance(divisor, ir.Value):\n        divisor = make_tile(*divisor)\n    return fly.logical_divide(layout, divisor)",
+   "op": "fly.logical_divide",
+   "via": "flydsl 0.5.3 · flydsl/_mlir/dialects/_fly_ops_gen.py:L2463",
+   "uses": 2
+  },
+  "flydsl.expr.make_copy_atom": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/primitive.py:L1053",
+   "sig": "make_copy_atom(copy_op_type, elem_type)",
+   "op": "fly.make_copy_atom",
+   "via": "flydsl 0.5.3 · flydsl/_mlir/dialects/_fly_ops_gen.py:L2652",
+   "uses": 3
+  },
+  "flydsl.expr.make_layout": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/primitive.py:L471",
+   "sig": "make_layout(shape, stride)",
+   "code": "@dsl_loc_tracing\ndef make_layout(shape, stride):\n    if not _is_int_tuple_value(shape):\n        shape = make_int_tuple(shape)\n    if not _is_int_tuple_value(stride):\n        stride = make_int_tuple(stride)\n    _check_profile(is_profile_congruent, shape, stride)\n    return fly.make_layout(shape, stride=stride)",
+   "doc": "Pair a *shape* with a *stride* to describe how logical coords map to memory.\n\nAccepts Python tuples directly (auto-converted). The mapping is:\n`index = sum(coord_i * stride_i)`.\n\nExamples:\n    make_layout((4, 8), (1, 4))      -> ((4, 8), (1, 4))\n    make_layout((4, 8), (8, 1))      -> ((4, 8), (8, 1))",
+   "uses": 20
+  },
+  "flydsl.expr.make_mma_atom": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/primitive.py:L1047",
+   "sig": "make_mma_atom(mma_op_type)",
+   "code": "@dsl_loc_tracing\ndef make_mma_atom(mma_op_type):\n    mma_atom_ty = MmaAtomType.get(mma_op=mma_op_type)\n    return fly.make_mma_atom(mma_atom_ty)",
+   "op": "fly.make_mma_atom",
+   "via": "flydsl 0.5.3 · flydsl/_mlir/dialects/_fly_ops_gen.py:L2957",
+   "uses": 2
+  },
+  "flydsl.expr.make_rmem_tensor": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/derived.py:L89",
+   "sig": "make_rmem_tensor(shape_or_layout, dtype)",
+   "code": "@dsl_loc_tracing\ndef make_rmem_tensor(shape_or_layout, dtype):\n    if not (isinstance(dtype, type) and issubclass(dtype, Numeric)):\n        raise TypeError(f\"dtype must be a Numeric subclass, but got {dtype!r}\")\n\n    if not isinstance(shape_or_layout, Layout):\n        layout = make_ordered_layout(shape_or_layout, 0)\n    else:\n        layout = shape_or_layout\n\n    tensorTy = fly.MemRefType.get(dtype.ir_type, layout.type, fly.AddressSpace.Register)\n    return memref_alloca(tensorTy, layout=layout)",
+   "doc": "Creates a tensor in register memory with the specified layout/shape and data type.\n\nIf shape_or_layout is a shape, it is converted to a layout with column-major ordering.\n\nExamples:\n    tensor = make_rmem_tensor(8, fx.Float32)\n    tensor = make_rmem_tensor(make_layout(4, 1), fx.Float16)",
+   "uses": 16
+  },
+  "flydsl.expr.make_view": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/primitive.py:L556",
+   "sig": "make_view(iter, layout)",
+   "code": "@dsl_loc_tracing\n@coerce_int_tuple_args(\"iter\", permissive=True)\ndef make_view(iter, layout):\n    return fly.make_view(iter, layout)",
+   "op": "fly.make_view",
+   "via": "flydsl 0.5.3 · flydsl/_mlir/dialects/_fly_ops_gen.py:L3326",
+   "uses": 2
+  },
+  "flydsl.expr.max": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/arith.py:L248",
+   "sig": "max(*operands, fastmath=None, **kwargs)",
+   "code": "@dsl_loc_tracing\ndef max(*operands, fastmath=None, **kwargs):\n    return _extreme(True, operands, fastmath=fastmath, **kwargs)",
+   "doc": "Return the type-promoted maximum of one or more numeric operands.\n\nFloating-point operands use NaN-propagating ``arith.maximumf``. Signed and\nunsigned integers use ``arith.maxsi`` and ``arith.maxui`` respectively.",
+   "uses": 15
+  },
+  "flydsl.expr.maxnumf": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/arith.py:L295",
+   "sig": "maxnumf(a, b, *, fastmath=None, **kwargs)",
+   "code": "@dsl_loc_tracing\n@dsl_math_wrap_result\ndef maxnumf(a, b, *, fastmath=None, **kwargs):\n    return arith.maxnumf(as_ir_value(a), as_ir_value(b), fastmath=fastmath, **kwargs)",
+   "doc": "Floating-point maximum, returning the non-NaN operand when one input is NaN (libm ``fmax``).",
+   "uses": 1
+  },
+  "flydsl.expr.min": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/arith.py:L258",
+   "sig": "min(*operands, fastmath=None, **kwargs)",
+   "code": "@dsl_loc_tracing\ndef min(*operands, fastmath=None, **kwargs):\n    return _extreme(False, operands, fastmath=fastmath, **kwargs)",
+   "doc": "Return the type-promoted minimum of one or more numeric operands.\n\nFloating-point operands use NaN-propagating ``arith.minimumf``. Signed and\nunsigned integers use ``arith.minsi`` and ``arith.minui`` respectively.",
+   "uses": 5
+  },
+  "flydsl.expr.minnumf": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/arith.py:L302",
+   "sig": "minnumf(a, b, *, fastmath=None, **kwargs)",
+   "code": "@dsl_loc_tracing\n@dsl_math_wrap_result\ndef minnumf(a, b, *, fastmath=None, **kwargs):\n    return arith.minnumf(as_ir_value(a), as_ir_value(b), fastmath=fastmath, **kwargs)",
+   "doc": "Floating-point minimum, returning the non-NaN operand when one input is NaN (libm ``fmin``).",
+   "uses": 1
+  },
+  "flydsl.expr.ptrtoint": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/primitive.py:L1276",
+   "sig": "ptrtoint(ptr)",
+   "code": "@dsl_loc_tracing\n@dsl_wrap_result\ndef ptrtoint(ptr):\n    from .typing import is_generic_address_space\n\n    if is_generic_address_space(ptr.address_space, AddressSpace.Register):\n        raise ValueError(\"ptrtoint is not supported for register address space\")\n    return fly.ptrtoint(ptr)",
+   "doc": "Get the raw integer address underlying *ptr*.\n\nRequirement: ptr.address_space != Register\n\nExamples:\n    addr = ptrtoint(global_ptr)",
+   "uses": 10
+  },
+  "flydsl.expr.range_constexpr": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/primitive.py:L336",
+   "sig": "range_constexpr(*args)",
+   "code": "def range_constexpr(*args):\n    return builtins.range(*args)",
+   "uses": 139
+  },
+  "flydsl.expr.recast_iter": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/primitive.py:L1354",
+   "sig": "recast_iter(result_type, src)",
+   "code": "@dsl_loc_tracing\ndef recast_iter(result_type, src):\n    from .numeric import Numeric\n\n    if isinstance(result_type, type):\n        if issubclass(result_type, Numeric):\n            result_type = result_type.ir_type\n        else:\n            raise TypeError(\n                f\"result_type must be a Numeric subclass or a fly Pointer, got unsupported class {result_type!r}\"\n            )\n        result_type = PointerType.get(result_type, src.memspace, src.alignment)\n    return fly.recast_iter(result_type, src)",
+   "doc": "Reinterpret a pointer / iterator as another element type (like `reinterpret_cast`).\n\nExamples:\n    smem_f32 = recast_iter(fx.Float32, get_dyn_shared())",
+   "uses": 1
+  },
+  "flydsl.expr.rocdl": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/expr/rocdl/__init__.py",
+   "doc": "ROCDL dialect extension for ROCm/AMD GPU programming.\n\nThis module provides access to ROCm-specific GPU operations including:\n- Thread/block/grid identifiers and dimensions\n- Synchronization primitives (barriers, wait operations)\n- Matrix multiplication acceleration (MFMA, WMMA, SMFMAC)\n- Data movement and shuffle operations\n- Atomic operations\n- Type conversion operations\n- Buffer-backed tensor creation (make_buffer_tensor)\n- Copy atom types (BufferCopy)",
+   "uses": 55
+  },
+  "flydsl.expr.rocdl.BufferCopy128b": {
+   "kind": "var",
+   "src": "flydsl 0.5.3 · flydsl/expr/rocdl/universal.py:L96",
+   "code": "BufferCopy128b = lambda cache_modifier=0: CopyOpCDNA3BufferCopyType.get(128, cache_modifier)",
+   "uses": 2
+  },
+  "flydsl.expr.rocdl.BufferCopy32b": {
+   "kind": "var",
+   "src": "flydsl 0.5.3 · flydsl/expr/rocdl/universal.py:L94",
+   "code": "BufferCopy32b = lambda cache_modifier=0: CopyOpCDNA3BufferCopyType.get(32, cache_modifier)",
+   "uses": 1
+  },
+  "flydsl.expr.rocdl.MFMA": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/rocdl/universal.py:L159",
+   "sig": "MFMA(m, n, k, elem_ty_ab, elem_ty_b_or_acc=None, elem_ty_acc=None)",
+   "code": "def MFMA(m, n, k, elem_ty_ab, elem_ty_b_or_acc=None, elem_ty_acc=None):\n    if elem_ty_acc is None:\n        elem_ty_b, elem_ty_acc = elem_ty_ab, elem_ty_b_or_acc\n    else:\n        elem_ty_b = elem_ty_ab if elem_ty_b_or_acc is None else elem_ty_b_or_acc\n    ty_a = elem_ty_ab.ir_type if hasattr(elem_ty_ab, \"ir_type\") else elem_ty_ab\n    ty_b = elem_ty_b.ir_type if hasattr(elem_ty_b, \"ir_type\") else elem_ty_b\n    if elem_ty_acc is None:\n        # default to f32\n        ty_acc = T.f32()\n    else:\n        ty_acc = elem_ty_acc.ir_type if hasattr(elem_ty_acc, \"ir_type\") else elem_ty_acc\n    return MmaOpCDNA3_MFMAType.get(m, n, k, ty_a, ty_b, ty_acc)",
+   "doc": "Create a CDNA3 MFMA atom. ``MFMA(m, n, k, ab, acc)`` gives A and B one element type, ``MFMA(m, n, k, a, b,\nacc)`` gives B its own; the accumulator defaults to f32.",
+   "uses": 2
+  },
+  "flydsl.expr.rocdl.ballot": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/rocdl/__init__.py:L894",
+   "sig": "ballot(res, pred, **kw)",
+   "code": "@dsl_loc_tracing\ndef ballot(res, pred, **kw):\n    from ..._mlir.dialects import llvm as _llvm\n    from ..._mlir.ir import IntegerType\n\n    pred_v = _to_ir(pred)\n    i1 = IntegerType.get_signless(1)\n    if pred_v.type != i1:\n        pred_v = _llvm.TruncOp(i1, pred_v).result\n    return _ods_ballot(res=res, pred=pred_v, **kw)",
+   "doc": "Wrap ROCDL ``ballot``: coerce ``pred`` to ``i1`` if needed.\n\n``res`` selects the lane-mask width (``i32`` on wave32, ``i64`` on wave64).",
+   "uses": 3
+  },
+  "flydsl.expr.rocdl.cvt_pk_fp8_f32": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/rocdl/__init__.py:L702",
+   "sig": "cvt_pk_fp8_f32(res, src_a, src_b, old, word_sel, **kw)",
+   "code": "@dsl_loc_tracing\ndef cvt_pk_fp8_f32(res, src_a, src_b, old, word_sel, **kw):\n    from ..._mlir.dialects.rocdl import cvt_pk_fp8_f32 as _op\n\n    return _op(\n        res=res,\n        src_a=_to_ir(src_a),\n        src_b=_to_ir(src_b),\n        old=_to_ir(old),\n        word_sel=word_sel,\n        **kw,\n    )",
+   "op": "rocdl.cvt.pk.fp8.f32",
+   "via": "flydsl 0.5.3 · flydsl/_mlir/dialects/_rocdl_ops_gen.py:L2695",
+   "doc": "Convert `srcA` and `srcB` to fp8 and store into the low/high word of\n`old`, preserving the other word.\n\nExample:\n```mlir\n// Pack two f32 values into fp8 in the low word of old.\n%0 = rocdl.cvt.pk.fp8.f32 %a, %b -> %old[false] : i32\n```",
+   "uses": 4
+  },
+  "flydsl.expr.rocdl.get_buffer_rsrc": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/rocdl/universal.py:L326",
+   "sig": "get_buffer_rsrc(ptr)",
+   "code": "@dsl_loc_tracing\ndef get_buffer_rsrc(ptr: Pointer):\n    if not is_target_address_space(ptr.address_space, TargetAddressSpace.BufferDesc):\n        raise ValueError(f\"get_buffer_rsrc requires a buffer-descriptor pointer, got {ptr.address_space}\")\n\n    return fly_rocdl.get_buffer_rsrc(ptr)",
+   "doc": "Extract the raw ROCDL buffer resource (``!llvm.ptr<8>``) from a\nbuffer-descriptor pointer.\n\n``ptr`` must be a buffer-descriptor pointer, e.g. the value produced by\n:func:`make_buffer_ptr` or the iterator of a :func:`make_buffer_tensor`\nresult.",
+   "uses": 2
+  },
+  "flydsl.expr.rocdl.make_buffer_ptr": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/rocdl/universal.py:L244",
+   "sig": "make_buffer_ptr(ptr, num_records_bytes=None)",
+   "doc": "Construct a new buffer-resource (``BufferDesc``) pointer from a global\npointer, for hardware OOB-checked loads / stores.\n\n``num_records_bytes`` is the descriptor byte count. When supplied, RDNA\nselects descriptor ``OOB_SELECT=3`` so a raw buffer access outside that\nbound is suppressed. When ``None`` (default), the descriptor uses the max\nsize ``0xFFFFFFFF`` and preserves the historical unchecked\n``OOB_SELECT=2`` behavior.",
+   "uses": 1
+  },
+  "flydsl.expr.rocdl.make_buffer_tensor": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/rocdl/universal.py:L290",
+   "sig": "make_buffer_tensor(tensor, max_size=True, *, num_records_bytes=None) -> Tensor",
+   "doc": "Construct a new buffer-resource-backed tensor from a global-pointer\ntensor, for hardware OOB-checked loads / stores and buffer_copy atoms\n(CDNA buffer copy); layout is unchanged. For the gfx1250 TDM DMA use\n:func:`flydsl.expr.rocdl.cdna5.make_tiled_tdm_atom` instead — TDM needs a raw\nVA, not a buffer resource.\n\n``max_size=True`` (default) leaves RDNA bounds checking disabled and sets\nthe descriptor size to ``0xFFFFFFFF``. Pass ``num_records_bytes`` to enable\nchecking against an explicit byte count. Otherwise, with\n``max_size=False``, the byte count is derived at runtime from\n``cosize(layout) * elem_bytes`` and checking is enabled.",
+   "uses": 1
+  },
+  "flydsl.expr.rocdl.perm_b32": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/rocdl/__init__.py:L786",
+   "sig": "perm_b32(src_hi, src_lo, sel, **kw)",
+   "code": "@dsl_loc_tracing\ndef perm_b32(src_hi, src_lo, sel, **kw):\n    from ..._mlir.dialects import llvm as _llvm\n    from ..typing import T\n\n    return _llvm.call_intrinsic(\n        T.i32,\n        \"llvm.amdgcn.perm\",\n        [_to_ir(src_hi), _to_ir(src_lo), _to_ir(sel)],\n        [],\n        [],\n        **kw,\n    )",
+   "doc": "Wrapper for ``llvm.amdgcn.perm`` returning one i32 lane value.",
+   "uses": 1
+  },
+  "flydsl.expr.rocdl.raw_ptr_buffer_load": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/rocdl/__init__.py:L802",
+   "sig": "raw_ptr_buffer_load(res, rsrc, offset, soffset, aux=None, **kw)",
+   "op": "rocdl.raw.ptr.buffer.load",
+   "via": "flydsl 0.5.3 · flydsl/_mlir/dialects/_rocdl_ops_gen.py:L16157",
+   "uses": 1
+  },
+  "flydsl.expr.rocdl.readlane": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/rocdl/__init__.py:L910",
+   "sig": "readlane(res, src, lane, **kw)",
+   "code": "@dsl_loc_tracing\ndef readlane(res, src, lane, **kw):\n    return _ods_readlane(res=res, src0=_to_ir(src), src1=_to_ir(lane), **kw)",
+   "doc": "Wrap ROCDL ``readlane`` with ``_to_ir`` coercion (Python ``int`` ok for ``lane``).",
+   "uses": 1
+  },
+  "flydsl.expr.rocdl.s_setprio": {
+   "kind": "MLIR op",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_rocdl_ops_gen.py:L17158",
+   "op": "rocdl.s.setprio",
+   "sig": "s_setprio(priority) -> SetPrioOp",
+   "doc": "Set the wavefront scheduling priority.\n\nExample:\n```mlir\n// Set priority to 0.\nrocdl.s.setprio 0\n```",
+   "uses": 1
+  },
+  "flydsl.expr.rocdl.s_sleep": {
+   "kind": "MLIR op",
+   "src": "flydsl 0.5.3 · flydsl/_mlir/dialects/_rocdl_ops_gen.py:L16556",
+   "op": "rocdl.s.sleep",
+   "sig": "s_sleep(count) -> SSleepOp",
+   "doc": "Sleep for a number of clock cycles.\n\nExample:\n```mlir\n// Sleep for a minimum duration.\nrocdl.s.sleep 0\n```",
+   "uses": 1
+  },
+  "flydsl.expr.rocdl.s_waitcnt": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/rocdl/universal.py:L39",
+   "sig": "s_waitcnt(bitfield=None, *, vmcnt=None, lgkmcnt=None, expcnt=None)",
+   "doc": "Wait for named counters, or emit a legacy raw wait-counter bitfield.",
+   "uses": 22
+  },
+  "flydsl.expr.rocdl.sched_barrier": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/rocdl/__init__.py:L153",
+   "sig": "sched_barrier(mask, **kw)",
+   "code": "@dsl_loc_tracing\ndef sched_barrier(mask, **kw):\n    return _ods_sched_barrier(_mask_to_attr(mask), **kw)",
+   "uses": 1
+  },
+  "flydsl.expr.slice": {
+   "kind": "def",
+   "src": "flydsl 0.5.3 · flydsl/expr/primitive.py:L805",
+   "sig": "slice(src, coord)",
+   "code": "@dsl_loc_tracing\ndef slice(src, coord):\n    if not _is_int_tuple_value(coord):\n        coord = make_int_tuple(coord)\n    _check_profile(is_profile_weakly_congruent, coord, src)\n    return fly.slice(src, coord)",
+   "doc": "Keep the modes where *coord* has `None` (wildcard), drop the rest.\n\nA None in coord means \"all of this axis\"; a fixed integer picks that index\nand the mode disappears from the result.\n\nExamples:\n    slice((4, 8, 16), (None, 3, None))   -> (4, 16)   # mode 1 fixed, dropped\n    slice(layout, make_coord(None, bid)) -> sub-layout for column `bid`",
+   "uses": 3
+  },
+  "flydsl.expr.struct": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/struct.py:L647",
+   "sig": "class struct(metaclass=CompositeMeta, policy=CompositeKind.Product, display='Struct')",
+   "uses": 4
+  },
+  "flydsl.expr.thread_idx": {
+   "kind": "var",
+   "src": "flydsl 0.5.3 · flydsl/expr/gpu.py:L133",
+   "code": "thread_idx = Tuple3D(gpu.thread_id)",
+   "uses": 8
+  },
+  "flydsl.expr.thread_idx.x": {
+   "kind": "dynamic attr",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L1513",
+   "sig": "__getattr__(name)",
+   "code": "def __getattr__(self, name):\n    if name in (\"x\", \"y\", \"z\"):\n        from .meta import capture_user_location\n\n        return self.dtype(self.factory(name, loc=capture_user_location()))\n    raise AttributeError(name)",
+   "uses": 8
+  },
+  "flydsl.expr.typing": {
+   "kind": "module",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py",
+   "uses": 24
+  },
+  "flydsl.expr.typing.T": {
+   "kind": "var",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L422",
+   "code": "T = Types()",
+   "doc": "(Types) Property-based MLIR type constructors backed by DSL numeric classes.\n\nUsage::\n\n    from flydsl.expr.typing import T\n    T.f16            # ir.F16Type\n    T.i32x4          # vector<4xi32>\n    T.vec(8, T.f16)  # vector<8xf16>",
+   "uses": 62
+  },
+  "flydsl.expr.typing.T.bf16": {
+   "kind": "property",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L390",
+   "sig": "bf16() -> ir.Type",
+   "code": "@property\ndef bf16(self) -> ir.Type:\n    return BFloat16.ir_type",
+   "uses": 1
+  },
+  "flydsl.expr.typing.T.f32": {
+   "kind": "property",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L406",
+   "sig": "f32() -> ir.Type",
+   "code": "@property\ndef f32(self) -> ir.Type:\n    return Float32.ir_type",
+   "uses": 6
+  },
+  "flydsl.expr.typing.T.i32": {
+   "kind": "property",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L349",
+   "sig": "i32() -> ir.Type",
+   "code": "@property\ndef i32(self) -> ir.Type:\n    return Int32.ir_type",
+   "uses": 21
+  },
+  "flydsl.expr.typing.T.i32x2": {
+   "kind": "property",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L353",
+   "sig": "i32x2() -> ir.Type",
+   "code": "@property\ndef i32x2(self) -> ir.Type:\n    return self.vec(2, Int32.ir_type)",
+   "uses": 1
+  },
+  "flydsl.expr.typing.T.i32x4": {
+   "kind": "property",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L357",
+   "sig": "i32x4() -> ir.Type",
+   "code": "@property\ndef i32x4(self) -> ir.Type:\n    return self.vec(4, Int32.ir_type)",
+   "uses": 7
+  },
+  "flydsl.expr.typing.T.i64": {
+   "kind": "property",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L361",
+   "sig": "i64() -> ir.Type",
+   "code": "@property\ndef i64(self) -> ir.Type:\n    return Int64.ir_type",
+   "uses": 10
+  },
+  "flydsl.expr.typing.T.vec": {
+   "kind": "method",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L309",
+   "sig": "vec(n, elem) -> ir.Type",
+   "code": "def vec(self, n: int, elem: ir.Type) -> ir.Type:\n    return ir.VectorType.get([int(n)], elem)",
+   "via": "flydsl 0.5.3 · flydsl/_mlir/_mlir_libs/_mlir/ir.pyi:L3338",
+   "doc": "Create a vector type",
+   "uses": 2
+  },
+  "flydsl.expr.typing.Vector": {
+   "kind": "class",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L1651",
+   "sig": "class Vector(ArithValue)\nVector(value, shape=None, dtype=None)",
+   "doc": "Thread-local register vector with value semantics.\n\nWraps a flat ``vector<NxTy>`` ir.Value with shape and dtype metadata.\nArithmetic operators are inherited from ArithValue; scalar operands\nare auto-broadcast via ``_coerce_other``.",
+   "uses": 85
+  },
+  "flydsl.expr.typing.Vector.filled": {
+   "kind": "method",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L2262",
+   "sig": "filled(shape, fill_value, dtype) -> 'Vector'",
+   "code": "@classmethod\n@dsl_loc_tracing\ndef filled(cls, shape, fill_value, dtype: Type[Numeric]) -> \"Vector\":\n    shape = cls._canonical_shape(shape)\n    n = cls._numel_from_shape(shape)\n    if isinstance(fill_value, (int, float, bool)):\n        fill_value = dtype(fill_value)\n    elif isinstance(fill_value, Numeric):\n        fill_value = fill_value.to(dtype)\n    else:\n        raise ValueError(f\"expected numeric fill_value, got {type(fill_value)}\")\n    vec_ty = cls.make_type(n, dtype)\n    val = vector.broadcast(vec_ty, fill_value.ir_value())\n    return cls(val, shape, dtype)",
+   "uses": 11
+  },
+  "flydsl.expr.typing.Vector.from_elements": {
+   "kind": "method",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L2212",
+   "sig": "from_elements(elements, dtype=None) -> 'Vector'",
+   "uses": 15
+  },
+  "flydsl.expr.typing.Vector.make_type": {
+   "kind": "method",
+   "src": "flydsl 0.5.3 · flydsl/expr/typing.py:L1769",
+   "sig": "make_type(shape, dtype) -> ir.Type",
+   "code": "@staticmethod\ndef make_type(shape, dtype: Type[Numeric]) -> ir.Type:\n    if not isclass(dtype) or not issubclass(dtype, Numeric):\n        raise TypeError(f\"dtype must be a Numeric type, got {type(dtype)}\")\n    shape = Vector._canonical_shape(shape)\n    return ir.VectorType.get([Vector._numel_from_shape(shape)], dtype.ir_type)",
+   "doc": "Return the flat MLIR vector type for a FlyDSL vector shape/dtype.",
+   "uses": 4
+  },
+  "functools": {
+   "kind": "module",
+   "src": "Python 3.11 · functools.py",
+   "doc": "functools.py - Tools for working with functions and callable objects",
+   "uses": 7
+  },
+  "functools.cache": {
+   "kind": "def",
+   "src": "Python 3.11 · functools.py:L651",
+   "sig": "cache(user_function, /)",
+   "code": "def cache(user_function, /):\n    return lru_cache(maxsize=None)(user_function)",
+   "doc": "Simple lightweight unbounded cache.  Sometimes called \"memoize\".",
+   "uses": 3
+  },
+  "functools.lru_cache": {
+   "kind": "def",
+   "src": "Python 3.11 · functools.py:L479",
+   "sig": "lru_cache(maxsize=128, typed=False)",
+   "doc": "Least-recently-used cache decorator.\n\nIf *maxsize* is set to None, the LRU features are disabled and the cache\ncan grow without bound.\n\nIf *typed* is True, arguments of different types will be cached separately.\nFor example, f(3.0) and f(3) will be treated as distinct calls with\ndistinct results.\n\nArguments to the cached function must be hashable.\n\nView the cache statistics named tuple (hits, misses, maxsize, currsize)\nwith f.cache_info().  Clear the cache and statistics with f.cache_clear().\nAccess the underlying function with f.__wrapped__.\n\nSee:  https://en.wikipedia.org/wiki/Cache_replacement_policies#Least_recently_used_(LRU)",
+   "uses": 1
+  },
+  "importlib": {
+   "kind": "module",
+   "src": "Python 3.11 · importlib/__init__.py",
+   "doc": "A pure Python implementation of import.",
+   "uses": 2
+  },
+  "importlib.import_module": {
+   "kind": "def",
+   "src": "Python 3.11 · importlib/__init__.py:L108",
+   "sig": "import_module(name, package=None)",
+   "code": "def import_module(name, package=None):\n    level = 0\n    if name.startswith('.'):\n        if not package:\n            msg = (\"the 'package' argument is required to perform a relative \"\n                   \"import for {!r}\")\n            raise TypeError(msg.format(name))\n        for character in name:\n            if character != '.':\n                break\n            level += 1\n    return _bootstrap._gcd_import(name[level:], package, level)",
+   "doc": "Import a module.\n\nThe 'package' argument is required when performing a relative import. It\nspecifies the package to use as the anchor point from which to resolve the\nrelative import to an absolute import.",
+   "uses": 1
+  },
+  "inspect": {
+   "kind": "module",
+   "src": "Python 3.11 · inspect.py",
+   "doc": "Get useful information from live Python objects.\n\nThis module encapsulates the interface provided by the internal special\nattributes (co_*, im_*, tb_*, etc.) in a friendlier fashion.\nIt also provides some help for examining source code and class layout.\n\nHere are some of the useful functions provided by this module:\n\n    ismodule(), isclass(), ismethod(), isfunction(), isgeneratorfunction(),\n        isgenerator(), istraceback(), isframe(), iscode(), isbuiltin(),\n        isroutine() - check object types\n    getmembers() - get members of an object that satisfy a given condition\n\n    getfile(), getsourcefile(), getsource() - find an object's source code\n    getdoc(), getcomments() - get documentation on an object\n    getmodule() - determine the module that an object came from\n    getclasstree() - arrange classes so as to represent their hierarchy …",
+   "uses": 5
+  },
+  "inspect.Parameter": {
+   "kind": "class",
+   "src": "Python 3.11 · inspect.py:L2637",
+   "sig": "class Parameter\nParameter(name, kind, *, default=_empty, annotation=_empty)",
+   "doc": "Represents a parameter in a function signature.\n\nHas the following public attributes:\n\n* name : str\n    The name of the parameter as a string.\n* default : object\n    The default value for the parameter if specified.  If the\n    parameter has no default value, this attribute is set to\n    `Parameter.empty`.\n* annotation\n    The annotation for the parameter if specified.  If the\n    parameter has no annotation, this attribute is set to\n    `Parameter.empty`.\n* kind : str\n    Describes how argument values are bound to the parameter.\n    Possible values: `Parameter.POSITIONAL_ONLY`,\n    `Parameter.POSITIONAL_OR_KEYWORD`, `Parameter.VAR_POSITIONAL`,\n    `Parameter.KEYWORD_ONLY`, `Parameter.VAR_KEYWORD`.",
+   "uses": 2
+  },
+  "inspect.Parameter.POSITIONAL_OR_KEYWORD": {
+   "kind": "attr",
+   "src": "Python 3.11 · inspect.py:L2662",
+   "code": "POSITIONAL_OR_KEYWORD   = _POSITIONAL_OR_KEYWORD",
+   "uses": 1
+  },
+  "inspect.Signature": {
+   "kind": "class",
+   "src": "Python 3.11 · inspect.py:L2925",
+   "sig": "class Signature\nSignature(parameters=None, *, return_annotation=_empty, __validate_parameters__=True)",
+   "doc": "A Signature object represents the overall signature of a function.\nIt stores a Parameter object for each parameter accepted by the\nfunction, as well as information specific to the function itself.\n\nA Signature object has the following public attributes and methods:\n\n* parameters : OrderedDict\n    An ordered mapping of parameters' names to the corresponding\n    Parameter objects (keyword-only arguments are in the same order\n    as listed in `code.co_varnames`).\n* return_annotation : object\n    The annotation for the return type of the function if specified.\n    If the function has no annotation for its return type, this\n    attribute is set to `Signature.empty`.\n* bind(*args, **kwargs) -> BoundArguments\n    Creates a mapping from positional and keyword arguments to\n    parameters.\n* bind_partial(*args, **kwargs) -> BoundArguments\n    Creates a partial mapping from positional and keyword arguments\n    to parameters (simulating 'functools.partial' behavior.)",
+   "uses": 1
+  },
+  "inspect.signature": {
+   "kind": "def",
+   "src": "Python 3.11 · inspect.py:L3261",
+   "sig": "signature(obj, *, follow_wrapped=True, globals=None, locals=None, eval_str=False)",
+   "code": "def signature(obj, *, follow_wrapped=True, globals=None, locals=None, eval_str=False):\n    return Signature.from_callable(obj, follow_wrapped=follow_wrapped,\n                                   globals=globals, locals=locals, eval_str=eval_str)",
+   "doc": "Get a signature object for the passed callable.",
+   "uses": 1
+  },
+  "mori": {
+   "kind": "module",
+   "src": "mori 1.2.6.dev20261206 · mori/__init__.py",
+   "uses": 3
+  },
+  "mori.shmem": {
+   "kind": "module",
+   "src": "mori 1.2.6.dev20261206 · mori/shmem/__init__.py",
+   "uses": 7
+  },
+  "mori.shmem.mori_shmem_create_tensor": {},
+  "mori.shmem.shmem_barrier_all": {
+   "kind": "def",
+   "src": "mori 1.2.6.dev20261206 · mori/shmem/api.py:L218",
+   "sig": "shmem_barrier_all()",
+   "code": "def shmem_barrier_all():\n    return mori_cpp.shmem_barrier_all()",
+   "doc": "Global barrier synchronization.\n\nAll PEs must call this function. It blocks until all PEs reach the barrier.",
+   "uses": 1
+  },
+  "mori.shmem.shmem_ptr_p2p": {
+   "kind": "def",
+   "src": "mori 1.2.6.dev20261206 · mori/shmem/api.py:L330",
+   "sig": "shmem_ptr_p2p(dest_ptr, my_pe, dest_pe) -> int",
+   "code": "def shmem_ptr_p2p(dest_ptr: int, my_pe: int, dest_pe: int) -> int:\n    return mori_cpp.shmem_ptr_p2p(dest_ptr, my_pe, dest_pe)",
+   "doc": "Convert local symmetric memory pointer to remote P2P address.\n\nThis function translates a local symmetric memory pointer to the corresponding\nP2P (Peer-to-Peer) accessible address on a remote PE. This is useful for\ndirect GPU-to-GPU memory access within a node.\n\nArgs:\n    dest_ptr: Local symmetric memory pointer (as int/uint64)\n    my_pe: My PE (process element) ID\n    dest_pe: Target PE ID to get P2P address for\n\nReturns:\n    - Non-zero P2P address: If connection uses P2P transport (same node GPUs)\n    - 0: If connection uses RDMA transport (different nodes) or if pointer is invalid",
+   "uses": 1
+  },
+  "os": {
+   "kind": "module",
+   "src": "Python 3.11 · os.py",
+   "doc": "OS routines for NT or Posix depending on what system we're on.\n\nThis exports:\n  - all functions from posix or nt, e.g. unlink, stat, etc.\n  - os.path is either posixpath or ntpath\n  - os.name is either 'posix' or 'nt'\n  - os.curdir is a string representing the current directory (always '.')\n  - os.pardir is a string representing the parent directory (always '..')\n  - os.sep is the (or a most common) pathname separator ('/' or '\\\\')\n  - os.extsep is the extension separator (always '.')\n  - os.altsep is the alternate pathname separator (None or '/')\n  - os.pathsep is the component separator used in $PATH etc\n  - os.linesep is the line separator in text files ('\\r' or '\\n' or '\\r\\n')\n  - os.defpath is the default search path for executables\n  - os.devnull is the file path of the null device ('/dev/null', etc.)\n\nPrograms that import and use 'os' stand a better chance of being\nportable between different platforms.  Of course, they must then\nonly use functions that are defined by all platforms (e.g., unlink\nand opendir), and leave all pathname manipulation to os.path\n(e.g., split and join).",
+   "uses": 2
+  },
+  "os.environ": {
+   "kind": "var",
+   "src": "Python 3.11 · os.py:L769",
+   "code": "environ = _createenviron()",
+   "doc": "unicode environ",
+   "uses": 1
+  },
+  "os.environ.get": {},
+  "torch": {
+   "kind": "module",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/__init__.py",
+   "doc": "The torch package contains data structures for multi-dimensional\ntensors and defines mathematical operations over these tensors.\nAdditionally, it provides many utilities for efficient serialization of\nTensors and arbitrary types, and other useful utilities.\n\nIt has a CUDA counterpart, that enables you to run your tensor computations\non an NVIDIA GPU with compute capability >= 3.0.",
+   "uses": 70
+  },
+  "torch.Tensor": {
+   "kind": "class",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/_tensor.py:L110",
+   "sig": "class Tensor(torch._C.TensorBase)",
+   "uses": 1
+  },
+  "torch.bfloat16": {
+   "kind": "var",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/_C/__init__.pyi:L232",
+   "code": "bfloat16: dtype = ...",
+   "uses": 4
+  },
+  "torch.cat": {
+   "kind": "def",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/_C/_VariableFunctions.pyi:L8979",
+   "sig": "cat(tensors, dim, *, out=None) -> Tensor",
+   "doc": "cat(tensors, dim=0, *, out=None) -> Tensor\n\nConcatenates the given sequence of tensors in :attr:`tensors` in the given dimension.\nAll tensors must either have the same shape (except in the concatenating\ndimension) or be a 1-D empty tensor with size ``(0,)``.\n\n:func:`torch.cat` can be seen as an inverse operation for :func:`torch.split`\nand :func:`torch.chunk`.\n\n:func:`torch.cat` can be best understood via examples.\n\n.. seealso::\n\n    :func:`torch.stack` concatenates the given sequence along a new dimension.\n\nArgs:\n    tensors (sequence of Tensors): Non-empty tensors provided must have the same shape,\n        except in the cat dimension.\n\n    dim (int, optional): the dimension over which the tensors are concatenated\n\nKeyword args:\n    out (Tensor, optional): the output tensor.\n\nExample:: …",
+   "uses": 1
+  },
+  "torch.cuda": {
+   "kind": "module",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/cuda/__init__.py",
+   "doc": "This package adds support for CUDA tensor types.\n\nIt implements the same function as CPU tensors, but they utilize\nGPUs for computation.\n\nIt is lazily initialized, so you can always import it, and use\n:func:`is_available()` to determine if your system supports CUDA.\n\n:ref:`cuda-semantics` has more details about working with CUDA.",
+   "uses": 9
+  },
+  "torch.cuda.current_device": {
+   "kind": "def",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/cuda/__init__.py:L1092",
+   "sig": "current_device() -> int",
+   "code": "def current_device() -> int:\n    _lazy_init()\n    return torch._C._cuda_getDevice()",
+   "doc": "Return the index of a currently selected device.",
+   "uses": 5
+  },
+  "torch.cuda.get_device_properties": {
+   "kind": "def",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/cuda/__init__.py:L620",
+   "sig": "get_device_properties(device=None) -> _CudaDeviceProperties",
+   "code": "def get_device_properties(device: \"Device\" = None) -> _CudaDeviceProperties:\n    _lazy_init()  # will define _get_device_properties\n    device = _get_device_index(device, optional=True)\n    if device < 0 or device >= device_count():\n        raise AssertionError(\"Invalid device id\")\n    return _get_device_properties(device)  # type: ignore[name-defined]",
+   "doc": "Get the properties of a device.\n\nArgs:\n    device (torch.device or int or str, optional): device for which to return the\n        properties of the device.  It uses the current device, given by\n        :func:`~torch.cuda.current_device`, if :attr:`device` is ``None``\n        (default).\n\nReturns:\n    _CudaDeviceProperties: the properties of the device",
+   "uses": 1
+  },
+  "torch.cuda.is_current_stream_capturing": {
+   "kind": "def",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/cuda/graphs.py:L49",
+   "sig": "is_current_stream_capturing() -> bool",
+   "code": "def is_current_stream_capturing() -> bool:\n    return _cuda_isCurrentStreamCapturing()",
+   "doc": "Return True if CUDA graph capture is underway on the current CUDA stream, False otherwise.\n\nIf a CUDA context does not exist on the current device, returns False without initializing the context.",
+   "uses": 1
+  },
+  "torch.cuda.stream": {
+   "kind": "def",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/cuda/__init__.py:L709",
+   "sig": "stream(stream) -> StreamContext",
+   "code": "def stream(stream: Optional[\"torch.cuda.Stream\"]) -> StreamContext:\n    return StreamContext(stream)",
+   "doc": "Wrap around the Context-manager StreamContext that selects a given stream.\n\nArguments:\n    stream (Stream): selected stream. This manager is a no-op if it's\n        ``None``.\n.. note::\n    In eager mode stream is of type Stream class while in JIT it is\n    an object of the custom class ``torch.classes.cuda.Stream``.",
+   "uses": 1
+  },
+  "torch.cuda.synchronize": {
+   "kind": "def",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/cuda/__init__.py:L1098",
+   "sig": "synchronize(device=None) -> None",
+   "code": "def synchronize(device: \"Device\" = None) -> None:\n    _lazy_init()\n    with torch.cuda.device(device):\n        return torch._C._cuda_synchronize()",
+   "doc": "Wait for all kernels in all streams on a CUDA device to complete.\n\nArgs:\n    device (torch.device or int, optional): device for which to synchronize.\n        It uses the current device, given by :func:`~torch.cuda.current_device`,\n        if :attr:`device` is ``None`` (default).",
+   "uses": 1
+  },
+  "torch.device": {
+   "kind": "class",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/_C/__init__.pyi:L103",
+   "sig": "class device\ndevice(device) -> None",
+   "uses": 2
+  },
+  "torch.distributed": {
+   "kind": "module",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/distributed/__init__.py",
+   "uses": 6
+  },
+  "torch.distributed.ReduceOp": {
+   "kind": "class",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/_C/_distributed_c10d.pyi:L118",
+   "sig": "class ReduceOp\nReduceOp(op) -> None",
+   "uses": 1
+  },
+  "torch.distributed.ReduceOp.MAX": {
+   "kind": "attr",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/_C/_distributed_c10d.pyi:L131",
+   "code": "MAX: RedOpType = ...",
+   "uses": 1
+  },
+  "torch.distributed.all_reduce": {
+   "kind": "def",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/distributed/distributed_c10d.py:L2918",
+   "sig": "all_reduce(tensor, op=ReduceOp.SUM, group=None, async_op=False)",
+   "doc": "Reduces the tensor data across all machines in a way that all get the final result.\n\nAfter the call ``tensor`` is going to be bitwise identical in all processes.\n\nComplex tensors are supported.\n\nArgs:\n    tensor (Tensor): Input and output of the collective. The function\n        operates in-place.\n    op (optional): One of the values from\n        ``torch.distributed.ReduceOp``\n        enum.  Specifies an operation used for element-wise reductions.\n    group (ProcessGroup, optional): The process group to work on. If None,\n        the default process group will be used.\n    async_op (bool, optional): Whether this op should be an async op\n\nReturns:\n    Async work handle, if async_op is set to True.\n    None, if not async_op or if not part of the group …",
+   "uses": 1
+  },
+  "torch.distributed.get_world_size": {
+   "kind": "def",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/distributed/distributed_c10d.py:L2430",
+   "sig": "get_world_size(group=None) -> int",
+   "code": "def get_world_size(group: ProcessGroup | None = None) -> int:\n    if _rank_not_in_group(group):\n        return -1\n\n    return _get_group_size(group)",
+   "doc": "Return the number of processes in the current process group.\n\nArgs:\n    group (ProcessGroup, optional): The process group to work on. If None,\n        the default process group will be used.\n\nReturns:\n    The world size of the process group\n    -1, if not part of the group",
+   "uses": 1
+  },
+  "torch.distributed.is_initialized": {
+   "kind": "def",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/distributed/distributed_c10d.py:L1310",
+   "sig": "is_initialized() -> bool",
+   "code": "def is_initialized() -> bool:\n    return GroupMember.WORLD is not None",
+   "doc": "Check if the default process group has been initialized.",
+   "uses": 1
+  },
+  "torch.empty": {
+   "kind": "def",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/_C/_VariableFunctions.pyi:L11952",
+   "sig": "empty(*size, names, memory_format=None, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "empty(*size, *, out=None, dtype=None, layout=torch.strided, device=None, requires_grad=False, pin_memory=False, memory_format=torch.contiguous_format) -> Tensor\n\nReturns a tensor filled with uninitialized data. The shape of the tensor is\ndefined by the variable argument :attr:`size`.\n\n.. note::\n    If :func:`torch.use_deterministic_algorithms()` and\n    :attr:`torch.utils.deterministic.fill_uninitialized_memory` are both set to\n    ``True``, the output tensor is initialized to prevent any possible\n    nondeterministic behavior from using the data as an input to an operation.\n    Floating point and complex tensors are filled with NaN, and integer tensors\n    are filled with the maximum value.\n\nArgs:\n    size (int...): a sequence of integers defining the shape of the output tensor.\n        Can be a variable number of arguments or a collection like a list or tuple. …",
+   "uses": 9
+  },
+  "torch.float32": {
+   "kind": "var",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/_C/__init__.pyi:L227",
+   "code": "float32: dtype = ...",
+   "uses": 9
+  },
+  "torch.float8_e4m3fnuz": {
+   "kind": "var",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/_C/__init__.pyi:L234",
+   "code": "float8_e4m3fnuz: dtype = ...",
+   "uses": 1
+  },
+  "torch.full": {
+   "kind": "def",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/_C/_VariableFunctions.pyi:L13658",
+   "sig": "full(size, fill_value, *, names, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "full(size, fill_value, *, out=None, dtype=None, layout=torch.strided, device=None, requires_grad=False) -> Tensor\n\nCreates a tensor of size :attr:`size` filled with :attr:`fill_value`. The\ntensor's dtype is inferred from :attr:`fill_value`.\n\nArgs:\n    size (int...): a list, tuple, or :class:`torch.Size` of integers defining the\n        shape of the output tensor.\n    fill_value (Scalar): the value to fill the output tensor with. …",
+   "uses": 1
+  },
+  "torch.int32": {
+   "kind": "var",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/_C/__init__.pyi:L247",
+   "code": "int32: dtype = ...",
+   "uses": 10
+  },
+  "torch.int64": {
+   "kind": "var",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/_C/__init__.pyi:L249",
+   "code": "int64: dtype = ...",
+   "uses": 1
+  },
+  "torch.stack": {
+   "kind": "def",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/_C/_VariableFunctions.pyi:L29346",
+   "sig": "stack(tensors, dim=0, *, out=None) -> Tensor",
+   "doc": "stack(tensors, dim=0, *, out=None) -> Tensor\n\nConcatenates a sequence of tensors along a new dimension.\n\nAll tensors need to be of the same size.\n\n.. seealso::\n\n    :func:`torch.cat` concatenates the given sequence along an existing dimension.\n\nArguments:\n    tensors (sequence of Tensors): sequence of tensors to concatenate\n    dim (int, optional): dimension to insert. Has to be between 0 and the number\n        of dimensions of concatenated tensors (inclusive). Default: 0\n\nKeyword args:\n    out (Tensor, optional): the output tensor.\n\nExample::\n\n    >>> x = torch.randn(2, 3)\n    >>> x\n    tensor([[ 0.3367,  0.1288,  0.2345],\n            [ 0.2303, -1.1229, -0.1863]])\n    >>> torch.stack((x, x)) # same as torch.stack((x, x), dim=0)\n    tensor([[[ 0.3367,  0.1288,  0.2345],\n             [ 0.2303, -1.1229, -0.1863]],\n\n            [[ 0.3367,  0.1288,  0.2345],\n             [ 0.2303, -1.1229, -0.1863]]])\n    >>> torch.stack((x, x)).size()\n    torch.Size([2, 2, 3])\n    >>> torch.stack((x, x), dim=1)\n    tensor([[[ 0.3367,  0.1288,  0.2345],\n             [ 0.3367,  0.1288,  0.2345]], …",
+   "uses": 1
+  },
+  "torch.tensor": {
+   "kind": "def",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/_C/_VariableFunctions.pyi:L30817",
+   "sig": "tensor(data, dtype=None, device=None, requires_grad=False, pin_memory=False) -> Tensor",
+   "doc": "tensor(data, *, dtype=None, device=None, requires_grad=False, pin_memory=False) -> Tensor\n\nConstructs a tensor with no autograd history (also known as a \"leaf tensor\", see :doc:`/notes/autograd`) by copying :attr:`data`.\n\n.. warning::\n\n    When working with tensors prefer using :func:`torch.Tensor.clone`,\n    :func:`torch.Tensor.detach`, and :func:`torch.Tensor.requires_grad_` for\n    readability. Letting `t` be a tensor, ``torch.tensor(t)`` is equivalent to\n    ``t.detach().clone()``, and ``torch.tensor(t, requires_grad=True)``\n    is equivalent to ``t.detach().clone().requires_grad_(True)``.\n\n.. seealso::\n\n    :func:`torch.as_tensor` preserves autograd history and avoids copies where possible.\n    :func:`torch.from_numpy` creates a tensor that shares storage with a NumPy array.\n\nArgs:\n    data (array_like): Initial data for the tensor. Can be a list, tuple,\n        NumPy ``ndarray``, scalar, and other types. …",
+   "uses": 2
+  },
+  "torch.uint8": {
+   "kind": "var",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/_C/__init__.pyi:L240",
+   "code": "uint8: dtype = ...",
+   "uses": 11
+  },
+  "torch.where": {
+   "kind": "def",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/_C/_VariableFunctions.pyi:L33454",
+   "sig": "where(condition, self, other) -> Tensor",
+   "doc": "where(condition, input, other, *, out=None) -> Tensor\n\nReturn a tensor of elements selected from either :attr:`input` or :attr:`other`, depending on :attr:`condition`.\n\nThe operation is defined as:\n\n.. math::\n    \\text{out}_i = \\begin{cases}\n        \\text{input}_i & \\text{if } \\text{condition}_i \\\\\n        \\text{other}_i & \\text{otherwise} \\\\\n    \\end{cases}\n\n.. note::\n    The tensors :attr:`condition`, :attr:`input`, :attr:`other` must be :ref:`broadcastable <broadcasting-semantics>`.\n\nArguments:\n    condition (BoolTensor): When True (nonzero), yield input, otherwise yield other\n    input (Tensor or Scalar): value (if :attr:`input` is a scalar) or values selected at indices\n                          where :attr:`condition` is ``True``\n    other (Tensor or Scalar): value (if :attr:`other` is a scalar) or values selected at indices\n                          where :attr:`condition` is ``False``\n\nKeyword args:\n    out (Tensor, optional): the output tensor.\n\nReturns:\n    Tensor: A tensor of shape equal to the broadcasted shape of :attr:`condition`, :attr:`input`, :attr:`other`\n\nExample:: …",
+   "uses": 1
+  },
+  "torch.zeros": {
+   "kind": "def",
+   "src": "torch 2.10.0+rocm7.2.4.lw.git3d3aa833 · torch/_C/_VariableFunctions.pyi:L33698",
+   "sig": "zeros(*size, names, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "zeros(*size, *, out=None, dtype=None, layout=torch.strided, device=None, requires_grad=False) -> Tensor\n\nReturns a tensor filled with the scalar value `0`, with the shape defined\nby the variable argument :attr:`size`.\n\nArgs:\n    size (int...): a sequence of integers defining the shape of the output tensor.\n        Can be a variable number of arguments or a collection like a list or tuple.\n\nKeyword args:\n    out (Tensor, optional): the output tensor.\n    dtype (:class:`torch.dtype`, optional): the desired data type of returned tensor.\n        Default: if ``None``, uses a global default (see :func:`torch.set_default_dtype`).\n    layout (:class:`torch.layout`, optional): the desired layout of returned Tensor.\n        Default: ``torch.strided``.\n    device (:class:`torch.device`, optional): the desired device of returned tensor.\n        Default: if ``None``, uses the current device for the default tensor type\n        (see :func:`torch.set_default_device`). :attr:`device` will be the CPU\n        for CPU tensor types and the current CUDA device for CUDA tensor types.\n    requires_grad (bool, optional): If autograd should record operations on the\n        returned tensor. Default: ``False` …",
+   "uses": 2
+  },
+  "types": {
+   "kind": "module",
+   "src": "Python 3.11 · types.py",
+   "doc": "Define names for built-in types that aren't directly accessible as a builtin.",
+   "uses": 6
+  },
+  "types.SimpleNamespace": {
+   "kind": "var",
+   "src": "Python 3.11 · types.py:L16",
+   "code": "SimpleNamespace = type(sys.implementation)",
+   "uses": 12
+  },
+  "warnings": {
+   "kind": "module",
+   "src": "Python 3.11 · warnings.py",
+   "doc": "Python part of the warnings subsystem.",
+   "uses": 2
+  },
+  "warnings.warn": {},
+  "weakref": {
+   "kind": "module",
+   "src": "Python 3.11 · weakref.py",
+   "doc": "Weak reference support for Python.\n\nThis module is an implementation of PEP 205:\n\nhttps://peps.python.org/pep-0205/",
+   "uses": 2
+  },
+  "weakref.ref": {}
+ }
+}

@@ -1,0 +1,101 @@
+<p>当 batch 到数百~上万 token / 卡，small_M 的固定槽显存会爆，而且等 Dispatch 全部结束才开算会浪费 xGMI 与计算的重叠。main 与 hybrid 共用一套 <b>5-kernel 跨卡协议</b>：
+先用很轻的 prep + plan 算出紧凑的行布局和「按对端需要的先后排序的发送表」，再在一个持久化大核里让 Dispatch、GEMM1、GEMM2 与 Combine 全部重叠。</p>
+<div class="diagram-box">
+  <svg class="diagram" viewBox="0 0 860 350" width="860" height="350">
+    <defs>
+      <marker id="hb-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#1f6feb"/></marker>
+      <marker id="hb-o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/></marker>
+      <marker id="hb-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#2da44e"/></marker>
+      <marker id="hb-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#a371f7"/></marker>
+    </defs>
+    <text x="16" y="20" font-size="13" font-weight="700" fill="currentColor">Hybrid / Main 跨卡 5-Kernel 流水时序图（内核 4 内 Dispatch / GEMM1 / GEMM2-Combine 全重叠）</text>
+
+    <!-- 5 Kernel headers -->
+    <rect x="16" y="34" width="108" height="26" rx="5" fill="#58a6ff" fill-opacity="0.18" stroke="#58a6ff"/>
+    <text x="70" y="51" text-anchor="middle" font-size="11" font-weight="700" fill="currentColor">K1: quant_k</text>
+
+    <rect x="132" y="34" width="132" height="26" rx="5" fill="#d97706" fill-opacity="0.18" stroke="#d97706"/>
+    <text x="198" y="51" text-anchor="middle" font-size="11" font-weight="700" fill="currentColor">K2: prep_k (1WG)</text>
+
+    <rect x="272" y="34" width="128" height="26" rx="5" fill="#2563eb" fill-opacity="0.18" stroke="#2563eb"/>
+    <text x="336" y="51" text-anchor="middle" font-size="11" font-weight="700" fill="currentColor">K3: plan_k</text>
+
+    <rect x="408" y="34" width="322" height="26" rx="5" fill="#2da44e" fill-opacity="0.20" stroke="#2da44e" stroke-width="1.5"/>
+    <text x="569" y="51" text-anchor="middle" font-size="11.5" font-weight="700" fill="currentColor">K4: mega_kernel (8-XCD 持久重叠大核)</text>
+
+    <rect x="738" y="34" width="108" height="26" rx="5" fill="#a371f7" fill-opacity="0.18" stroke="#a371f7"/>
+    <text x="792" y="51" text-anchor="middle" font-size="11" font-weight="700" fill="currentColor">K5: finish_k</text>
+
+    <!-- Rank A lane -->
+    <rect x="16" y="70" width="830" height="112" rx="8" fill="#1f6feb" fill-opacity="0.05" stroke="#1f6feb" stroke-dasharray="4,3"/>
+    <text x="24" y="88" font-size="11.5" font-weight="700" fill="#1f6feb">Rank A</text>
+
+    <rect x="22" y="96" width="98" height="74" rx="5" fill="#58a6ff" fill-opacity="0.14" stroke="#58a6ff"/>
+    <text x="71" y="116" text-anchor="middle" font-size="10.2" font-weight="700" fill="currentColor">量化 x→x8/xs</text>
+    <text x="71" y="134" text-anchor="middle" font-size="10" fill="#59636e">清零 out[T,H]</text>
+    <text x="71" y="152" text-anchor="middle" font-size="9.5" fill="#59636e">(备接原子加)</text>
+
+    <rect x="134" y="96" width="128" height="74" rx="5" fill="#d97706" fill-opacity="0.14" stroke="#d97706"/>
+    <text x="198" y="114" text-anchor="middle" font-size="10.2" font-weight="700" fill="currentColor">互写 ws.counts</text>
+    <text x="198" y="131" text-anchor="middle" font-size="9.8" fill="#59636e">CFLAG=epoch 同步</text>
+    <text x="198" y="148" text-anchor="middle" font-size="9.8" fill="#59636e">算队列/hybrid_split</text>
+
+    <rect x="274" y="96" width="124" height="74" rx="5" fill="#2563eb" fill-opacity="0.14" stroke="#2563eb"/>
+    <text x="336" y="114" text-anchor="middle" font-size="10.2" font-weight="700" fill="currentColor">按 send_key 桶排</text>
+    <text x="336" y="131" text-anchor="middle" font-size="9.8" fill="#59636e">先发队列头部 block</text>
+    <text x="336" y="148" text-anchor="middle" font-size="9.8" fill="#59636e">写 expected/task_list</text>
+
+    <!-- K4 Mega Kernel inside Rank A: overlapping bars -->
+    <rect x="412" y="92" width="314" height="82" rx="6" fill="#2da44e" fill-opacity="0.09" stroke="#2da44e"/>
+    <rect x="420" y="99" width="150" height="20" rx="3" fill="#f85149" fill-opacity="0.28" stroke="#f85149"/>
+    <text x="495" y="113" text-anchor="middle" font-size="9.5" font-weight="700" fill="currentColor">Producer: P2P发路由 → ARRIVED++</text>
+    <rect x="458" y="123" width="175" height="20" rx="3" fill="#1f6feb" fill-opacity="0.28" stroke="#1f6feb"/>
+    <text x="545" y="137" text-anchor="middle" font-size="9.5" font-weight="700" fill="currentColor">GEMM1(u): 等 ARRIVED → 写 a2 → done++</text>
+    <rect x="522" y="147" width="196" height="20" rx="3" fill="#2da44e" fill-opacity="0.30" stroke="#2da44e"/>
+    <text x="620" y="161" text-anchor="middle" font-size="9.5" font-weight="700" fill="currentColor">GEMM2(u-2): 等 done → BF16原子加→源out</text>
+
+    <rect x="740" y="96" width="100" height="74" rx="5" fill="#a371f7" fill-opacity="0.16" stroke="#a371f7"/>
+    <text x="790" y="115" text-anchor="middle" font-size="10.2" font-weight="700" fill="currentColor">清 ARRIVED</text>
+    <text x="790" y="133" text-anchor="middle" font-size="9.8" fill="#59636e">FFLAG=epoch</text>
+    <text x="790" y="151" text-anchor="middle" font-size="9.8" fill="#59636e">calls[0]++</text>
+
+    <!-- Rank B lane -->
+    <rect x="16" y="212" width="830" height="106" rx="8" fill="#2da44e" fill-opacity="0.05" stroke="#2da44e" stroke-dasharray="4,3"/>
+    <text x="24" y="230" font-size="11.5" font-weight="700" fill="#2da44e">Rank B (Peer)</text>
+    <rect x="22" y="238" width="98" height="68" rx="5" fill="#58a6ff" fill-opacity="0.12" stroke="#58a6ff"/>
+    <text x="71" y="276" text-anchor="middle" font-size="10" fill="#59636e">quant + zero out</text>
+    <rect x="134" y="238" width="128" height="68" rx="5" fill="#d97706" fill-opacity="0.12" stroke="#d97706"/>
+    <text x="198" y="276" text-anchor="middle" font-size="10" fill="#59636e">prep + CFLAG 同步</text>
+    <rect x="274" y="238" width="124" height="68" rx="5" fill="#2563eb" fill-opacity="0.12" stroke="#2563eb"/>
+    <text x="336" y="276" text-anchor="middle" font-size="10" fill="#59636e">plan 桶排序</text>
+    <rect x="412" y="238" width="314" height="68" rx="5" fill="#2da44e" fill-opacity="0.12" stroke="#2da44e"/>
+    <text x="569" y="266" text-anchor="middle" font-size="10.5" font-weight="700" fill="currentColor">Rank B Mega Kernel (双向并发)</text>
+    <text x="569" y="286" text-anchor="middle" font-size="9.8" fill="#59636e">收 Rank A 的 recv_a · 回写 BF16 原子到 Rank A 的 out</text>
+    <rect x="740" y="238" width="100" height="68" rx="5" fill="#a371f7" fill-opacity="0.12" stroke="#a371f7"/>
+    <text x="790" y="276" text-anchor="middle" font-size="10" fill="#59636e">finish + FFLAG</text>
+
+    <!-- Cross-GPU arrows -->
+    <path d="M 198 170 L 198 238" stroke="#d97706" stroke-width="1.6" stroke-dasharray="3,2" marker-end="url(#hb-o)"/>
+    <text x="234" y="202" font-size="9.5" font-weight="700" fill="#d97706">counts+CFLAG</text>
+
+    <path d="M 480 174 L 480 238" stroke="#f85149" stroke-width="1.8" marker-end="url(#hb-o)"/>
+    <text x="480" y="202" text-anchor="middle" font-size="9.5" font-weight="700" fill="#f85149">recv_a + ARRIVED++</text>
+
+    <path d="M 625 238 L 625 174" stroke="#2da44e" stroke-width="1.8" marker-end="url(#hb-g)"/>
+    <text x="646" y="202" text-anchor="middle" font-size="9.5" font-weight="700" fill="#2da44e">BF16 atomic_add → out</text>
+
+    <path d="M 790 170 L 790 238" stroke="#a371f7" stroke-width="1.6" stroke-dasharray="3,2" marker-end="url(#hb-p)"/>
+    <text x="820" y="202" text-anchor="middle" font-size="9.5" font-weight="700" fill="#a371f7">FFLAG</text>
+
+    <text x="16" y="338" font-size="11" fill="#2da44e">特点：块级细粒度流式点火（无需等 Dispatch 全完）、支持 256r/128r 混合任务、无需全卡 Co-residency 绝不死锁。</text>
+  </svg>
+  <div class="diagram-caption">图 ★-2：Hybrid / Main 5-Kernel 跨卡深度重叠流水时序图</div>
+</div>
+<pre class="algo" title="main / hybrid：每次调用的 5 个内核（每个 rank）">\Input{本卡 $\v{x}$、$\v{ids}$、$\v{wts}$；epoch $\v{ep.ep}$}
+\State ① quant：$\v{ep.x8}, \v{ep.xs} \gets$ 量化 $\v{x}$；$\v{ep.out} \gets 0$ \Comment{安全：对端要等本卡 CF 才往 out 加}
+\State ② prep（1 个 WG）：交换计数矩阵 $\v{ep.C}$；wait $\v{ep.cflag}[\cdot] = \v{ep.ep}$；算行布局与 8 个 XCD 队列起点 \Comment{各卡读到同一份 C：布局一致}
+\State ③ plan：按 $\v{ep.key}$ 桶排序本卡路由 → $\v{ep.SR}, \v{ep.SI}$ \Comment{Producer 永远先发对端最先要算的 block}
+\State ④ mega：Producer 写穿远端行，每写完 8 条路由逐条加对端 $\v{ep.arr}$；block 到齐即 GEMM1；GEMM2 落后两组，BF16 原子加回源卡 $\v{ep.out}$
+\State ⑤ finish：$\v{ep.fflag}^{(\cdot)}[\mathrm{me}] \gets \v{ep.ep}$；wait 全卡；$\v{ep.calls}[0] \gets \v{ep.ep}$ \Comment{本卡大核退出 = 它发出的远端原子都已完成}</pre>
+<p><b>main 与 hybrid 的区别只在 ④ 的任务</b>：main 只有 128 行的 main 任务；hybrid 由 prep/plan 写任务表，满 256 行（或尾块 &gt; <code>tail_min</code>）的部分作为 large_M 任务（两块一组），
+其余作为 main 任务，两类任务的 GEMM1 / GEMM2 tile 数相同，所以在队列里配对、滞后的方式完全一样。</p>

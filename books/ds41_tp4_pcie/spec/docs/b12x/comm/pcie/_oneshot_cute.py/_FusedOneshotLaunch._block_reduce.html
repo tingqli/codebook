@@ -1,0 +1,1 @@
+<p>CTA 内的标准两级归约：每个 warp 用 5 次 <code>shuffle_sync_down</code>（16、8、4、2、1）把 32 个值加到 lane 0，lane 0 写进共享内存 <code>warp_sums</code>，同步后 warp 0 把各 warp 的和再归约一次。只有线程 0 拿到完整的和，调用方也只让线程 0 使用它：单 CTA 一行时直接算 inv_rms 写进共享内存；一行跨多个 CTA 时把部分和写进本端信号区的 RMS 区。</p><p>它归约的是本 CTA 负责的那些列的平方和，来自 FP32 累加器（舍入之前），所以 RMS 用的是未舍入的和。</p>

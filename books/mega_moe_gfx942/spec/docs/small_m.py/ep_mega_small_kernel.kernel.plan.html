@@ -1,0 +1,3 @@
+<p>所有 WG 都执行（wave 0 计算，barrier 后全 WG 可见）：lane l 读 expert <code>l, l+64, …</code> 的 <code>run[e]</code>（截到 TMAX），m-tile 数
+<code>nt = ceil(c / BM)</code>，用 6 步 shuffle 做 wave 内前缀和得到每个 expert 的首个 m-tile <code>tb[e]</code>，<code>tb[E_LOCAL]</code> 是 m-tile 总数。超过 64 个 expert 时分多趟，
+每趟加上前几趟的总数。读 <code>run</code> 用 system-scope load：它是别的卡原子加出来的。</p>

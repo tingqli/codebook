@@ -1,0 +1,8 @@
+<p>把队列内的 ticket 号映射成具体任务：</p>
+<ul>
+<li><code>ticket &lt; queue_producers</code>：Producer（全局编号 <code>queue·2 + ticket</code>，共 16 个）；</li>
+<li>其余 <code>index = ticket − 2</code>：队列的 block 两两成组（<code>pair = 2</code>），组内两个 block 的 tile 交替出票——两个 block 几乎同时读同一个 W tile，第二个命中 L2；</li>
+<li>三段：<b>Head</b> 前 <code>lead = min(groups, LAG)</code> 组只有 GEMM1；<b>Mid</b> 每组 <code>gate_tasks</code> 个 GEMM1(u) 后跟 <code>down_tasks</code> 个 GEMM2(u − lead)；<b>Tail</b> 最后 lead 组的 GEMM2。</li>
+</ul>
+<p>LAG = 2：GEMM2 去等刚开始的 GEMM1 会空转（LAG=0），全部 GEMM1 之后再跑 GEMM2 则 combine 堆到最后、a2 早已被挤出 L2（LAG=∞）。
+奇数个 block 时最后一组的搭档任务为空（<code>local ≥ own</code> 直接跳过）。hybrid 从任务表取 <code>task = 首 block·2 + is_large</code> 与本地 expert；main 的 task 就是 block。</p>

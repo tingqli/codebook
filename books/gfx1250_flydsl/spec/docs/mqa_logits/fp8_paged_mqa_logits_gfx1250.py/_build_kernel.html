@@ -1,0 +1,1 @@
+<p>按 (头数, next_n, 块大小, ctx 步长, unroll, wave 数, 宽缓存, 行宽) 编译。每个 WMMA 是 <code>v_wmma_f32_16x16x128_fp8_fp8</code>（<a class="line-jump" data-jump="mla_gfx1250/mla_common.py::make_fp8_wmma_atom">make_fp8_wmma_atom</a>）：M = 16 个头、N = 16 个 token。每个值 relu(acc · scale) · w 在 lane 内对头累加，最后 permlanex16 加上另一半 wave 的 8 个头；只有 half 0 的 lane 写出。</p>

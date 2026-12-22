@@ -1,0 +1,1 @@
+<p>每个 binding 都是一个 _LazyExtern：import 时不碰 bitcode（.bc 可以还不存在），第一次在追踪中被调用时才做三件事：问 FlyDSL 当前编译的目标架构；<code>find_cco_link_libs(arch)</code> 定位（必要时构建）bitcode；<code>link_extern(ffi(symbol, args, ret), bitcode_path=…)</code> 生成可调用对象并按 bitcode 路径缓存。调用它就把 bitcode 登记为正在追踪的 kernel 的链接库。架构每次都重新问，因为同一进程里可能为不同架构编译 kernel。</p>

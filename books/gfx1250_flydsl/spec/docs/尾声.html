@@ -1,0 +1,1 @@
+<p>MX 模式直接取累加器；PTPC 先 pipeline_fence(0)，再乘 A 行、B 列的 scale。每个 lane 把 8 个值写进 LDS 的 C 暂存（行 lane16、列 kgrp·8 起），<a class="line-jump" data-jump="gemm_common_gfx1250.py::flush_lds_store">flush_lds_store</a> 加屏障后用 TDM 整块存出：行数截到 mn_oob，split-K 写第 bid_z 个 FP32 平面，由 <a class="line-jump" data-jump="gemm_a8w8_splitk_reduce_gfx1250.py::compile_gemm_a8w8_splitk_reduce">独立的规约 kernel</a> 相加。</p>

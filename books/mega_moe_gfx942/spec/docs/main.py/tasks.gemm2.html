@@ -1,0 +1,17 @@
+<pre class="algo" title="\code{gemm2}：等 done → GEMM2 → 原子回传">\Input{block $\v{gm.b}$ 的 256 列输出块 $\v{gm.n}$}
+\Output{预取的下一张票}
+\State A $\gets$ 本卡 $\v{gm.a2}$ 中 block 的行
+\State \Call{Gemm2Task}{$\v{gm.e}, \v{gm.b}, \v{gm.n}$；wait, weights, scatter} \Comment{a2 scale 比值重缩放；epilogue 乘 fin × 通道因子 × 路由权重，bf16 存进 LDS}
+\Function{wait}{}
+\If{wave $= 0$} 自旋到 $\v{gm.done}[\v{gm.b}] \ge \v{gm.NG}$ \Comment{agent scope：写者是本卡别的 XCD 上的 GEMM1}
+\State barrier
+\EndFunction
+\Function{weights}{行块 $m$}
+\Return 本 lane 4 行的 $\v{gm.rW}$ \Comment{一次 16 B load}
+\EndFunction
+\Function{scatter}{$R$}
+\ForPar{tile 行 $r$，$r &lt; \v{gm.nv}$ 且 down_id$_r \ge 0$} \Comment{每行 32 lane，每趟 128 B}
+\State $\mathrm{rank}_r, \mathrm{token}_r \gets$ down_id$_r$
+\State $\v{ep.out}^{(\mathrm{rank}_r)}[\mathrm{token}_r,\ 256\v{gm.n} : 256\v{gm.n} + 256] \mathrel{+}= \mathrm{tile}[r]$ \Comment{BF16x2 原子、agent scope：out 在 MORI 堆里不缓存，加法在所属 GPU 的内存上执行}
+\EndFor
+\EndFunction</pre>

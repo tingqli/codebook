@@ -1,0 +1,1 @@
+<p>max_seqlen_k ≤ n_block 时整个 KV 只有一个 tile：8 个 wave 同一份 trace，LO 发 K、HI 发 V，读 Q 之后只有一次屏障，然后 QK → 预发 PV 的环头 → softmax → PV，O 暂存在槽 1 / 2，尾声不需要会合。</p>

@@ -1,0 +1,2 @@
+<p>运行期的 for 循环（<code>@flyc.jit</code> 使它成为真正的循环，而不是 trace 时展开）：每轮 <code>2·PF</code> 个 K-tile，第 q 个 tile 用 W 缓冲
+<code>(q % PF, q / PF)</code>，预取 W、写下一 A、读下下 A 三个开关全开。最后 <code>2·PF + KT_REST</code> 个 tile 在循环后展开，按位置关掉越界的预取。</p>

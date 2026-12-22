@@ -1,0 +1,14 @@
+<p>expert e 的 <code>[row0, row0+n_valid)</code> 行 × inter 列 <code>[n·128, (n+1)·128)</code> 的 gate 与 up（W1 的第 <code>e·2I + gu·I + 列</code> 行）。每 wave 负责 16 列 gate + 16 列 up，
+所以 SiLU(gate)·up 在寄存器里就能配对——为此 MFMA 交换 A/B（<code>TR=True</code>），让 lane 持有同一行的 gate 与 up：[[tv:mfma_c_tr|C，TR=True]]。</p>
+<pre class="algo" title="\code{gemm1_task}：gate/up GEMM → SiLU·up → FP8 a2">\Input{expert $\v{gm.e}$ 的行 $[\mathrm{row}_0, \mathrm{row}_0 + \v{gm.nv})$，inter 列块 $\v{gm.n}$；调用方的 wait、done、after_k}
+\Output{这些行 × 列 $[128\v{gm.n}, 128\v{gm.n} + 128)$ 的 $\v{gm.a2}$ 与 $\v{gm.a2s}$}
+\State $\v{gm.R} \gets$ 不小于 $\v{gm.nv}$ 的行变体 \Comment{_dispatch_rows}
+\State 每 wave 16 列 gate + 16 列 up：W1 的第 $2I\v{gm.e} + \mathrm{gu} \cdot I + \text{列}$ 行；读这些列的通道指数 \Comment{TR = True：lane 持有同一行的 gate 与 up}
+\State 发出 W 预取；wait() \Comment{A 的行到齐才读 A}
+\State $\v{gm.gamma}, \v{gm.fin} \gets$ \Call{Ratios}{x scale} \Comment{per_token 只有 $\v{gm.fin}$}
+\State $\v{acc} \gets$ \Call{Run}{$\v{gm.R}$}，每个 128-K 组 $g$ 开头 $\v{acc} \gets \v{acc} \cdot \v{gm.gamma}_g$ \Comment{\Call{MakeCore}{W1, A} 建的 K-loop：W 流式解码，A 经 LDS}
+\State after_k() \Comment{此后任务不再等任何信号}
+\State \Call{Gemm1Epilogue}{$\v{gm.R}, \v{acc}$}
+\State wait vmcnt $= 0$；barrier \Comment{$\v{gm.a2}$ 已写穿}
+\If{wave $= 0$} done()</pre>
+<p>行变体由 <a class="line-jump" data-jump="kloop.py::_dispatch_rows">_dispatch_rows</a> 分派：<code>n_valid ≤ 16</code> 走 16 行版本，以此类推（嵌套 if：FlyDSL 里编译期 if 接运行期 elif 不可靠）。</p>

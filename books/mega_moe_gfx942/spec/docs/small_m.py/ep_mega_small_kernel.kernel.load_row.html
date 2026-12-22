@@ -1,0 +1,2 @@
+<p>一行 bf16 x 由整个 wave 读：每个 1024 列块里 lane L 读 <code>c·512 + h·4 + L·8</code> 处的 2 个 16 B（共 16 个 bf16 列），所以每 lane 持有 <code>CH = H/1024</code> 组 × 2 × 8 列。
+这个分布让后面 8 个相邻 lane 恰好覆盖一个 128 列量化组。[[tv:load_row_x|这一行 x 的 TV layout]]</p>

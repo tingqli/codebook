@@ -1,0 +1,719 @@
+{
+ "var_meta": {},
+ "params": {
+  "v_hdim": "V/O 头维（编译期，64/128/256）",
+  "qk_hdim": "QK 头维（编译期，64/128/192/256）",
+  "num_q_tiles_per_wave": "每 wave 的 16 行 q tile 数（1 或 2），BLOCK_M = 16 × 它 × 8",
+  "gqa_ratio": "GQA 组大小 nheads_q / nheads_kv（编译期）",
+  "buf": "stage 的 LDS 字节基址",
+  "ptr_K": "K 张量（token × kv 头 × qk_hdim；分页时为池的 token 行视图）",
+  "ptr_V": "V 张量（token × kv 头 × v_hdim；分页时为池的 token 行视图）",
+  "stride_k_seq": "K 的 token 步长（元素）",
+  "stride_v_seq": "V 的 token 步长（元素）",
+  "stride_k_head": "K 的头步长（元素）",
+  "stride_v_head": "V 的头步长（元素）",
+  "window_left": "左窗口宽度（运行期 Int32，≥0，仅 mask_left 时读）",
+  "window_right": "右窗口宽度（运行期 Int32，causal 时为 0，仅 mask_right 时读）",
+  "ptr_sink": "每头 sink logit [nheads_q] fp32（无 sink 时为占位指针）",
+  "ptr_O": "O 输出张量（bf16/f16，token × q 头 × v_hdim）",
+  "stride_o_seq": "O 的 token 步长（元素）",
+  "stride_o_head": "O 的头步长（元素）",
+  "ptr_LSE": "LSE 输出缓冲（fp32；不需要时为占位指针）",
+  "stride_lse_seq": "LSE 的 token 步长（元素）",
+  "stride_lse_head": "LSE 的头步长（元素）",
+  "elem_dtype": "元素类型 fx.BFloat16 或 fx.Float16（编译期）",
+  "ptr_Q": "Q 张量（token × q 头 × qk_hdim，bf16/f16）",
+  "softmax_scale": "softmax 缩放系数（f32），与 LOG2E 相乘后折入 Q",
+  "stride_q_seq": "Q 的 token 步长（元素）",
+  "stride_q_head": "Q 的头步长（元素）",
+  "ks": "K 步",
+  "has_sink": "编译期：是否把每头 sink logit 计入 softmax 分母",
+  "return_lse": "编译期：是否输出 LSE",
+  "stream": "HIP stream",
+  "lds_base_idx": "LDS 字节基址",
+  "q_len": "本 batch 的有效 Q token 数",
+  "k": "K 步",
+  "stage": "slot",
+  "sbuf": "scale 的 LDS 指针",
+  "ksl": "k-tile 内第几个 k128",
+  "q_start": "本 batch 首个 Q token 在全局张量中的下标",
+  "warp_idx": "运行期 wave 号 0..7",
+  "dtype_str": "元素类型名 'bf16' 或 'fp16'",
+  "shape": "视图形状",
+  "byte_offset": "字节偏移",
+  "desc": "已建好的 2-D TDM 描述符",
+  "n_block": "KV tile 宽度（编译期，一个 QK GEMM tile 的 kv 列数）",
+  "mask_left": "编译期：是否有左边界（window_left 有限）",
+  "mask_right": "编译期：是否有右边界（causal 或 window_right 有限）",
+  "m_waves": "M 方向 wave 数",
+  "n_waves": "N 方向 wave 数",
+  "m": "M",
+  "n": "N",
+  "op": "操作数描述",
+  "hidden_dim": "hidden 元素数",
+  "addr_comb_inp": "comb_inp：peer 的 gemm2 写入的槽行，token t 的第 k 个槽在第 t*topk+k 行，行距 slot_stride_nbytes",
+  "addr_out": "输出 [tokens, hidden] bf16",
+  "cur_rank_num_token": "本 rank 的 token 数",
+  "addr_shared": "shared 专家输出 [tokens, hidden] bf16（add_shared 时使用）",
+  "stride": "视图步长",
+  "batch_size": "序列数 B",
+  "my_jobs": "本 wave 的 TDM 作业",
+  "kv_len": "本 batch 的有效 K/V token 数",
+  "is_lo": "运行期布尔：warp_idx 小于 4",
+  "lse_num_records_bytes": "LSE buffer resource 的字节上界（Int64）",
+  "one_kv_tile": "编译期：每个 WG 只有 1 个 KV tile 时改用单 tile 核心",
+  "ptr_cu_seqlens_q": "Q 累计长度 cu_seqlens_q / qo_indptr（int32，batch+1 项）",
+  "num_heads_kv": "KV 头数（grid.y）",
+  "causal": "为真时把右窗口强制为 0",
+  "window_size": "(左, 右) 滑窗宽度，-1 表示该侧无限；只把有限性编进 kernel",
+  "out": "可选的输出缓冲；None 时在此分配",
+  "sink": "可选每头 sink logit [nheads_q] fp32",
+  "block_m": "M tile",
+  "block_n": "N tile",
+  "interleave": "是否交错调度",
+  "k_step": "K 步",
+  "parity": "wave 奇偶",
+  "i32_m": "M",
+  "i32_ldc": "C 行步长（元素）",
+  "off": "元素偏移",
+  "bank": "目标 bank",
+  "ptr": "LDS 指针",
+  "prefetch_kt": "要预取的 K tile（None 不预取）",
+  "topk": "选出的块数 topk",
+  "col": "列号（块号）",
+  "npes": "rank 数",
+  "experts_per_token": "topk",
+  "p": "peer 编号",
+  "slice_id": "K1024 切片序号（编译期常量）",
+  "weights": "头权重 [B·next_n, H] fp32",
+  "context_lens": "上下文长度 int32，[B] 或 [B, next_n]",
+  "kv_indices": "页表 [B, max_blocks] int32",
+  "tile": "16-token tile 号",
+  "arg_c": "输出 C 的全局指针：stage-1 为激活后输出（bf16/f16；量化时为 fp8 或 fp4 字节，每行 N/2 或 N/4 字节），stage-2 为 M×N 的 bf16/f16（EP scatter 时不写它）",
+  "arg_a": "激活 A 的全局指针（连续 M 行，每行 K 字节 fp8 或 K/2 字节 fp4，行距可由 a_row_stride_bytes 给定；a_preshuffled 时为 (M/16, K/128, 4, 16, 16 字节) 打包）",
+  "arg_b": "预洗牌 MXFP4 权重 B 的全局指针（每专家 N/16 个 16 行组，每组 (K/2)×16 字节，16 行在 K 方向交错）",
+  "arg_scale_a": "激活 E8M0 尺度的全局指针（默认每 wmma_m_rep×16 行一个超行，超行内 (k128, wm, lane16) 交错，每 dword 4 个 k32 块；row_major_ascale 时为每行 K/128 个 dword）",
+  "arg_scale_b": "权重 E8M0 尺度的全局指针（每专家 ceil(N/32) 个 32 行超行，每超行 K128×32 个 dword）",
+  "arg_m_tile_map": "psum 表：int32[n_experts]，每个专家有效行的（未填充）结束行号；专家起点按 tile 对齐，末项为总有效行数",
+  "arg_bias": "偏置指针（每专家 N 个值，类型由 has_bias 决定：bf16 / f32 / f16）",
+  "arg_quant_scale": "stage-1 量化输出的 E8M0 尺度缓冲（按 GEMM2 A 尺度的 16 行交错布局，M×ceil(N/256) 个 dword）",
+  "arg_ep_row_map": "EP scatter 行表：每行两个 int32（目标 = pe×ep_destination_stride + slot，负值表示丢弃；路由权重的 f32 位）",
+  "f32_swiglu_limit": "SiLU/SwiGLU 的截断值（gate 取 min(g, limit)，up 夹到 ±limit）",
+  "f32_situ_beta": "SiTUv2 激活的 beta 参数",
+  "f32_situ_linear_beta": "SiTUv2 激活的线性项 beta 参数",
+  "arg_m_expert_tile_map": "direct_expert_map 时每 expert_tile_m 行一项的专家表（packed 时为 i64：低 31 位专家号、符号位表示与上一任务同专家、高 32 位为专家结束行）；否则为编译期 0",
+  "scale_f32": "f32 正向尺度 2^(e8m0−127)",
+  "kv_start": "本 batch 首个 K/V token 的下标（分页时为 0）",
+  "lds_base": "整块 LDS 的基址（fx.Int32，由 _alloc_lds 一次分配）",
+  "slot": "槽的低半基址（LDS 字节地址）",
+  "b": "低半区基址",
+  "slot_idx": "物理槽号",
+  "t": "tile 序号（fx.Int32）",
+  "row0": "tile 首行（批内相对）",
+  "page_indices": "分页时本条带的页号列表，否则 None",
+  "j": "K load 序号",
+  "lse_base_elems": "本 batch 的 LSE 区起始元素偏移",
+  "ptr_kv_indptr": "每 batch 在页号表中的区间（int32，batch+1 项）",
+  "ptr_kv_page_indices": "页号表（int32）",
+  "ptr_kv_last_page_lens": "每 batch 末页的有效 token 数（int32）",
+  "num_page_entries": "页号表总项数（作 s_buffer_load 的边界）",
+  "num_pool_rows": "页池 token 行总数 = num_blocks × page_size",
+  "ptr_cu_seqlens_k": "K 累计长度 cu_seqlens_k（int32，batch+1 项）",
+  "stride_lse_batch": "LSE 的 batch 步长（元素，BSHD 布局）",
+  "seq_len_q": "统一 Q 序列长度（BSHD）",
+  "seq_len_k": "统一 K 序列长度（BSHD）",
+  "max_seqlen_k": "batch 内最大 K 长度",
+  "max_seqlen_q": "batch 内最大 Q 长度（决定 grid.x）",
+  "q": "Q [total_q, nheads_q, qk_hdim]（bf16/fp16）",
+  "lse": "可选的 LSE 缓冲；return_lse 且为 None 时在此分配",
+  "group_m": "tile swizzle 的 GROUP_M",
+  "dtype_id": "数据类型编号（2 为 bf16，3 为 fp16）",
+  "mma_m": "WMMA M",
+  "mma_n": "WMMA N",
+  "mma_k": "WMMA K",
+  "b_k_contiguous": "B 是否 K 连续（NT）",
+  "block_k": "K tile",
+  "has_bias": "是否加 bias",
+  "tile_shape": "tile 形状",
+  "stage_size": "每个 stage 的元素数",
+  "operand": "'a' 或 'b'",
+  "pointer": "片段 LDS 指针",
+  "n_fast": "True 时 N 最快变化",
+  "at_boundary": "是否为本 tile 的最后一个 K 步",
+  "ai": "累加器序号",
+  "i32_cm": "运行时 cluster_m",
+  "out_is_f16": "输出 f16（否则 bf16）",
+  "cluster_n": "cluster 在 N 方向的 WG 数（1..15）",
+  "i32_n": "N",
+  "i32_k": "K",
+  "base": "全局基指针",
+  "v": "要存入的向量",
+  "act": "A 片段（WMMA 的 B 操作数）",
+  "wt": "B 片段（WMMA 的 A 操作数）",
+  "wm0": "象限起始 A 片段",
+  "wn0": "象限起始 B 片段",
+  "sa_k": "A scale 字列表",
+  "sb_k": "B scale 字列表",
+  "i": "种子片段序号",
+  "need": "开始前必须完成的 DS 标记",
+  "m_warp": "M 方向 wave 数",
+  "n_warp": "N 方向 wave 数",
+  "s": "stage 序号",
+  "wn": "16 列块序号",
+  "partials": "部分和基址",
+  "dtype": "元素类型",
+  "use_cluster": "True 时用 cluster 屏障",
+  "g": "gate 值（f32）",
+  "u": "up 值（f32）",
+  "limit_f32": "夹取上界",
+  "neg_limit_f32": "up 的夹取下界",
+  "consts": "situv2_consts 的结果",
+  "pairs": "(gate, up) f32 对的列表",
+  "range_constexpr": "FlyDSL 的 range_constexpr（编译期展开）",
+  "columns": "平面列数",
+  "arena": "cco 对称内存 arena 句柄",
+  "addr_xdb_flag": "本地 i64 调用计数（phase）",
+  "my_lsa_rank": "本 rank 在 LSA 窗口中的编号",
+  "warp_num_per_block": "每 block 的 warp 数",
+  "addr_topk_weights": "路由权重 [tokens, topk] f32（apply_route_weight 时使用）",
+  "work": "work 编号",
+  "hidden_elem_size": "每元素字节数",
+  "addr_inp_tok": "本 rank 输入 token 的 payload，[cur_tok, hidden] 行，每行 nbytes",
+  "addr_inp_idx": "topk 专家编号，[cur_tok, topk] i32",
+  "addr_inp_wts": "topk 路由权重，[cur_tok, topk] f32",
+  "addr_tok_map": "每个路由的目的编码，[cur_tok, topk] i32；FINALIZE 写入（compact 路径由前序内核写入）",
+  "addr_dest_pe_ctr": "每个 peer 的路由累计数，[npes] i32，跨 block 系统级原子累加，信号值据此产生",
+  "addr_disp_bar": "网格屏障的到达计数器（i32，第 0 字）",
+  "addr_total_recv": "本 rank 本轮收到的 token 总数（i32）",
+  "addr_stg_idx": "staging：专家编号 SoA，[npes*max_recv, topk] i32，按 destTokId 排列",
+  "addr_stg_wt": "staging：路由权重 SoA，[npes*max_recv, topk] 4 B",
+  "addr_stg_src": "staging：源 token 编码 rank*max_tok_per_rank+tok，[npes*max_recv] i32",
+  "addr_stg_scale": "staging：e8m0 scale 行，[npes*max_recv] × scale_stride 字节",
+  "addr_inp_scale": "调用方的紧凑 e8m0 scale 行，[cur_tok] × scale_bytes 字节",
+  "addr_route_counter": "后续 route 内核用的本地专家计数器，[experts_per_rank] i32，可在尾部清零",
+  "inp_cur_tok": "本 rank 本轮的 token 数",
+  "global_ptr": "全局张量（取其基址）",
+  "lds_memref": "LDS 基址 index 或 FlyDSL LDS 视图",
+  "lds_byte_offset": "LDS 额外字节偏移",
+  "global_byte_offset": "全局额外字节偏移",
+  "group0": "Vector[4×i32] GROUP0",
+  "group1": "Vector[8×i32] GROUP1",
+  "cache_policy": "缓存策略，0 为默认",
+  "ctx": "softmax 上下文（G、fastmath 标志、score_scale、score_scale_log2e、lane_half、kv_quarter_token_base）",
+  "valid_count": "本 tile 可见 token 数（0..64）",
+  "mask_bounds": "是否按 valid_count 掩码（编译期 bool）",
+  "ptr_r": "split 部分输出 O（fp32，[split 行, 头数, 512]），partial_qo_loc ≥ 0 的 item 写这里",
+  "ptr_lse": "split 部分 LSE（fp32，[split 行, 头数]），供 stage-2 reduce 合并",
+  "ptr_final": "最终输出 O（bf16，[total_q, 头数, 512]），未切分的 item 直接写这里",
+  "ptr_final_lse": "最终 LSE（fp32，[total_q, 头数]）；不需要时主机传空指针",
+  "ptr_q": "Q（fp8 e4m3，[total_q, 头数, 576] = 512 NoPE + 64 RoPE）",
+  "ptr_kv": "KV 缓存（num_pages×576 fp8，页大小 1：一页一个 token；V 取每行前 512 维）",
+  "kv_page_indices": "页表（i32，每个 KV token 一个页号）",
+  "work_indptr": "每个 worker（WG）的 work item 区间（i32，num_cus+1 个）",
+  "work_info_set": "work item 表（i32，每行 8 个字段：batch、partial_qo_loc、qo_start、qo_end、kv_start、kv_end、kv_offset、保留）",
+  "q_scale": "Q 反量化系数（1 个 f32）",
+  "kv_scale": "KV 反量化系数（1 个 f32），同时用于 V",
+  "num_pages": "KV 缓存页数；也是 TDM gather 的行越界上界（等于它的行索引被硬件丢弃）",
+  "num_page_indices": "页表长度（页号 buffer 的越界检查）",
+  "qo_indptr": "每请求查询行起点（i32，仅 CP 轮转时使用）",
+  "kv_indptr": "每请求本 rank 本地 KV 起点（i32，仅 CP 轮转时使用）",
+  "g_kv_indptr": "每请求全局 KV 起点（i32，仅 CP 轮转时用于求全局 KV 长度）",
+  "cp_world_size": "CP（上下文并行）rank 数 W",
+  "cp_rank": "本 rank 号",
+  "step": "n-tile 序号 0..3（编译期）",
+  "raw_slot": "环槽",
+  "v_bases": "4 个 V 基址",
+  "tile_start": "tile 起始 token",
+  "q_nope_operands": "Q NoPE 操作数",
+  "q_rope_operands": "Q RoPE 操作数",
+  "work_info": "work item 行",
+  "feat_dim": "特征维 K，1024 的倍数，最大 16384",
+  "source_row": "本 wave 负责的源 token 行号",
+  "a": "被除数（按无符号）",
+  "Q": "FP8 查询 [B, next_n, H, 128]（按 i32 读）",
+  "KV_cache": "预洗牌索引缓存的 2-D uint8 视图 [num_blocks, block_size·R]",
+  "out_logits": "输出 [B·next_n, ≥ 最大上下文] fp32",
+  "next_n_lens": "每序列有效行数 int32 [B]（未给时传 context_lens 占位）",
+  "split_kv": "每序列的 WG 数",
+  "has_next_n_lens": "非 0 时使用 next_n_lens",
+  "stride_q_batch": "Q 的 batch 步长（字节）",
+  "stride_q_row": "Q 的行步长（字节）",
+  "stride_w": "weights 行步长（fp32 元素）",
+  "stride_table": "kv_indices 行步长（int32 元素）",
+  "stride_out": "out_logits 行步长（fp32 元素）",
+  "_col": "列号",
+  "h": "半步序号",
+  "K": "规约维 K（元素数，须为 64 的倍数；K%128==64 时为半 k128 尾）",
+  "tile_m": "一个 WG 输出 tile 的 M 行数",
+  "tile_n": "一个 WG 输出 tile 的 N 列数（stage-1 为激活前列数）",
+  "tile_k": "每个 k-tile 的 K 元素数（128 的倍数）",
+  "num_buffers": "LDS 流水级数（环形缓冲个数）",
+  "a_is_fp4": "激活为 MXFP4（A4W4，32x16x128 f4 WMMA）；0 为 MXFP8（A8W4，16x16x128 f8f6f4）",
+  "n_experts": "本地专家数 E（psum 表长度）",
+  "stage1_act": "stage-1 激活：0 无（stage-2），1 SiLU，2 SwiGLU（带截断），3 SiTUv2",
+  "stage1_quant_out": "stage-1 输出做 MX 重量化（fp8，a_is_fp4 时 fp4；每 32 列一个 E8M0）",
+  "quant_wmma_rep": "量化输出尺度布局中每个超行的 16 行块数（对应 GEMM2 的 wmma_m_rep）",
+  "cluster_m": "cluster 在 M 方向的 WG 数（同专家的 M 方向 peer 之间多播 B）",
+  "next_stage_prefetch": "在本 tile 最后一个 k128 预读下一 tile 的 subtile 0（carry），需 num_buffers ≥ 2",
+  "num_waves_per_tensor_tdm": "每路 TDM 加载由几个 wave 分担（1、2 或 4）",
+  "tdm_as_in_prologue": "在序言用 TDM 一次读入整个 K 范围的 A 尺度到常驻 LDS 区（需 4 wave）",
+  "tdm_b_th": "B 加载 TDM 的 cache_modifier（时间性提示位）",
+  "enable_ep_scatter": "stage-2 输出经 TDM gather-store 散射到 MegaMoE combine 缓冲",
+  "ep_arena_handle": "cco 对称窗口句柄（本进程的值，作为常量烘焙进内核）",
+  "ep_combine_input_offset": "combine 输入区在窗口内的字节偏移",
+  "ep_slot_stride_bytes": "combine 每个槽（一个目标行）的字节步长",
+  "ep_destination_stride": "行表目标值里每个 pe 的槽数（目标 = pe×stride + slot）",
+  "ep_world_size": "EP 进程数（OOB 行索引上界 = 每 pe 槽数×world）",
+  "ep_quant_bits": "combine 线格式：0 为 bf16，8 为 MXFP8，4 为 MXFP4",
+  "post_gemm2_rmsnorm": "延迟路由加权：散射未加权的行，由 combine 在 RMSNorm 后再乘权重",
+  "row_major_ascale": "A 尺度全局按 (row, k128) 行主序存放，16 行交错改由每 lane 的 ds_read 完成",
+  "a_row_stride_bytes": "A 的全局行距字节（0 表示 K/A_PACK）",
+  "a_scale_row_stride_bytes": "行主序 A 尺度的全局行距字节（0 表示 K128 个 dword）",
+  "lds_soa_load_interleave": "使用平面（SoA）LDS 布局，并交错发出 A/B 的 LDS 读",
+  "persistent_workers": "persistent worker 数（0 为每 tile 一个 WG 的静态网格）",
+  "rolled_drain": "排空阶段用运行时循环而不是展开",
+  "a_preshuffled": "A 为 M16 预洗牌布局（LDS 无行填充，每 k128 1024 字节）",
+  "m_align": "专家起点的行对齐；tile 窄于它时排除起于上一专家填充区的 tile",
+  "k_waves": "块内 split-K 的 wave 组数",
+  "expert_tile_m": "直接专家表的行粒度",
+  "direct_expert_map": "用直接专家表代替 psum 计数查找",
+  "packed_expert_map": "直接专家表为 i64 打包（专家号与结束行）",
+  "persistent_contiguous_chunks": "persistent 时每个 worker 处理一段连续的任务区间",
+  "reuse_resident_b": "连续任务同专家同 N 列时复用 LDS 中常驻的 B / B 尺度",
+  "defer_output_store_wait": "persistent 时把输出 TDM 存储的等待推迟到下一任务开头",
+  "ds_first_n": "覆写调度超参 ds_first_group（-1 用默认）",
+  "mma_prio": "主体 WMMA 期间 s_setprio 1",
+  "lds_row": "LDS 行距（元素）",
+  "wv": "owner wave 元组",
+  "interleaved_lds_load": "是否交错发出 A/B 读",
+  "kt": "k-tile 序号",
+  "outstanding": "允许未完成的 TDM 条数",
+  "a_ops": "A 操作数 pack 列表（每项 i64：FP8 为 K32，BF16 为 K16）",
+  "b_ops": "B 操作数 pack 列表",
+  "a_base": "A 的起始 pack 下标",
+  "b_base": "B 的起始 pack 下标",
+  "k_packs": "要累加的 pack 数",
+  "acc": "输入累加器 Vector[4×f32]",
+  "k_ops": "K 操作数 pack 列表",
+  "v_ops": "V 操作数 pack 列表",
+  "p_ops": "P 操作数 pack 列表",
+  "qx_f32": "f32 IR 值：已缩放的值",
+  "src_v8f32": "Vector[8×f32] IR 值：8 个待转换值",
+  "i32_ty": "结果类型 i32",
+  "input_row_stride": "输入行跨（元素）",
+  "output_row_stride": "输出行跨（元素）",
+  "epsilon": "eps"
+ },
+ "symbols": {
+  "fm.S": {
+   "tex": "S",
+   "space": "vgpr",
+   "desc": "分数 Sᵀ = K·Qᵀ（f32，log2 域）；HI 把它带过回边",
+   "type": "Vector[f32]",
+   "code": "s_acc / carry"
+  },
+  "fm.P": {
+   "tex": "P",
+   "space": "vgpr",
+   "desc": "概率 exp2(S − m)；LO 以 f32 带过回边，乘 V 之前收窄成 bf16",
+   "type": "Vector[f32 → bf16]",
+   "code": "p_list / carry"
+  },
+  "fm.O": {
+   "tex": "O",
+   "space": "vgpr",
+   "desc": "输出累加器（每个 q tile 一个宽向量）",
+   "type": "Vector[f32]",
+   "code": "o_acc"
+  },
+  "fm.m": {
+   "tex": "m",
+   "space": "vgpr",
+   "desc": "每行的运行最大值（延迟更新：涨超过 8·log2e 才换）",
+   "type": "f32",
+   "code": "m"
+  },
+  "fm.d": {
+   "tex": "d",
+   "space": "vgpr",
+   "desc": "每行的运行分母",
+   "type": "f32",
+   "code": "d"
+  },
+  "fm.K": {
+   "tex": "K",
+   "space": "lds",
+   "desc": "K tile（n_block 行，分高低两半）",
+   "type": "bf16",
+   "code": "k slot"
+  },
+  "fm.V": {
+   "tex": "V",
+   "space": "lds",
+   "desc": "V tile（n_block 行，分高低两半）",
+   "type": "bf16",
+   "code": "v slot"
+  },
+  "PvQk": {
+   "desc": "一个 LDS→VGPR 环喂两种 WMMA：O += Pᵀ·V(u−1)，再 Sᵀ = K(u)·Qᵀ；s_setprio(2)",
+   "at": "fmha_gfx1250/fmha_fwd_prefill_a16w16_m32x8.py::_pv_qk_gemm"
+  },
+  "SoftmaxPhase": {
+   "desc": "掩码、行最大值、延迟重缩放、exp2、行和；需要时重缩放 O",
+   "at": "fmha_gfx1250/fmha_fwd_prefill_a16w16_m32x8.py::_attention_core_multi_kv_tiles.main_loop._softmax_phase"
+  },
+  "PhaseBarrier": {
+   "desc": "相位点：只在 qk_hdim ≥ 256 且非双边窗口时真的发 s_barrier",
+   "at": "fmha_gfx1250/fmha_fwd_prefill_a16w16_m32x8.py::_attention_core_multi_kv_tiles.main_loop._phase_barrier"
+  },
+  "CopyFence": {
+   "tex": "",
+   "space": "proc",
+   "desc": "排空屏障：tensor_wait(0) + s_wait_dscnt(环头数) + 裸屏障，发布 tile u 的 K 与 V",
+   "code": "_copy_fence"
+  },
+  "FmhaBody": {
+   "desc": "FMHA 主循环的一拍",
+   "at": "fmha_gfx1250/fmha_fwd_prefill_a16w16_m32x8.py::_attention_core_multi_kv_tiles.main_loop"
+  },
+  "ml.K": {
+   "tex": "K",
+   "space": "lds",
+   "desc": "tile i 的 KV 行（64 个 token × 576 B，每 64 B 补 16 B），4 个 quarter 分在 4 个 wave 的段里",
+   "type": "fp8",
+   "code": "kv ring"
+  },
+  "ml.Q": {
+   "tex": "Q",
+   "space": "vgpr",
+   "desc": "本 work item 的 Q（每组 16 个头），整段常驻",
+   "type": "fp8",
+   "code": "q_operands"
+  },
+  "ml.S": {
+   "tex": "S",
+   "space": "vgpr",
+   "desc": "tile i 的分数（每 lane 8 个 token × 4 个 n-tile）",
+   "type": "f32",
+   "code": "qk"
+  },
+  "ml.P": {
+   "tex": "P",
+   "space": "vgpr",
+   "desc": "上一 tile 的概率，pk8 量化成 FP8（尺度 1）",
+   "type": "fp8",
+   "code": "pending_p"
+  },
+  "ml.O": {
+   "tex": "O",
+   "space": "vgpr",
+   "desc": "输出累加器（每组 512 维按 dv_waves 分）",
+   "type": "f32",
+   "code": "outputs"
+  },
+  "ComputeQk": {
+   "desc": "QK：每个 n-tile 4 条 16×16×128 + 1 条 16×16×64 FP8 WMMA；读远端 quarter 前等屏障",
+   "at": "mla_gfx1250/mla_pagesize1_fp8_fp8.py::launch_mla_pagesize1_fp8_fp8.kernel.compute_qk"
+  },
+  "IssueProducer": {
+   "desc": "TDM gather：tile i+3 的本 wave quarter（两条 8 行）进 producer 槽",
+   "at": "mla_gfx1250/mla_pagesize1_fp8_fp8.py::launch_mla_pagesize1_fp8_fp8.kernel.process_tile.issue_producer"
+  },
+  "AccumulatePv": {
+   "desc": "上一 tile 的 PV：O += V·P，ds_load_tr8_b64 读转置的 V",
+   "at": "mla_gfx1250/mla_pagesize1_fp8_fp8.py::launch_mla_pagesize1_fp8_fp8.kernel.accumulate_pending_pv"
+  },
+  "SoftmaxGroup": {
+   "desc": "一组 16 行的 online softmax（生成器：每条 PV WMMA 后推进一步）",
+   "at": "mla_gfx1250/mla_pagesize1_fp8_fp8.py::_softmax_group"
+  },
+  "LoadNextFirstK": {
+   "desc": "s_wait_tensorcnt(4) 后读 tile i+1 本 quarter 的 K",
+   "at": "mla_gfx1250/mla_pagesize1_fp8_fp8.py::launch_mla_pagesize1_fp8_fp8.kernel.process_tile.load_next_first_k"
+  },
+  "MlaTile": {
+   "desc": "MLA 的一个 KV tile",
+   "at": "mla_gfx1250/mla_pagesize1_fp8_fp8.py::launch_mla_pagesize1_fp8_fp8.kernel.process_tile"
+  },
+  "pa.q": {
+   "tex": "q",
+   "space": "vgpr",
+   "desc": "查询拆成的 FP8 项（bf16 两项、fp16 三项），各带 E8M0 尺度",
+   "type": "fp8",
+   "code": "terms"
+  },
+  "pa.S": {
+   "tex": "S",
+   "space": "vgpr",
+   "desc": "本 wave 32 个 token 的分数（log2 域）",
+   "type": "f32",
+   "code": "scores"
+  },
+  "pa.P": {
+   "tex": "P",
+   "space": "vgpr",
+   "desc": "概率，bf16，直接作 PV 的 B 操作数",
+   "type": "bf16",
+   "code": "p_operand"
+  },
+  "pa.O": {
+   "tex": "O",
+   "space": "vgpr",
+   "desc": "8 个 16 维块的输出累加器",
+   "type": "Vector[8×f32]",
+   "code": "state[2:]"
+  },
+  "pa.m": {
+   "tex": "m",
+   "space": "vgpr",
+   "desc": "运行最大值",
+   "type": "f32",
+   "code": "state[0]"
+  },
+  "pa.l": {
+   "tex": "l",
+   "space": "vgpr",
+   "desc": "运行和",
+   "type": "f32",
+   "code": "state[1]"
+  },
+  "PaStage": {
+   "desc": "本 wave 的 32 个 token：K、V 的 e2m1 载荷与 E4M3 尺度，4 次单 wave TDM 进私有槽",
+   "at": "pa_decode/pipeline_nvfp4.py::Gfx1250Nvfp4WavePipeline._stage"
+  },
+  "Wmma16": {
+   "desc": "v_wmma_scale16_f32_16x16x128_f8f6f4：e2m1 + E4M3 尺度 × FP8 + E8M0 尺度",
+   "at": "pa_decode/pipeline_nvfp4.py::_wmma_scale16"
+  },
+  "PaMma": {
+   "desc": "Gfx1250Gemm.mma：bf16 16×16×32 WMMA",
+   "at": "pa_decode/op_gemm.py::Gfx1250Gemm.mma"
+  },
+  "PaRun": {
+   "desc": "NVFP4 tile 的页循环",
+   "at": "pa_decode/pipeline_nvfp4.py::Gfx1250Nvfp4WavePipeline.run"
+  },
+  "g8.KT": {
+   "tex": "K_T",
+   "space": "const",
+   "desc": "K tile 数（⌈K / tile_k⌉，split-K 时是每片的数）",
+   "type": "int",
+   "code": "K_TILES"
+  },
+  "g8.nb": {
+   "tex": "n_b",
+   "space": "const",
+   "desc": "LDS 级数（缓冲环的槽数）",
+   "type": "int",
+   "code": "num_buffers"
+  },
+  "TdmIssue": {
+   "desc": "第 s 级 ← 第 kt 个 K tile：wave 0 / 1 / 2 / 3 各发 A、B、SA、SB 的一条 TDM",
+   "at": "gemm_a8w8_gfx1250.py::launch_gemm_a8w8.kernel_gemm_a8w8.issue"
+  },
+  "PipelineFence": {
+   "desc": "s_wait_tensorcnt(n) + 屏障：本 tile 已落地、被覆盖的旧槽已读完",
+   "at": "gemm_common_gfx1250.py::pipeline_fence"
+  },
+  "ComputeTile": {
+   "desc": "一个 K tile 的 K_WS 个 K 步（行版或四象限版）",
+   "at": "gemm_a8w8_gfx1250.py::launch_gemm_a8w8.kernel_gemm_a8w8.compute_ktile"
+  },
+  "ClusterBarrier": {
+   "tex": "",
+   "space": "proc",
+   "desc": "cluster 屏障：s_barrier_signal(−3) / s_barrier_wait(−3)",
+   "code": "cluster.cluster_barrier"
+  },
+  "GemmEpilogue": {
+   "tex": "",
+   "space": "proc",
+   "desc": "scale、累加器 → LDS → TDM 整块写出（或融合 MXFP8 量化）",
+   "at": "gemm_a8w8_gfx1250.py::963"
+  },
+  "KLoop": {
+   "tex": "",
+   "space": "proc",
+   "desc": "a8w8 的 K 循环",
+   "at": "gemm_a8w8_gfx1250.py::937"
+  },
+  "sel.sc": {
+   "tex": "\\sigma",
+   "space": "lds",
+   "desc": "本行的块分数（原地改写成可排序的 32 位码）",
+   "type": "i32",
+   "shape": "[columns]",
+   "code": "sc"
+  },
+  "sel.key": {
+   "tex": "\\kappa",
+   "space": "vgpr",
+   "desc": "本线程那一列块中最大的 64 位键：2^48 | 有序码 << 16 | (块号 + 1)",
+   "type": "i64",
+   "code": "lane_max"
+  },
+  "sel.cut": {
+   "tex": "c",
+   "space": "sgpr",
+   "desc": "门槛：本 wave 第 topk 大的 lane 键（再取 4 个 wave 的最大者）",
+   "type": "i64",
+   "code": "cut"
+  },
+  "sel.surv": {
+   "tex": "\\mathcal S",
+   "space": "lds",
+   "desc": "键 ≥ 门槛的幸存者（每个 wave 一段）",
+   "type": "i64",
+   "code": "surv"
+  },
+  "IndexSelect": {
+   "desc": "decode index top-k",
+   "at": "index_select_decode_gfx1250.py::compile_index_select_decode.index_select_kernel"
+  },
+  "moe.c": {
+   "tex": "\\mathcal R_c",
+   "space": "vgpr",
+   "desc": "当前寄存器槽：本 k128 的 A、B 片段与两路 scale",
+   "type": "rmem 槽",
+   "code": "cur_rmem"
+  },
+  "moe.n": {
+   "tex": "\\mathcal R_n",
+   "space": "vgpr",
+   "desc": "下一个寄存器槽：下一个 k128 的片段（与当前槽交替）",
+   "type": "rmem 槽",
+   "code": "next_rmem"
+  },
+  "moe.p": {
+   "tex": "p",
+   "space": "const",
+   "desc": "屏障之前先发的 WMMA 条数",
+   "type": "int",
+   "code": "pre_fence_mma"
+  },
+  "moe.f": {
+   "tex": "f",
+   "space": "const",
+   "desc": "放在 signal 与 wait 之间的 WMMA 条数",
+   "type": "int",
+   "code": "fence_mma"
+  },
+  "moe.na": {
+   "tex": "n_{acc}",
+   "space": "const",
+   "desc": "本 wave 的累加器（WMMA）个数 wmma_m_rep × wmma_n_rep",
+   "type": "int",
+   "code": "n_acc"
+  },
+  "MmaRange": {
+   "desc": "按顺序发第 a 到第 b 条 WMMA（FRONT 行块在前、BACK 在后）",
+   "at": "mxfp4_preshuffle_gfx1250_tdm.py::build_gemm_a8w4_tdm_task.gemm_task.k_step.emit_mma_range"
+  },
+  "MoeIssue": {
+   "desc": "TDM：本 wave 负责的操作数的下一个 K tile 写进刚回收的 LDS 级",
+   "at": "mxfp4_preshuffle_gfx1250_tdm.py::build_gemm_a8w4_tdm_task.gemm_task.issue"
+  },
+  "LoadSlot": {
+   "desc": "LDS → VGPR：下一个 k128 的 A、B 片段与 scale（ds_load_b128 / b32）",
+   "at": "mxfp4_preshuffle_gfx1250_tdm.py::build_gemm_a8w4_tdm_task.gemm_task.load_lds_data"
+  },
+  "KStep": {
+   "desc": "MoE GEMM 的一个 k128",
+   "at": "mxfp4_preshuffle_gfx1250_tdm.py::build_gemm_a8w4_tdm_task.gemm_task.k_step"
+  },
+  "ep.n": {
+   "tex": "n",
+   "space": "lds",
+   "desc": "每个 peer 的保留路由数（LDS 直方图）",
+   "type": "i32",
+   "shape": "[P]",
+   "code": "s_n"
+  },
+  "ep.base": {
+   "tex": "b",
+   "space": "lds",
+   "desc": "远端原子拿到的槽段起点",
+   "type": "i32",
+   "shape": "[P]",
+   "code": "s_base"
+  },
+  "ep.run": {
+   "tex": "r",
+   "space": "lds",
+   "desc": "槽段内的发放游标",
+   "type": "i32",
+   "shape": "[P]",
+   "code": "s_run"
+  },
+  "ep.off": {
+   "tex": "c",
+   "space": "hbm",
+   "desc": "peer 的接收计数器（对称内存）",
+   "type": "i32",
+   "code": "off_tok_off"
+  },
+  "Resolve": {
+   "desc": "一 lane 一路由：目的 rank；同 token 同 peer 用 ballot + mbcnt 只留最低 lane",
+   "at": "mega_moe_gfx1250/dispatch_tdm.py::_make_dispatch_tdm.ep_dispatch_tdm.resolve"
+  },
+  "ShipMeta": {
+   "desc": "元数据：头尾 lane 拷贝，主体 TDM load → TDM store 到对端",
+   "at": "mega_moe_gfx1250/dispatch_tdm.py::_make_dispatch_tdm.ep_dispatch_tdm._ship_meta"
+  },
+  "ShipPayload": {
+   "tex": "",
+   "space": "proc",
+   "desc": "每 token 一次 TDM load，每个保留路由一次 TDM store 到对端",
+   "code": "ship_payload",
+   "at": "mega_moe_gfx1250/dispatch_tdm.py::721"
+  },
+  "GridSignal": {
+   "tex": "",
+   "space": "proc",
+   "desc": "票据式 grid 屏障：最后到达的 WG 给每个 peer 写 recv_num",
+   "at": "mega_moe_gfx1250/dispatch_tdm.py::1005"
+  },
+  "Dispatch": {
+   "desc": "TDM 驱动的 EP dispatch kernel",
+   "at": "mega_moe_gfx1250/dispatch_tdm.py::_make_dispatch_tdm.ep_dispatch_tdm"
+  }
+ },
+ "tv_layouts": {
+  "wmma_c": {
+   "title": "WMMA 16×16 f32 累加器（硬件视角：行来自 A，列来自 B）",
+   "cute": "((16,2),8):((16,8),1)",
+   "tile": [
+    16,
+    16
+   ],
+   "warp_size": 32
+  },
+  "wmma_c_swap": {
+   "title": "互换操作数后的输出：lane 持一行 M 的 8 个连续 N",
+   "cute": "((16,2),8):((1,128),16)",
+   "tile": [
+    16,
+    16
+   ],
+   "warp_size": 32
+  },
+  "wmma_op_bf16": {
+   "title": "bf16 16×32 操作数（行 × K）：lane / 16 选 K 的 8 元素组",
+   "cute": "((16,2),(8,2)):((1,128),(16,256))",
+   "tile": [
+    16,
+    32
+   ],
+   "warp_size": 32
+  },
+  "wmma_op_fp8": {
+   "title": "fp8 16×128 操作数（a8w8 的 load_a）：每 lane 4 段 16 字节",
+   "cute": "((16,2),(16,4)):((1,256),(16,512))",
+   "tile": [
+    16,
+    128
+   ],
+   "warp_size": 32
+  }
+ }
+}

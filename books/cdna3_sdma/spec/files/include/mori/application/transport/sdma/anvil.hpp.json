@@ -1,0 +1,115 @@
+{
+ "mod_doc": "主机侧接口：SdmaQueue（一条硬件队列）与 AnvilLib 单例（init、connect、通道与队列池），静态 OAM 表和通道数配置。",
+ "func_docs": {
+  "anvil::SdmaQueue": {
+   "summary": "一条硬件 SDMA 队列：环、KFD 队列资源和设备句柄的所有者；构造即建队列，析构即销毁。",
+   "helper": "SdmaQueue 拥有一条硬件队列的全部资源：环（queueBuffer_）、KFD 返回的 HsaQueueResource（rptr、wptr、门铃地址）、两个软件指针和设备句柄。构造即建队列、失败即退出；tryCreate 是不退出的版本。复制被禁止（隐式），用 unique_ptr 持有。"
+  },
+  "anvil::SdmaQueue::engineId": {
+   "summary": "队列所在的引擎号。",
+   "ret": "uint32_t",
+   "helper": "队列所在的引擎号，探针与 connect 的日志用它对照门铃判据。"
+  },
+  "anvil::SdmaQueue::doorbellAddress": {
+   "summary": "门铃的主机虚拟地址；KernelCanRingSdmaDoorbell 用它的页内偏移判定。",
+   "ret": "uintptr_t",
+   "helper": "门铃的主机虚拟地址。门铃页按 4 KiB 对齐映射，所以地址的低 12 位就是页内偏移，KernelCanRingSdmaDoorbell 只看这部分。"
+  },
+  "anvil::AnvilLib": {
+   "summary": "mori 的 SDMA 单例：打开 KFD，为每条 GPU 链路选引擎、建通道（进程级共享），gfx1250 上另有每卡一个的队列池。"
+  },
+  "anvil::AnvilLib::usesQueuePool": {
+   "summary": "这块卡是否用队列池（只有 gfx1250）。",
+   "ret": "bool",
+   "helper": "只有 gfx1250 用“每卡一个队列池”的模式（ensureQueuePool / getPoolQueue）；CDNA3 走按链路建通道的 connect。"
+  },
+  "anvil::AnvilLib::PairHash": {
+   "summary": "(源, 目的) 节点号对的哈希。",
+   "helper": "通道表与 MI308X 状态以 (源, 目的) 节点号对为键，这个哈希把两个小整数拼成一个值。"
+  },
+  "anvil::AnvilLib::PairHash::operator()": {
+   "summary": "哈希：first 的哈希异或 second 的哈希左移 16 位。",
+   "params": {
+    "p": "(源, 目的) 节点号对"
+   },
+   "ret": "std::size_t",
+   "helper": "first 的哈希异或 second 的哈希左移 16 位：节点号远小于 2^16，足以区分。"
+  },
+  "anvil::AnvilLib::Mi308xEngineUse": {
+   "summary": "MI308X 的均衡状态：每个引擎承载的链路数与队列数。",
+   "helper": "MI308X 每张卡的负载账本：links[e] 是引擎 e 承载的对端链路数，queues[e] 是它上面的队列数（上限 8），由 channels_mutex_ 保护。"
+  },
+  "anvil::AnvilLib::QueuePool": {
+   "summary": "一块卡的队列池：队列、每引擎计数、被拒的引擎掩码、轮转游标。",
+   "helper": "gfx1250 的队列池：所有对端共用的一组队列、每引擎计数、KFD 拒绝过的引擎掩码和轮转游标。"
+  },
+  "anvil::checkHipError": {
+   "summary": "HIP 调用失败时打印位置与错误串并退出进程。",
+   "params": {
+    "err": "HIP 返回码",
+    "msg": "出错时打印的表达式文本",
+    "file": "源文件名",
+    "line": "行号"
+   },
+   "helper": "CHECK_HIP_ERROR 的实现：失败时打印文件、行号、表达式和错误串，然后退出进程。"
+  },
+  "anvil::GetSdmaNumChannels": {
+   "summary": "读 MORI_SDMA_NUM_CHANNELS：≥ 1 时取它（超过 8 截到 8），否则用默认值。",
+   "params": {
+    "defaultVal": "未设环境变量时的通道数"
+   },
+   "ret": "int：每条链路的通道数",
+   "helper": "每条链路的通道数：读 MORI_SDMA_NUM_CHANNELS，≥ 1 时取它并截到 8，否则用默认值 2。注释按“每引擎 4 队列 × 2 个推荐引擎”解释上限 8。"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 63,
+   "needle": "uintptr_t doorbellAddress() const {",
+   "title": "门铃地址",
+   "body": "低 12 位是门铃页内偏移，判据只看它。"
+  },
+  {
+   "line": 99,
+   "needle": "bool connect(int srcNode, int dstNode, int numChannels = 1);",
+   "title": "节点号",
+   "body": "sysfs 的 KFD 节点号；通道按 (s, d) 进程级共享。"
+  },
+  {
+   "line": 141,
+   "needle": "std::array<std::array<int, 8>, 8> mi300xOamMap",
+   "title": "OAM 表",
+   "body": "每行是 0–7 的排列：7 条出向链路各占一个偶数引擎 2·T。"
+  },
+  {
+   "line": 237,
+   "needle": "inline constexpr int kMaxSdmaChannelsPerPair = 8;",
+   "title": "通道上限",
+   "body": "KFD 实际每引擎 8 个槽，并与 ROCr 等其他用户共享。"
+  },
+  {
+   "line": 243,
+   "needle": "if (val >= 1) return val < kMaxSdmaChannelsPerPair",
+   "title": "截断",
+   "body": "超过 8 截到 8，非法值回到默认。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    129,
+    148
+   ],
+   "title": "静态 OAM 表",
+   "html": "<p>内核那张 8 卡 hive 的推荐表：T[i][j] 是 OAM i 到 OAM j 链路的引擎对，引擎号 2·T（奇数兄弟 2·T + 1）。每行是 0–7 的排列，7 条出向链路各占一对引擎，对角线为 0。</p>"
+  },
+  {
+   "lines": [
+    195,
+    221
+   ],
+   "title": "单例的状态",
+   "html": "<p>通道表按 (源, 目的) 存每条链路的队列；MI308X 的负载账本与链路→引擎表；gfx1250 的每卡队列池。全部由 channels_mutex_ 保护。</p>"
+  }
+ ]
+}

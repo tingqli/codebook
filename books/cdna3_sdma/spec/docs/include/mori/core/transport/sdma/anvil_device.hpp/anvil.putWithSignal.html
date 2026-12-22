@@ -1,0 +1,8 @@
+<p>SDMA 拷贝是异步的：put 返回时拷贝也许还没开始。mori 的完成机制是在拷贝后面跟一个 ATOMIC ADD64，把一个 64 位计数加 1；等待方记住自己发过几次（期望值 e），自旋到计数等于 e。putWithSignal 把两个包合成一次预留、一次发布，只付一次门铃。</p><pre class="algo" title="\Call{PutWithSignal}{$\v{h}, \v{Y}, \v{X}, \v{Lp}, \v{sg}$}：拷贝，完成后计数加 1">\Input{队列句柄 $\v{h}$；目的、源、字节数；完成计数 $\v{sg}$}
+\Output{COPY 与 ATOMIC 一起发布}
+\State $\v{b}, \v{o} \gets$ \Call{Reserve}{$\v{h}$, 28 + 32} \Comment{两包一次预留：回绕不会把它们拆开}
+\State $\v{p} \gets$ \Call{Place}{$\v{h}$, \Call{CopyPkt}{$\v{X}, \v{Y}, \v{Lp}$}, $\v{b}, \v{o}$}
+\State $\v{p} \gets$ \Call{Place}{$\v{h}$, \Call{AtomicPkt}{$\v{sg}$}, $\v{p}$, 0}
+\State \Call{Submit}{$\v{h}, \v{b}, \v{p}$}
+% 等待方（同一个或另一个 kernel）
+\State \Call{WaitSig}{$\v{sg}, \v{ev}$} \Comment{e = 发出的 ATOMIC 个数}</pre><table><tr><th>方式</th><th>包</th><th>谁等</th><th>特点</th></tr><tr><td>计数</td><td>COPY + ATOMIC ADD64</td><td>kernel 系统域自旋（<a class="line-jump" data-jump="include/mori/core/transport/sdma/anvil_device.hpp::anvil::waitForSignal">waitForSignal</a>）</td><td>可累加：多次 put 共用一个计数，等最后的值即可</td></tr><tr><td>定值</td><td>COPY + FENCE</td><td>主机或 kernel 轮询</td><td>只写一个值；适合一次性标志</td></tr><tr><td>队列内依赖</td><td>POLL_REGMEM 后接 COPY</td><td>引擎自己等</td><td>不占 CU；等待期间队列停住</td></tr><tr><td>中断</td><td>TRAP</td><td>主机线程（ROCr 事件）</td><td>本书的代码未用</td></tr></table><p>等待必须用<b>系统域</b>原子读：计数由引擎直接写进内存，CU 若按设备域读，可能一直命中二级缓存里的旧行。超过 2^34 次就 trap，把“引擎挂住”（例如门铃敲错了引擎）变成一个能看见的错误，而不是永远不返回的 kernel。</p>

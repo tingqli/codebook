@@ -1,0 +1,9 @@
+<pre class="algo" title="\Call{IndexSelect}{}：一行、一个 index head 的 top-k">\Input{本行可见的 $n$ 个块的分数；取 $k \le 32$ 个}
+\State 4 个 wave 用 \code{global_load_async_to_lds_b128} 把分数搬进 $\v{sel.sc}$ \Comment{每次 16 B，在途 ≤ 24}
+\ForPar{线程 $t &lt; 128$} $\v{sel.key}\lane{t} \gets$ 块 $\{t, t + 128, \dots\}$ 中最大的键 \Comment{顺手把分数原地改成有序码}
+\For{$b = 48$ \textbf{to} $0$ \textbf{step} $-1$} \Comment{每个 wave：第 k 大的 lane 键，MSB 优先}
+\If{$\mathrm{popcount}(\mathrm{ballot}(\v{sel.key} \ge \v{sel.cut} \mid 2^b)) \ge k$} $\v{sel.cut} \gets \v{sel.cut} \mid 2^b$
+\EndFor
+\State 全行门槛 = 4 个 wave 的最大者；键 ≥ 门槛的块用 ballot + mbcnt 压缩进 $\v{sel.surv}$ \Comment{不用 LDS 原子}
+\State 每个幸存者数比它大的键（32 个一批 readlane 广播），名次 &lt; k 的写进结果槽
+\State wave 0 写出 k 个块号（不足填 −1），可选生成稀疏块表与上下文长度</pre><p>MiniMax-M3 的 decode 索引器第二步：上一步（index_score_decode_nvfp4_gfx1250，不在书中）给出每个 128-token 块的分数，这里每 (查询行, index head) 用 4 个 wave 选出 top-k 个块。键把分数映射成无符号可比较的码，开头的 init 块钉在 1e30、末尾的 local 块钉在 1e29，NaN 排在 −inf 之下；低 16 位放块号 + 1，所以同分时块号大的在前。共 4 次屏障，LDS 约 67 KB（8192 列、topk 16）。</p><p>共享的常量与原语在 <a class="line-jump" data-jump="index_nvfp4_gfx1250.py::wmma_scale16">index_nvfp4_gfx1250</a>：裸的 scale16 WMMA（FlyDSL 的 atom 只支持 E8M0）与让尺度留在 VGPR 的小技巧。</p>

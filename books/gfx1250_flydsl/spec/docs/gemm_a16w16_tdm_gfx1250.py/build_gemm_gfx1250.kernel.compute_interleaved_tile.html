@@ -1,0 +1,1 @@
+<p>每个 K 步四个象限。偶 wave：TL（读后半 B）→ TR（读后半 A）→ BR（signal、补发 TDM、开始读下一步）→ BL（读完余下的）；奇 wave 镜像。tile 的最后一个 K 步在第三象限开头 tensor_wait + s_barrier_signal，同一象限几条 WMMA 之后 s_barrier_wait，再补发 stages 个 tile 之后的那个 tile。这一版用 coexec 编译选项。</p>

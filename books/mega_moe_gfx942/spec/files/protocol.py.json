@@ -1,0 +1,49 @@
+{
+ "mod_doc": "跨内核内存布局协议（写端与读端内核共同导入此文件以保证偏移一致）。",
+ "func_docs": {
+  "layer_takes": {
+   "summary": "校验 `(H, I, topk)` 是否在支持的模型表 `LAYERS` 中，且总 expert 数在 `[routed, 1.5 * routed]` 之间（支持 sglang 冗余 expert）。",
+   "ret": "",
+   "helper": "(H, I, topk) 是否在支持的模型表里，expert 数在 [routed, 1.5·routed]（sglang 的冗余 expert）。"
+  },
+  "ws_layout": {
+   "summary": "返回 `(E_GLOBAL, CFLAG, FFLAG, ARRIVED)`：全局 expert 总数以及 `ws` 中计数矩阵 `[NPES][E_GLOBAL]` 之后各同步区域的 i32 偏移。",
+   "ret": ""
+  },
+  "small_sym_layout": {
+   "summary": "计算 `small_M` 单卡对称堆的 `(各区域字节偏移字典, 总字节数)`：每本地 expert 固定 `TMAX` 行槽位（`rx/rs/rw/rid`）、`run`（已占行数）、`done`（源卡完成计数）、`cin`（按 `(token, slot)` 回传的 bf16 行）、`cflag`（回传完成 epoch 标志）。",
+   "ret": ""
+  },
+  "small_max_tiles": {
+   "summary": "计算单卡最多可能收到的 m-tile 数量（`TMAX` 个 token，每个最多路由到 `min(topk, E_LOCAL)` 个本地 expert）。",
+   "ret": "",
+   "helper": "一个 rank 最多能收到的 m-tile 数：TMAX 个 token × min(topk, E_LOCAL) 条路由，按 BM 分块再加每 expert 一个不满块。"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 22,
+   "needle": "BUFFER_BYTES_MAX = 1 << 31",
+   "title": "2 GiB 硬件边界的原因",
+   "body": "masked lane 的 buffer 偏移被设为 <code>0x7FFFFFFF</code>，仅当 buffer resource 大小 <code>&lt; 2 GiB</code> 时硬件才判定其越界（读 0 / 丢弃写）。"
+  },
+  {
+   "line": 25,
+   "needle": "def ws_layout(",
+   "title": "Extend 路径跨卡控制区 ws 布局",
+   "body": "<code>[0..NPES*E_GLOBAL)</code> 放计数矩阵，接着是 <code>CFLAG[NPES]</code>（prep 同步）、<code>FFLAG[NPES]</code>（finish 同步）和 <code>ARRIVED[num_blocks]</code>（Producer 到达计数）。"
+  },
+  {
+   "line": 38,
+   "needle": "def small_sym_layout(",
+   "title": "Small_M 对称堆布局（256B 对齐）",
+   "body": "每个本地 expert 固定预分配 <code>TMAX</code> 槽位（<code>rx/rs/rw/rid</code>），加上 64B 独立 cache line 的 <code>run/done/cflag</code> 与确定性 combine 缓冲 <code>cin[TMAX][TOPK][H]</code>。"
+  },
+  {
+   "line": 46,
+   "needle": "sizes = (",
+   "title": "对称缓冲区各槽位说明",
+   "body": "<p>记 <code>rows = E_LOCAL*TMAX</code>。每个槽位按顺序紧密排布，字节数如下：</p><table><tr><th>槽位</th><th>dtype</th><th>shape</th><th>字节数</th><th>含义</th></tr><tr><td><code>rx</code></td><td>fp8</td><td>[E_LOCAL, TMAX, H]</td><td>rows*H</td><td>各本地专家收到的 token 行（fp8 量化激活）</td></tr><tr><td><code>rs</code></td><td>fp32</td><td>[rows, H/128]</td><td>rows*(H//128)*4</td><td><code>rx</code> 对应的逐 128 列分组缩放因子</td></tr><tr><td><code>rw</code></td><td>fp32</td><td>[rows]</td><td>rows*4</td><td>每行的路由权重（topk gate 权重）</td></tr><tr><td><code>rid</code></td><td>int32</td><td>[rows]</td><td>rows*4</td><td>每行的来源编号（来源 rank / token / slot），用于结果回传</td></tr><tr><td><code>run</code></td><td>int32 计数器</td><td>[E_LOCAL]，每个占 1 条 64B 缓存行</td><td>E_LOCAL*64</td><td>每个本地专家已被领取（已占位）的行数</td></tr><tr><td><code>done</code></td><td>int32 计数器</td><td>[NPES]，每个占 1 条 64B 缓存行</td><td>NPES*64</td><td>每个来源 rank 已完成的调用数（以 DONE_UNIT 为步长累加）</td></tr><tr><td><code>cin</code></td><td>bf16</td><td>[TMAX, TOPK, H]</td><td>TMAX*TOPK*H*2</td><td>回传给源 rank 的各 (token, slot) 专家输出行</td></tr><tr><td><code>cflag</code></td><td>int32 标志</td><td>[NPES]，每个占 1 条 64B 缓存行</td><td>NPES*64</td><td>rank s 已把所有行回传完毕的 epoch 标志</td></tr></table><p>计数器和标志各占一条 64B 缓存行（<code>SMALL_LINE</code>），避免伪共享，并方便跨卡单行原子读写。</p>"
+  }
+ ]
+}

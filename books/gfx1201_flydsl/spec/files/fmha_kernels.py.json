@@ -1,0 +1,311 @@
+{
+ "mod_doc": "FlyDSL attention 的主机侧入口。gfx1201 的部分是 flydsl_flash_attn_func：检查、选 tile、LDS 回退、补齐、缓存与发射；其余函数是 gfx942 / gfx950 / gfx1250 的路由。",
+ "func_docs": {
+  "_pick_gfx1201_tiles": {
+   "summary": "gfx1201 的 tile 选择（生产形状上实测的最佳点）：causal 一律 (128, 32)；D ≤ 64 用 (128, 64)；序列短于 2048 用 (128, 32)；其余用 (256, 64)——BLOCK_M = 256 即一个 WG 16 个 wave32。",
+   "params": {
+    "seq_len": "Q 的真实长度",
+    "causal": "是否因果"
+   },
+   "ret": "(BLOCK_M, BLOCK_N)"
+  },
+  "_gfx1201_fmha_lds_bytes": {
+   "summary": "选定 kernel 的静态 LDS 字节数：FP8 与 BF16/F16 各用自己 kernel 文件里的公式。",
+   "params": {
+    "fp8": "是否 FP8 kernel"
+   },
+   "ret": "int",
+   "helper": true
+  },
+  "_torch_dtype_to_str": {
+   "summary": "torch dtype → 'bf16' / 'f16'，其余类型报错。",
+   "params": {
+    "dtype": "torch dtype"
+   },
+   "ret": "str",
+   "helper": true
+  },
+  "_storage_byte_range": {
+   "summary": "张量视图在底层存储里触及的半开字节区间。",
+   "params": {
+    "tensor": "非空张量"
+   },
+   "ret": "(first, last)",
+   "helper": true
+  },
+  "_storage_overlaps": {
+   "summary": "两个张量是否在同一存储上字节重叠。",
+   "ret": "bool",
+   "helper": true
+  },
+  "_has_unsupported_internal_overlap": {
+   "summary": "out 是否有内部重叠或无法判断的跨步（老版本 PyTorch 退化为只接受连续张量）。",
+   "params": {
+    "tensor": "要检查的张量"
+   },
+   "ret": "bool",
+   "helper": true
+  },
+  "_validate_gfx1201_launch_limits": {
+   "summary": "检查 gfx1201 kernel 的整数上限：三个序列长度都要放得进有符号 Int32；BF16/F16 的一个 V batch 切片字节数要小于 2³²（V# 的 num_records 是 32 位）；FP8 版的 Q/O、K/V 扁平元素数要放得进 Int32（V# 视图的下标是 i32）。",
+   "params": {
+    "batch": "batch 数",
+    "seq_len": "补齐后的 Q 长度",
+    "seq_len_kv_real": "KV 真实长度",
+    "seq_len_kv": "补齐后的 KV 长度",
+    "num_heads": "head 数",
+    "head_dim": "head 维度",
+    "fp8": "是否 FP8"
+   },
+   "ret": "None；超限时抛 ValueError"
+  },
+  "_get_kernel": {
+   "summary": "按形状、dtype、mask、tile 与 LDS 向量宽度缓存 BF16/F16 kernel 的构建结果（设备号也是键）。",
+   "params": {
+    "dtype_str": "'bf16' 或 'f16'",
+    "lds_vec_width": "协作加载的向量宽度（8 / 16）"
+   },
+   "ret": "_launch"
+  },
+  "_get_fp8_gfx1201_kernel": {
+   "summary": "按形状、mask 与 tile 缓存 FP8 kernel 的构建结果。",
+   "ret": "_launch",
+   "helper": true
+  },
+  "flydsl_flash_attn_func": {
+   "summary": "RDNA4 Flash Attention 的主机入口：检查设备架构（必须是 gfx1201）、BSHD 形状、dtype、FP8 尺度、out 别名；选 tile，LDS 超过 64 KiB 时先把 BLOCK_N 退到 32；把 Q 与 KV 序列补齐到 tile 的倍数（非 causal 的补零列由 tail mask 遮住），在 q 所在设备与流上取缓存的 kernel 并发射；最后切掉补齐的 Q 行。",
+   "params": {
+    "q": "Q：[B, Sq, H, D]（BSHD），bf16 / f16 / FP8 E4M3",
+    "k": "K：[B, Skv, H, D]",
+    "v": "V：同 K",
+    "stream": "发射流（None 用当前流）"
+   },
+   "ret": "输出张量：BF16/F16 输入时与 Q 同类型，FP8 输入时为 bf16"
+  },
+  "flydsl_flash_attn_func._pad_seq": {
+   "summary": "把序列维补 pad 行零；FP8 张量按 uint8 补（全零字节就是 0.0），绕开不支持 FP8 常量填充的后端。",
+   "params": {
+    "tensor": "要补齐的张量（先变连续）",
+    "pad": "在序列维补几行"
+   },
+   "ret": "补齐后的连续张量",
+   "helper": true
+  },
+  "_check_out": {
+   "summary": "（gfx950 / gfx1250 路径用）校验调用者给的 out：dtype、设备、末维连续、形状。",
+   "params": {
+    "out": "调用者的输出张量",
+    "q": "Q（参照形状与设备）",
+    "v_hdim": "V 的 head 维",
+    "out_dtype": "期望的输出类型（默认同 q）"
+   },
+   "ret": "None；不符时断言失败",
+   "helper": true
+  },
+  "_is_per_tensor_descale": {
+   "summary": "（gfx950 路径用）是否为 per-tensor 的 f32 反量化尺度。",
+   "params": {
+    "d": "候选尺度",
+    "q": "Q（参照设备）"
+   },
+   "ret": "bool",
+   "helper": true
+  },
+  "_has_implicit_bshd_batch_stride": {
+   "summary": "（BSHD kernel 用）张量的 batch 跨度是否等于 seq_len × 序列跨度；kernel 不带 batch 跨度参数。",
+   "params": {
+    "t": "BSHD 张量",
+    "seq_len": "序列长度"
+   },
+   "ret": "bool",
+   "helper": true
+  },
+  "_fp8_gfx950_supported": {
+   "summary": "gfx950 FP8 kernel 的准入条件：E4M3 Q/K/V、per-tensor 尺度、正的有限 scale、bf16 输出，其余特性一律拒绝。",
+   "ret": "bool",
+   "helper": true
+  },
+  "flydsl_flash_attn_varlen_fwd": {
+   "summary": "FlyDSL 的 varlen（THD）前向路由：gfx950 FP8 与 gfx1250 BF16/F16 有 kernel，其余返回 None 交给 Triton/CK。",
+   "params": {
+    "cu_seqlens_k": "各请求 K token 的前缀和 [B+1]"
+   },
+   "ret": "输出或 None",
+   "helper": true
+  },
+  "flydsl_flash_attn_paged_fwd": {
+   "summary": "分页 KV 的 prefill 路由（gfx1250）：页池 + 页表；不支持的配置返回 None 交给 CK。",
+   "params": {
+    "qo_indptr": "各请求 Q token 范围的前缀和"
+   },
+   "ret": "输出或 None",
+   "helper": true
+  },
+  "flydsl_mha_batch_prefill": {
+   "summary": "gfx950 上 mha_batch_prefill_func 的 FlyDSL 路径：BF16/F16 或 per-tensor FP8、线性或分页 KV；其余返回 None。",
+   "params": {
+    "kv_block_descale": "按 KV 块的反量化尺度",
+    "sink_ptr": "sink 数据",
+    "sink_size": "sink 的长度"
+   },
+   "ret": "输出（可带 LSE）或 None",
+   "helper": true
+  },
+  "flydsl_flash_attn_batch_fwd": {
+   "summary": "批量 BSHD 前向路由：gfx950 FP8 与 gfx1250 BF16/F16；其余返回 None。",
+   "ret": "输出或 None",
+   "helper": true
+  },
+  "flydsl_flash_attn_varlen_bwd": {
+   "summary": "FlyDSL 的 varlen 反向（gfx942）：原地填 dq / dk / dv，并返回 softmax_d。",
+   "params": {
+    "dout": "输出的梯度",
+    "softmax_lse": "前向的 LSE",
+    "dq": "Q 的梯度（原地写）",
+    "dk": "K 的梯度（原地写）",
+    "dv": "V 的梯度（原地写）",
+    "cu_seqlens": "Q 与 K 共用的前缀和（自注意力）"
+   },
+   "ret": "(dq, dk, dv, softmax_d)",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 81,
+   "needle": "_GFX1201_LDS_CAPACITY_BYTES = 65536",
+   "title": "64 KiB",
+   "body": "gfx1201 一个 workgroup 能用的 LDS 上限；tile 选择与回退都按它判断。"
+  },
+  {
+   "line": 94,
+   "needle": "return 256, 64",
+   "title": "长序列的大 tile",
+   "body": "BLOCK_M = 256（16 个 wave32、512 线程）、BLOCK_N = 64：K/V 每次搬进 LDS 后被更多 Q 行复用。"
+  },
+  {
+   "line": 307,
+   "needle": "if not arch_base.startswith(\"gfx1201\"):",
+   "title": "只给 gfx1201",
+   "body": "这个入口只服务 RDNA4（gfx1201）；其他架构走同文件里的其他路由。"
+  },
+  {
+   "line": 417,
+   "needle": "if lds_bytes > _GFX1201_LDS_CAPACITY_BYTES and block_n != 32:",
+   "title": "LDS 超限先退 BLOCK_N",
+   "body": "保持 Q tile 不变，把 KV tile 退到 32 再算一次；仍超限才报错（例如很大的 D）。"
+  },
+  {
+   "line": 432,
+   "needle": "seq_len_pad = ((seq_len_real + block_m - 1) // block_m) * block_m",
+   "title": "补齐到 tile",
+   "body": "kernel 里不再判断 Q 行越界读：补齐的行读到 0，写出后切掉。"
+  },
+  {
+   "line": 438,
+   "needle": "tail_mask = not causal and seq_len_kv_real % block_n != 0",
+   "title": "尾部 mask",
+   "body": "只有非 causal 且 KV 长度不整除 BLOCK_N 时才编进 mask；causal 的对角 mask 已经覆盖尾部。"
+  },
+  {
+   "line": 457,
+   "needle": "return F.pad(tensor.view(torch.uint8), (0, 0, 0, 0, 0, pad)).view(",
+   "title": "FP8 按字节补零",
+   "body": "全零字节就是 FP8 的 0.0；有的后端不支持 FP8 常量填充。"
+  },
+  {
+   "line": 538,
+   "needle": "# Preserve the original rank: FlyDSL's tensor ABI stores",
+   "title": "BF16 版不拍平",
+   "body": "FlyDSL 的张量参数每维存成有符号 Int32：拍平成一维时 2³¹ 个元素的合法张量会溢出，所以按原 rank 传。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    415,
+    430
+   ],
+   "title": "tile 选择与 LDS 回退",
+   "html": "<p>先按形状选 (BLOCK_M, BLOCK_N)，再用对应 kernel 的公式算静态 LDS；超过 64 KiB 时把 BLOCK_N 退到 32 重算，仍超就报错并给出字节数。</p>"
+  },
+  {
+   "lines": [
+    432,
+    447
+   ],
+   "title": "补齐与上限检查",
+   "html": "<p>Q 补到 BLOCK_M 的倍数；自注意力时 KV 补到同一长度，cross attention 时补到 BLOCK_N 的倍数。tail_mask 决定要不要编进尾部 mask；随后检查 Int32 与 V# 的上限。</p>"
+  },
+  {
+   "lines": [
+    488,
+    535
+   ],
+   "title": "按输入类型取 kernel 并发射",
+   "html": "<p>FP8 输入：取 FP8 kernel，Q/K/V/O 拍平成一维传入，并带三个尺度张量；BF16/F16 输入：取 BF16 kernel，按原 rank 传张量。两者都以补齐后的长度与 KV 真实长度为参数。</p>"
+  }
+ ],
+ "vars": {
+  "_GFX1201_LDS_CAPACITY_BYTES": [
+   "int",
+   "65536",
+   "gfx1201 一个 WG 可用的 LDS（64 KiB）。"
+  ],
+  "_GFX1201_KERNEL_INT32_MAX": [
+   "int",
+   "2³¹ − 1",
+   "kernel 里长度与下标用有符号 Int32。"
+  ],
+  "_GFX1201_BUFFER_MAX_BYTES": [
+   "int",
+   "2³²",
+   "V# 的 num_records 是 32 位字节数。"
+  ],
+  "block_m": [
+   "int",
+   "128 / 256",
+   "所选 Q tile 行数。"
+  ],
+  "block_n": [
+   "int",
+   "32 / 64",
+   "所选 KV tile 行数；LDS 超限时退到 32。"
+  ],
+  "lds_bytes": [
+   "int",
+   "",
+   "所选 tile 的静态 LDS 字节数。"
+  ],
+  "seq_len_pad": [
+   "int",
+   "",
+   "Q 序列补齐到 BLOCK_M 的倍数（自注意力时 KV 同样补到它）。"
+  ],
+  "seq_len_kv_pad": [
+   "int",
+   "",
+   "KV 序列补齐后的长度（cross attention 时补到 BLOCK_N 的倍数）。"
+  ],
+  "tail_mask": [
+   "bool",
+   "",
+   "非 causal 且 KV 真实长度不整除 BLOCK_N：最后一个 tile 的补零列要 mask。"
+  ],
+  "is_fp8": [
+   "bool",
+   "",
+   "输入是否 FP8 E4M3。"
+  ],
+  "is_cross": [
+   "bool",
+   "",
+   "Q 与 KV 长度不同。"
+  ],
+  "write_in_place": [
+   "bool",
+   "",
+   "调用者给了连续的 out 且不需要补齐时，kernel 直接写进去。"
+  ]
+ }
+}

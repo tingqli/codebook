@@ -1,0 +1,2550 @@
+{
+ "ext": {
+  "__future__": {
+   "kind": "module",
+   "src": "python3.11 · __future__.py",
+   "doc": "Record of phased-in incompatible language changes.\n\nEach line is of the form:\n\n    FeatureName = \"_Feature(\" OptionalRelease \",\" MandatoryRelease \",\"\n                              CompilerFlag \")\"\n\nwhere, normally, OptionalRelease < MandatoryRelease, and both are 5-tuples\nof the same form as sys.version_info:\n\n    (PY_MAJOR_VERSION, # the 2 in 2.1.0a3; an int\n     PY_MINOR_VERSION, # the 1; an int\n     PY_MICRO_VERSION, # the 0; an int\n     PY_RELEASE_LEVEL, # \"alpha\", \"beta\", \"candidate\" or \"final\"; string\n     PY_RELEASE_SERIAL # the 3; an int\n    )\n\nOptionalRelease records the first release in which\n\n    from __future__ import FeatureName\n\nwas accepted.\n\nIn the case of MandatoryReleases that have not yet occurred,\nMandatoryRelease predicts the release in which the feature will become part\nof the language.\n\nElse MandatoryRelease records when the feature became part of the language;\nin releases at or after that, modules no longer need\n\n    from __future__ import FeatureName\n\nto use the feature in question, but may continue to use such imports.\n\nMandatoryRelease may also be None, meaning that a planned feature got\ndropped or that the release version is undetermined. …",
+   "uses": 12
+  },
+  "__future__.annotations": {
+   "kind": "var",
+   "src": "python3.11 · __future__.py:L145",
+   "code": "annotations = _Feature((3, 7, 0, \"beta\", 1),\n                       None,\n                       CO_FUTURE_ANNOTATIONS)",
+   "uses": 12
+  },
+  "argparse": {
+   "kind": "module",
+   "src": "python3.11 · argparse.py",
+   "doc": "Command-line parsing library\n\nThis module is an optparse-inspired command-line parsing library that:\n\n    - handles both optional and positional arguments\n    - produces highly informative usage messages\n    - supports parsers that dispatch to sub-parsers\n\nThe following is a simple usage example that sums integers from the\ncommand-line and writes the result to a file::\n\n    parser = argparse.ArgumentParser(\n        description='sum the integers at the command line')\n    parser.add_argument(\n        'integers', metavar='int', nargs='+', type=int,\n        help='an integer to be summed')\n    parser.add_argument(\n        '--log', default=sys.stdout, type=argparse.FileType('w'),\n        help='the file where the sum should be written')\n    args = parser.parse_args()\n    args.log.write('%s' % sum(args.integers))\n    args.log.close()\n\nThe module contains the following public classes: …",
+   "uses": 3
+  },
+  "argparse.ArgumentParser": {
+   "kind": "class",
+   "src": "python3.11 · argparse.py:L1720",
+   "sig": "class ArgumentParser(_AttributeHolder, _ActionsContainer)\nArgumentParser(prog=None, usage=None, description=None, epilog=None, parents=[], formatter_class=HelpFormatter, prefix_chars='-', fromfile_prefix_chars=None, argument_default=None, conflict_handler='error', add_help=True, allow_abbrev=True, exit_on_error=True)",
+   "doc": "Object for parsing command line strings into Python objects.\n\nKeyword Arguments:\n    - prog -- The name of the program (default:\n        ``os.path.basename(sys.argv[0])``)\n    - usage -- A usage message (default: auto-generated from arguments)\n    - description -- A description of what the program does\n    - epilog -- Text following the argument descriptions\n    - parents -- Parsers whose arguments should be copied into this one\n    - formatter_class -- HelpFormatter class for printing help messages\n    - prefix_chars -- Characters that prefix optional arguments\n    - fromfile_prefix_chars -- Characters that prefix files containing\n        additional arguments\n    - argument_default -- The default value for all arguments\n    - conflict_handler -- String indicating how to handle conflicts\n    - add_help -- Add a -h/-help option\n    - allow_abbrev -- Allow long options to be abbreviated unambiguously\n    - exit_on_error -- Determines whether or not ArgumentParser exits with\n        error info when an error occurs",
+   "uses": 1
+  },
+  "argparse.RawDescriptionHelpFormatter": {
+   "kind": "class",
+   "src": "python3.11 · argparse.py:L679",
+   "sig": "class RawDescriptionHelpFormatter(HelpFormatter)",
+   "doc": "Help message formatter which retains any formatting in descriptions.\n\nOnly the name of this class is considered a public API. All the methods\nprovided by the class are considered an implementation detail.",
+   "uses": 1
+  },
+  "b12x": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/__init__.py",
+   "doc": "b12x — consumer-Blackwell (SM120/SM121) kernels.\n\nCuTe-DSL and Triton kernels for NVFP4/MXFP4/MXFP8 GEMM, fused MoE, attention\n(paged, dense/sparse/compressed MLA, DSA indexing, and QSA decode),\nquantization, multi-stream residual mixing, recurrent/sequence features, and\nPCIe collectives. One grammar everywhere:\n\n- ops live at ``b12x.<group>.<op>`` and declare themselves via ``META``;\n- operations declare ``Plan`` values without allocating or compiling;\n- ``PreparationSession`` selects, compiles and primes each ``Plan``, which then\n  carries its own prepared state and a stable integer ``handle``;\n- binding and custom ops consume the prepared ``Plan``; run and graph replay\n  never resolve kernels.\n\nImporting this module is cheap and side-effect free; kernels, cutlass, and\ntorch custom ops load on first op use.",
+   "uses": 34
+  },
+  "b12x._lib": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/_lib/__init__.py",
+   "doc": "Shared runtime for b12x.\n\nOne infrastructure spine for every op: the CuTe-DSL compile/cache wrapper\n(``compiler``), device PTX intrinsics and host quant helpers (``intrinsics``),\ndtype/stream/arch utilities (``utils``), the caller-owned scratch contract\n(``scratch``/``scratch_layout``), serving freeze guards (``runtime_control``),\nCUTLASS DSL runtime patches (``runtime_patches``), plus the hand-written\n``env``/``meta``/``gating`` conventions.\n\nImporting this package is side-effect free and light (no cutlass, no torch\nops). Attribute access hydrates the aggregation surface once, which is when\nthe CUTLASS runtime patches apply (via ``compiler`` import).",
+   "uses": 12
+  },
+  "b12x._lib.compile_plan": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/_lib/compile_plan.py",
+   "doc": "Plan production compilation by real cache identity, without compiling it.\n\nCompile-only factories may return deferred kernels during discovery. They must\nreturn their compilation carriers, and host launcher closures explicitly retain\nthose carriers through ``attach_programs``. No closure/source introspection or\nalternative persistent cache format is involved.",
+   "uses": 2
+  },
+  "b12x._lib.compile_plan.attach_programs": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/_lib/compile_plan.py:L246",
+   "sig": "attach_programs(value, *dependencies) -> Any",
+   "code": "def attach_programs(value: Any, *dependencies: Any) -> Any:\n    keys = tuple(dict.fromkeys(key for item in dependencies for key in program_keys(item)))\n    object.__setattr__(value, \"__b12x_programs__\", keys)\n    object.__setattr__(value, \"__b12x_dependencies__\", tuple(dependencies))\n    return value",
+   "doc": "Retain exact compiler keys on a host launch closure or compile plan.",
+   "uses": 3
+  },
+  "b12x._lib.compile_plan.load_programs": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/_lib/compile_plan.py:L369",
+   "sig": "load_programs(value) -> Any",
+   "doc": "Load explicit executable dependencies before priming or graph capture.\n\nThis follows declared carrier references only; it does not inspect closures\nor infer readiness from metadata keys. Loading never compiles missing code.",
+   "uses": 2
+  },
+  "b12x._lib.compile_pool": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/_lib/compile_pool.py",
+   "doc": "Compile production program-key groups in device-pinned spawned workers.",
+   "uses": 1
+  },
+  "b12x._lib.compile_pool.CompileJob": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/_lib/compile_pool.py:L49",
+   "sig": "class CompileJob",
+   "doc": "An importable metadata factory, not itself a compiled-program identity.",
+   "uses": 2
+  },
+  "b12x._lib.compile_pool.CompileJob.create": {
+   "kind": "method",
+   "src": "b12x@2cc7f66 · b12x/_lib/compile_pool.py:L67",
+   "sig": "create(factory, *args, **kwargs)",
+   "code": "@classmethod\ndef create(cls, factory: str, *args: object, **kwargs: object):\n    # __post_init__ also validates direct construction and rejects tensors.\n    return cls(factory=factory, args=tuple(args), kwargs=tuple(sorted(kwargs.items())))",
+   "uses": 1
+  },
+  "b12x._lib.compiler": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/_lib/compiler.py",
+   "uses": 2
+  },
+  "b12x._lib.compiler.KernelCompileSpec": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/_lib/compiler.py:L184",
+   "sig": "class KernelCompileSpec",
+   "uses": 3
+  },
+  "b12x._lib.compiler.KernelCompileSpec.from_key": {
+   "kind": "method",
+   "src": "b12x@2cc7f66 · b12x/_lib/compiler.py:L268",
+   "sig": "from_key(kernel_id, version, key, *, labels=None) -> 'KernelCompileSpec'",
+   "uses": 2
+  },
+  "b12x._lib.compiler.compile": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/_lib/compiler.py:L2664",
+   "sig": "compile(func, *args, compile_spec=None, dsl_compile_options=None, **kwargs) -> Any",
+   "uses": 4
+  },
+  "b12x._lib.gating": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/_lib/gating.py",
+   "doc": "Capability gating for b12x.\n\nDeliberately vendored (not imported from flashinfer core): the experimental\ntree has a zero-outbound-imports rule so that core refactors can never break\nit, enforced by tests/lint/test_isolation.py.",
+   "uses": 1
+  },
+  "b12x._lib.gating.is_b12x": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/_lib/gating.py:L28",
+   "sig": "is_b12x(device=None) -> bool",
+   "code": "def is_b12x(device=None) -> bool:\n    cap = get_compute_capability(device)\n    return cap is not None and cap[0] == 12 and cap[1] in (0, 1)",
+   "doc": "True when the target device is consumer Blackwell (SM120/SM121).",
+   "uses": 2
+  },
+  "b12x._lib.intrinsics": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/_lib/intrinsics.py",
+   "doc": "Copyright (c) 2025 by the b12x authors.\n\nLicensed under the Apache License, Version 2.0 (the \"License\");\nyou may not use this file except in compliance with the License.\nYou may obtain a copy of the License at\n\n  http://www.apache.org/licenses/LICENSE-2.0\n\nUnless required by applicable law or agreed to in writing, software\ndistributed under the License is distributed on an \"AS IS\" BASIS,\nWITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\nSee the License for the specific language governing permissions and\nlimitations under the License.\n\nCommon utilities for FP4 quantization kernels.\n\nThis module contains shared PTX intrinsics, helper functions, and reduction\nutilities used by the fused frontend kernels.",
+   "uses": 1
+  },
+  "b12x._lib.intrinsics.ld_global_v4_u32": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/_lib/intrinsics.py:L543",
+   "sig": "ld_global_v4_u32(base_ptr, *, loc=None, ip=None) -> Tuple[Uint32, Uint32, Uint32, Uint32]",
+   "doc": "Load 128 bits (4 x uint32) from global memory.",
+   "uses": 13
+  },
+  "b12x._lib.intrinsics.st_global_v4_f32": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/_lib/intrinsics.py:L873",
+   "sig": "st_global_v4_f32(base_ptr, v0, v1, v2, v3, *, loc=None, ip=None)",
+   "doc": "Store 128 bits (4 x float32) to global memory.",
+   "uses": 2
+  },
+  "b12x._lib.intrinsics.st_global_v4_u32": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/_lib/intrinsics.py:L953",
+   "sig": "st_global_v4_u32(base_ptr, v0, v1, v2, v3, *, loc=None, ip=None)",
+   "doc": "Store 128 bits (4 x uint32) to global memory.",
+   "uses": 12
+  },
+  "b12x._lib.intrinsics.u32_as_f32": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/_lib/intrinsics.py:L568",
+   "sig": "u32_as_f32(value, *, loc=None, ip=None) -> Float32",
+   "code": "@dsl_user_op\ndef u32_as_f32(value: Uint32, *, loc=None, ip=None) -> Float32:\n    return Float32(\n        llvm.inline_asm(\n            T.f32(),\n            [Uint32(value).ir_value(loc=loc, ip=ip)],\n            \"mov.b32 $0, $1;\",\n            \"=f,r\",\n            has_side_effects=False,\n            is_align_stack=False,\n            asm_dialect=llvm.AsmDialect.AD_ATT,\n            loc=loc,\n            ip=ip,\n        )\n    )",
+   "doc": "Bitcast a uint32 to float32 (mov.b32; no numeric conversion).",
+   "uses": 8
+  },
+  "b12x._lib.program_cache": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/_lib/program_cache.py",
+   "doc": "Argument-key memoization with explicit production-program reclamation.",
+   "uses": 1
+  },
+  "b12x._lib.program_cache.program_cache": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/_lib/program_cache.py:L92",
+   "sig": "class program_cache\nprogram_cache(function=None, *, scope='process')",
+   "uses": 2
+  },
+  "b12x._lib.runtime_control": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/_lib/runtime_control.py",
+   "uses": 1
+  },
+  "b12x._lib.runtime_control.raise_if_kernel_resolution_frozen": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/_lib/runtime_control.py:L36",
+   "sig": "raise_if_kernel_resolution_frozen(kind, *, target=None, cache_key=None) -> None",
+   "uses": 3
+  },
+  "b12x._lib.scratch": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/_lib/scratch.py",
+   "doc": "Shared caller-owned scratch plan helpers.",
+   "uses": 1
+  },
+  "b12x._lib.scratch.ScratchBufferSpec": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/_lib/scratch.py:L12",
+   "sig": "class ScratchBufferSpec",
+   "uses": 2
+  },
+  "b12x._lib.scratch.scratch_buffer_spec": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/_lib/scratch.py:L26",
+   "sig": "scratch_buffer_spec(name, *, nbytes, device) -> ScratchBufferSpec",
+   "code": "def scratch_buffer_spec(\n    name: str,\n    *,\n    nbytes: int,\n    device: torch.device,\n) -> ScratchBufferSpec:\n    return ScratchBufferSpec(\n        name=name,\n        shape=(max(int(nbytes), 1),),\n        dtype=torch.uint8,\n        device=device,\n    )",
+   "uses": 1
+  },
+  "b12x._lib.scratch.scratch_tensor": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/_lib/scratch.py:L40",
+   "sig": "scratch_tensor(scratch, specs, *, owner) -> torch.Tensor",
+   "uses": 2
+  },
+  "b12x._lib.scratch_layout": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/_lib/scratch_layout.py",
+   "doc": "Shared byte-layout helpers for caller-owned scratch buffers.",
+   "uses": 1
+  },
+  "b12x._lib.scratch_layout.SCRATCH_ALIGN_BYTES": {
+   "kind": "var",
+   "src": "b12x@2cc7f66 · b12x/_lib/scratch_layout.py:L9",
+   "code": "SCRATCH_ALIGN_BYTES = 1024",
+   "uses": 2
+  },
+  "b12x._lib.scratch_layout.align_up": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/_lib/scratch_layout.py:L12",
+   "sig": "align_up(value, alignment) -> int",
+   "code": "def align_up(value: int, alignment: int) -> int:\n    if alignment <= 0:\n        raise ValueError(f\"alignment must be positive, got {alignment}\")\n    return ((int(value) + alignment - 1) // alignment) * alignment",
+   "uses": 2
+  },
+  "b12x._lib.scratch_layout.materialize_scratch_view": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/_lib/scratch_layout.py:L29",
+   "sig": "materialize_scratch_view(scratch, *, offset_bytes, shape, dtype) -> tuple[torch.Tensor, int]",
+   "code": "def materialize_scratch_view(\n    scratch: torch.Tensor,\n    *,\n    offset_bytes: int,\n    shape: tuple[int, ...],\n    dtype: torch.dtype,\n) -> tuple[torch.Tensor, int]:\n    offset_bytes = align_up(offset_bytes, max(SCRATCH_ALIGN_BYTES, dtype_nbytes(dtype)))\n    nbytes = shape_numel(shape) * dtype_nbytes(dtype)\n    view_bytes = scratch.narrow(0, offset_bytes, nbytes)\n    typed_view = view_bytes.view(dtype).view(shape)\n    return typed_view, offset_bytes + nbytes",
+   "uses": 3
+  },
+  "b12x._lib.utils": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/_lib/utils.py",
+   "doc": "Copyright (c) 2025 by the b12x authors.\n\nLicensed under the Apache License, Version 2.0 (the \"License\");\nyou may not use this file except in compliance with the License.\nYou may obtain a copy of the License at\n\n  http://www.apache.org/licenses/LICENSE-2.0\n\nUnless required by applicable law or agreed to in writing, software\ndistributed under the License is distributed on an \"AS IS\" BASIS,\nWITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\nSee the License for the specific language governing permissions and\nlimitations under the License.",
+   "uses": 1
+  },
+  "b12x._lib.utils.current_cuda_stream": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/_lib/utils.py:L187",
+   "sig": "current_cuda_stream() -> cuda.CUstream",
+   "code": "@torch._dynamo.disable\ndef current_cuda_stream() -> cuda.CUstream:\n    return cuda.CUstream(torch.cuda.current_stream().cuda_stream)",
+   "doc": "Return the current Torch CUDA stream as a CUDA driver stream handle.",
+   "uses": 5
+  },
+  "b12x._lib.utils.make_ptr": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/_lib/utils.py:L337",
+   "sig": "make_ptr(dtype, value, mem_space=AddressSpace.generic, assumed_align=None) -> Pointer",
+   "doc": "Create a pointer from a memory address\n\n:param dtype: Data type of the pointer elements\n:type dtype: Type[Numeric]\n:param value: Memory address as integer or ctypes pointer\n:type value: Union[int, ctypes._Pointer]\n:param mem_space: Memory address space, defaults to AddressSpace.generic\n:type mem_space: AddressSpace, optional\n:param assumed_align: Alignment in bytes, defaults to None\n:type assumed_align: int, optional\n:return: A pointer object\n:rtype: Pointer\n\n.. code-block:: python\n\n    import numpy as np\n    import ctypes\n\n    from cutlass import Float32\n    from cutlass.cute.runtime import make_ptr\n\n    # Create a numpy array\n    a = np.random.randn(16, 32).astype(np.float32)\n\n    # Get pointer address as integer\n    ptr_address = a.ctypes.data_as(ctypes.POINTER(ctypes.c_float))\n\n    # Create pointer from address\n    y = make_ptr(cutlass.Float32, ptr_address)",
+   "uses": 13
+  },
+  "b12x.comm": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/comm/__init__.py",
+   "doc": "Communication ops for b12x.\n\n- ``pcie``: collectives for consumer PCIe fabrics (no NVLink) — one-shot and\n  DMA/CE-ring all-reduce, FP8-transport two-shot reduce-scatter, and the DCP\n  attention all-to-all with fused LSE merge.\n- ``roce`` (RoCEnante): one-shot RDMA all-reduce and all-gather for tensor\n  parallelism across DGX Spark nodes over their ConnectX-7 RoCE ports.",
+   "uses": 4
+  },
+  "b12x.comm.pcie": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/__init__.py",
+   "doc": "PCIe collectives for SM12x multi-GPU boxes (no NVLink).\n\nCaller-owned runtimes retain CUDA-IPC handles and mapped peer buffers.\n``query_from_runtime`` and ``plan`` declare work for an established channel;\n``PreparationSession`` prepares the plan required by mathematical methods.\n``AllReduce.plan`` performs its existing world/message routing during planning.\nPools select only channels provisioned before preparation. …",
+   "uses": 4
+  },
+  "b12x.comm.pcie.AllReduce": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_allreduce.py:L109",
+   "sig": "class PCIeAllReduce\nPCIeAllReduce(runtime, algorithm, island_rs=None, *, algorithm_override=None) -> None",
+   "doc": "Select a peer-safe all-reduce implementation from the world size.\n\nWorlds through TP8 use the low-latency all-peer oneshot runtime. TP9,\nTP10, TP12 and TP16 use islands of up to four GPUs so no context maps more than\nsix peers. Other worlds fail closed instead of exceeding the CUDA peer\nconnection limit.",
+   "uses": 2
+  },
+  "b12x.comm.pcie.DmaAllReduce": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_dma.py:L165",
+   "sig": "class PCIeDmaAllReduce\nPCIeDmaAllReduce(*, exchange_group, device, max_bytes, ext_module=None, fp8=None) -> None",
+   "doc": "Single-channel ring allreduce over IPC scratch buffers.\n\nA channel is a single ordered stream context; concurrent use from\nmultiple CUDA streams needs separate channels (same contract as the\noneshot runtime).",
+   "uses": 2
+  },
+  "b12x.comm.pcie.PCIeTwoShotBF16": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_twoshot_bf16.py:L112",
+   "sig": "class PCIeTwoShotBF16\nPCIeTwoShotBF16(*args, **kwargs) -> None",
+   "doc": "Serialized single-rounding BF16 collective runtime for world size 4.",
+   "uses": 2
+  },
+  "b12x.comm.pcie._dma_preparation": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/_dma_preparation.py",
+   "doc": "Prepared launch ownership for the fixed PCIe DMA all-reduce channel.",
+   "uses": 4
+  },
+  "b12x.comm.pcie._dma_preparation.plan": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/_dma_preparation.py:L164",
+   "sig": "plan(query, *, runtime, invocation=FrozenMapping(), override=None) -> Plan",
+   "doc": "Declare the caller-owned DMA channel; no channel resource is created.",
+   "uses": 1
+  },
+  "b12x.comm.pcie._dma_preparation.prepared_call": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/_dma_preparation.py:L154",
+   "sig": "prepared_call(state, *, inp, out) -> PreparedCall",
+   "code": "def prepared_call(state: object, *, inp, out) -> PreparedCall:\n\n    if not isinstance(state, _DmaExecutionState):\n        raise TypeError(\"DMA prepared call requires its materialized state\")\n    if out is None:\n        raise ValueError(\"DMA collective priming requires an actual output buffer\")\n    return PreparedCall(run=lambda: state.prime(inp, out=out), capture_safe=False)",
+   "doc": "Build a priming call from actual channel input/output buffers.",
+   "uses": 1
+  },
+  "b12x.comm.pcie._dma_preparation.query_from_metadata": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/_dma_preparation.py:L76",
+   "sig": "query_from_metadata(runtime, *, shape, dtype, strides=None, alignment=16) -> PcieQuery",
+   "doc": "Snapshot a concrete DMA invocation without allocating an activation.",
+   "uses": 1
+  },
+  "b12x.comm.pcie._owner_preparation": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/_owner_preparation.py",
+   "doc": "Prepared ownership for fixed PCIe collective runtimes.\n\nThe declarations deliberately retain the caller-created IPC runtime and process\n group.  They only compile/load its already-selected native specialization;\nthere is no topology discovery or transport selection here.",
+   "uses": 2
+  },
+  "b12x.comm.pcie._owner_preparation.prepared_call": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/_owner_preparation.py:L225",
+   "sig": "prepared_call(state, **actual)",
+   "doc": "Build a priming call that invokes the materialized native owner state.",
+   "uses": 1
+  },
+  "b12x.comm.pcie._preparation": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/_preparation.py",
+   "doc": "One declaration entry point for established native PCIe resource owners.",
+   "uses": 2
+  },
+  "b12x.comm.pcie._preparation.plan": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/_preparation.py:L39",
+   "sig": "plan(query, *, runtime=None, invocation=FrozenMapping(), override=None) -> Plan",
+   "code": "def plan(query: PcieQuery, *, runtime=None, invocation=FrozenMapping(),\n         override: PcieConfig | None = None) -> Plan:\n    if not isinstance(query, PcieQuery):\n        raise TypeError(\"query must be PcieQuery\")\n    TUNING.validate_query(query, None)\n    return _provider(query.surface).plan(\n        query, runtime=runtime, invocation=invocation, override=override,\n    )",
+   "doc": "Declare native work; neither topology nor a communicator is constructed.\n\nThe all-reduce manager's ``plan`` method first selects its existing native\nchannel using the original host routing rule, then calls this entry point.",
+   "uses": 3
+  },
+  "b12x.comm.pcie._preparation.query_from_runtime": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/_preparation.py:L34",
+   "sig": "query_from_runtime(runtime, *, surface, call) -> PcieQuery",
+   "code": "def query_from_runtime(runtime, *, surface: str, call) -> PcieQuery:\n    return _provider(surface).query_from_runtime(runtime, surface=surface, call=call)",
+   "doc": "Normalize call metadata for the caller's already-established channel.",
+   "uses": 3
+  },
+  "b12x.comm.pcie._tuning": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/_tuning.py",
+   "doc": "Singleton declarations for caller-owned PCIe communication surfaces.\n\nEach surface retains its existing communicator, transport precision, launch\nsettings and channel ownership. This contract does not select interchangeable\ncollective backends or qualify a topology from a visible-device count.",
+   "uses": 3
+  },
+  "b12x.comm.pcie._tuning.PcieConfig": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/preparation/tuning.py:L377",
+   "sig": "class BackendConfig",
+   "uses": 3
+  },
+  "b12x.comm.pcie._tuning.PcieQuery": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/_tuning.py:L45",
+   "sig": "class PcieQuery",
+   "uses": 7
+  },
+  "b12x.comm.pcie._tuning.TUNING": {
+   "kind": "var",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/_tuning.py:L83",
+   "code": "TUNING = replace(TUNING, query_schema_version=22, validate_query=_validate_query)",
+   "uses": 4
+  },
+  "b12x.comm.pcie._tuning.TUNING.encode_query": {},
+  "b12x.comm.pcie._twoshot_preparation": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/_twoshot_preparation.py",
+   "doc": "Prepared launch ownership for PCIe two-shot collectives.\n\nThe IPC slabs are created by the communicator factory.  This module only\ncaptures their immutable ABI and resolves the exact native launchers before a\nruntime call is admitted.",
+   "uses": 4
+  },
+  "b12x.comm.pcie._twoshot_preparation.plan": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/_twoshot_preparation.py:L267",
+   "sig": "plan(query, *, runtime, invocation=FrozenMapping(), override=None) -> Plan",
+   "uses": 1
+  },
+  "b12x.comm.pcie._twoshot_preparation.prepared_call": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/_twoshot_preparation.py:L243",
+   "sig": "prepared_call(state, *, payload, out, scale=None) -> PreparedCall",
+   "doc": "Prime the actual collective against caller-owned source/output buffers.",
+   "uses": 1
+  },
+  "b12x.comm.pcie._twoshot_preparation.query_from_metadata": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/_twoshot_preparation.py:L123",
+   "sig": "query_from_metadata(runtime, *, surface, shape, dtype, strides=None, alignment=16) -> PcieQuery",
+   "doc": "Declare a BF16 all-reduce from producer metadata without an activation.",
+   "uses": 1
+  },
+  "b12x.comm.pcie.is_supported": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/api.py:L47",
+   "sig": "is_supported(device=None) -> bool",
+   "code": "def is_supported(device=None) -> bool:\n    import torch\n\n    return is_b12x(device) and torch.cuda.device_count() >= 2",
+   "doc": "True on SM120/SM121 with >= 2 visible CUDA devices.\n\nDevice programs are compiled and primed by PreparationSession before use;\nno repo-authored C++/CUDA extension or runtime nvcc build is involved.",
+   "uses": 2
+  },
+  "b12x.comm.pcie.pcie_dcp_a2a": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_dcp_a2a.py",
+   "doc": "PCIe one-shot DCP attention exchange with fused LSE reduction.",
+   "uses": 3
+  },
+  "b12x.comm.pcie.pcie_dcp_a2a.PCIeDCPA2A": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_dcp_a2a.py:L264",
+   "sig": "class PCIeDCPA2A\nPCIeDCPA2A(*, rank, world_size, device, signal_ptrs, staging0_ptrs, staging1_ptrs, max_batch_size, total_heads, head_dim, output_capacity_elems, lse_offset, lse_capacity, query_head_dim=None, exchange_group=None, ipc=None, owned_buffers=None, ext_module=None, stream_affine=True) -> None",
+   "doc": "One ordered IPC channel for DCP attention collectives.",
+   "uses": 2
+  },
+  "b12x.comm.pcie.pcie_dcp_a2a.PCIeDCPA2APool": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_dcp_a2a.py:L1404",
+   "sig": "class PCIeDCPA2APool\nPCIeDCPA2APool(*, rank, world_size, device, max_batch_size, total_heads, head_dim, query_head_dim=None, exchange_group=None, ext_module=None, single_channel=False, max_concurrent_channels=1, channel_factory=None) -> None",
+   "doc": "Create an independent DCP collective channel for each CUDA stream.",
+   "uses": 2
+  },
+  "b12x.comm.pcie.pcie_dcp_a2a.kimi_topk16": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_dcp_a2a.py:L83",
+   "sig": "kimi_topk16(router_logits, correction_bias, output_weights=None, output_ids=None, *, plan, threads=256) -> tuple[torch.Tensor, torch.Tensor]",
+   "doc": "Select Kimi-K3's 16 routed experts with prepared native code.\n\nThe operation accepts one to eight assembled FP32 router rows. It launches\non the current CUDA stream and is CUDA-graph safe with caller-owned outputs.",
+   "uses": 1
+  },
+  "b12x.comm.pcie.pcie_dcp_a2a.lse_reduce_scatter_reference": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_dcp_a2a.py:L218",
+   "sig": "lse_reduce_scatter_reference(partial_outputs, partial_lses, rank, *, is_lse_base_on_e=True) -> torch.Tensor",
+   "doc": "Reference LSE-weighted reduction for stacked rank contributions.\n\nArgs:\n    partial_outputs: Tensor shaped ``[world, batch, heads, head_dim]``.\n    partial_lses: FP32 tensor shaped ``[world, batch, heads]``.\n    rank: Destination rank whose contiguous head shard is returned.\n    is_lse_base_on_e: Whether LSE values use natural logarithms.\n\nReturns:\n    The reduced output shaped ``[batch, heads // world, head_dim]``.",
+   "uses": 1
+  },
+  "b12x.comm.pcie.pcie_dcp_topk": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_dcp_topk.py",
+   "doc": "Exact owner-sharded PCIe transport for DCP sparse top-k.",
+   "uses": 1
+  },
+  "b12x.comm.pcie.pcie_dcp_topk.PCIeDCPTopKOwnerExchange": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_dcp_topk.py:L220",
+   "sig": "class PCIeDCPTopKOwnerExchange(_IPCChannel)\nPCIeDCPTopKOwnerExchange(*, rank, world_size, device, signal_ptrs, staging0_ptrs, staging1_ptrs, max_rows, topk, exchange_group=None, ipc=None, owned_buffers=None, ext_module=None, stream_affine=True) -> None",
+   "doc": "Write exact DCP candidates directly into each row owner's IPC slab.\n\nCUDA graphs captured from one instance share a device epoch and must be\nreplayed serially. Use a separate instance for independently replayable\ngraphs. Returned candidate views alias channel-owned staging and their\nconsumers must be enqueued on the capture stream before the next replay.",
+   "uses": 2
+  },
+  "b12x.comm.pcie.pcie_dcp_topk.owner_stage_reference": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_dcp_topk.py:L116",
+   "sig": "owner_stage_reference(rank_indices, rank_scores, owner_rank) -> tuple[torch.Tensor, torch.Tensor]",
+   "doc": "Build one DCP owner's exact row-major candidate planes.",
+   "uses": 1
+  },
+  "b12x.comm.pcie.pcie_dma": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_dma.py",
+   "doc": "CE-driven PCIe ring allreduce for prefill-size tensors.\n\nNCCL's SM-copy transport sustains ~34 GB/s bus bandwidth on this fabric\nwhile CE peer copies run at ~56 GB/s on every ring hop concurrently\n(including the two root-complex crossings, which each own a partition\nuplink per direction). This runtime drives a classic reduce-scatter +\nall-gather ring where the data plane is CE copies and the SM only\nsynchronizes (monotonic flag kernels) and reduces, so captured graphs\nreplay without host patching.",
+   "uses": 1
+  },
+  "b12x.comm.pcie.pcie_dma.PCIeDmaAllReduce": {
+   "see": "b12x.comm.pcie.DmaAllReduce"
+  },
+  "b12x.comm.pcie.pcie_hierarchical": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_hierarchical.py",
+   "doc": "Bounded-degree hierarchical TP9/TP10/TP12/TP16 all-reduce runtime.\n\nThis runtime is specialized for single-node topologies with three or four\ncontiguous PCIe islands of up to four GPUs. Unlike the ordinary oneshot\ncollective, it does not map every rank into every CUDA context: non-leaders\nmap one peer and leaders map at most five peers through TP12 or six at TP16.\nThe collective is CUDA-graph capturable and stages arbitrary BF16 inputs\ninto fixed IPC storage before reducing them.",
+   "uses": 2
+  },
+  "b12x.comm.pcie.pcie_hierarchical.PCIeHierarchicalAllReduce": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_hierarchical.py:L173",
+   "sig": "class PCIeHierarchicalAllReduce\nPCIeHierarchicalAllReduce(*, exchange_group, device, max_elements, blocks=None, ext_module=None) -> None",
+   "doc": "Single-channel BF16 all-reduce with at most six mapped peers per rank.",
+   "uses": 2
+  },
+  "b12x.comm.pcie.pcie_hierarchical.SUPPORTED_WORLD_SIZES": {
+   "kind": "var",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_hierarchical.py:L29",
+   "code": "SUPPORTED_WORLD_SIZES = (9, 10, 12, 16)",
+   "uses": 4
+  },
+  "b12x.comm.pcie.pcie_island_rs": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_island_rs.py",
+   "doc": "Pull-based island reduce-scatter TP16 all-reduce runtime.",
+   "uses": 4
+  },
+  "b12x.comm.pcie.pcie_island_rs.CROSSOVER_ELEMENTS": {
+   "kind": "var",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_island_rs.py:L67",
+   "code": "CROSSOVER_ELEMENTS = 7_168",
+   "doc": "Auto dispatch keeps a single 7,168-element row on the shorter hierarchical protocol and routes larger vectors through equal-quarter ownership when each rank-owned quarter is aligned to a complete 32-word transfer group.",
+   "uses": 3
+  },
+  "b12x.comm.pcie.pcie_island_rs.PCIeIslandRSAllReduce": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_island_rs.py:L71",
+   "sig": "class PCIeIslandRSAllReduce\nPCIeIslandRSAllReduce(*, exchange_group, device, max_elements, blocks=None) -> None",
+   "doc": "Equal-quarter BF16 TP16 all-reduce with no leader hotspot.\n\nEvery rank owns one quarter of the vector and reaches six peers: the three\nother lanes of its four-GPU island, and the same lane in the three other\nislands. Peer degree is bounded at six, and no rank carries the whole\nvector on behalf of the others.",
+   "uses": 2
+  },
+  "b12x.comm.pcie.pcie_island_rs.PREFERRED_ALIGNMENT_ELEMENTS": {
+   "kind": "var",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_island_rs.py:L68",
+   "code": "PREFERRED_ALIGNMENT_ELEMENTS = 128",
+   "uses": 3
+  },
+  "b12x.comm.pcie.pcie_island_rs.SUPPORTED_WORLD_SIZES": {
+   "kind": "var",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_island_rs.py:L28",
+   "code": "SUPPORTED_WORLD_SIZES = (16,)",
+   "uses": 4
+  },
+  "b12x.comm.pcie.pcie_twoshot": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_twoshot.py",
+   "doc": "PCIe two-shot sequence-parallel collectives with fp8 transport.\n\nPush-based reduce_scatter / all_gather over IPC-mapped peer slabs for\nTP sequence parallelism: values are quantized exactly once at the\nsource (per-token e4m3 scales), moved as fp8, and dequantized fused\nwith the fp32 reduction (RS) or the bf16 store (AG). Staging goes\nthrough alternating eager slots so both ops are CUDA-graph-capturable;\na runtime instance must not be shared concurrently across CUDA streams.",
+   "uses": 1
+  },
+  "b12x.comm.pcie.pcie_twoshot.PCIeTwoShotSP": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_twoshot.py:L113",
+   "sig": "class PCIeTwoShotSP\nPCIeTwoShotSP(*args, **kwargs) -> None",
+   "doc": "Two-shot fp8-transport reduce_scatter / all_gather runtime.\n\nGraphs captured from one instance share a device epoch and must replay\nserially. Use a separate instance for independently replayable graphs.",
+   "uses": 2
+  },
+  "b12x.comm.pcie.pcie_twoshot_bf16": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_twoshot_bf16.py",
+   "doc": "Single-rounding BF16 PCIe two-shot collective runtime.\n\nHost-side twin of :mod:`pcie_twoshot` without the fp8 wire codec: payloads\ntravel as bf16 packs, are accumulated in fp32 in a fixed rank order and\nrounded once.  Intended for TP decode all-reduces above the one-shot\nceiling (tens of KB) and below the DMA ring floor (MB), where NCCL ring is\nthe incumbent.  Graph capture follows the two-shot contract: enter\n``runtime.capture()`` around ``torch.cuda.graph``. All eager launches and graph\nreplays from one instance must be serialized. CUDA graph capture requires a\ncaller-owned preallocated output for every operation. Callers must stop\nsubmitting work before closing that instance.",
+   "uses": 1
+  },
+  "b12x.comm.pcie.pcie_twoshot_bf16.PCIeTwoShotBF16": {
+   "see": "b12x.comm.pcie.PCIeTwoShotBF16"
+  },
+  "b12x.comm.pcie.pcie_vocab_argmax": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_vocab_argmax.py",
+   "doc": "Bounded-degree vocabulary-parallel argmax runtime.",
+   "uses": 1
+  },
+  "b12x.comm.pcie.pcie_vocab_argmax.PCIeVocabParallelArgmax": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/comm/pcie/pcie_vocab_argmax.py:L100",
+   "sig": "class PCIeVocabParallelArgmax\nPCIeVocabParallelArgmax(*, exchange_group, device, local_vocab_size, max_batch_size=MAX_BATCH_SIZE) -> None",
+   "doc": "Fuse BF16 add and exact global greedy sampling across TP shards.\n\nEvery TP rank must invoke ``fused_add_argmax`` once per logical step with\nthe same batch size. Tensor-parallel schedulers satisfy this collective\nordering invariant; callers that cannot guarantee it must not use this\nruntime. Construction verifies that local vocabulary and capacity geometry\nmatch on all ranks.",
+   "uses": 2
+  },
+  "b12x.loader": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/loader/__init__.py",
+   "doc": "Checkpoint loading into ordinary CUDA tensors.\n\nImporting this namespace does not initialize CUDA or build the native helper.",
+   "uses": 1
+  },
+  "b12x.loader._native": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/loader/_native.py",
+   "doc": "Build the C99 I/O helper without linking the PyTorch C++ ABI.",
+   "uses": 1
+  },
+  "b12x.loader._native.load": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/loader/_native.py:L125",
+   "sig": "load()",
+   "code": "@functools.cache\ndef load():\n    with _LOCK:\n        spec = importlib.util.spec_from_file_location(\"_b12x_loader_storage\", _build())\n        module = importlib.util.module_from_spec(spec)\n        spec.loader.exec_module(module)\n        if module.ABI_VERSION != 1:\n            raise RuntimeError(\"b12x.loader native ABI mismatch\")\n        return module",
+   "uses": 2
+  },
+  "b12x.norm": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/norm/__init__.py",
+   "doc": "Norm/residual ops for b12x.\n\n- ``hyperconnection``: learned low-rank multi-stream residual mixing.\n- ``mhc``: fused RMSNorm + hyper-connection residual mixing + projection\n  (DeepSeek-style mHC), pre/post/post-pre phases.",
+   "uses": 2
+  },
+  "b12x.norm.hyperconnection": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/norm/hyperconnection/__init__.py",
+   "doc": "Learned low-rank HyperConnection primitives for flattened multi-stream state.\n\nThe residual state is BF16 ``[T, S*H]`` and is logically ``[T, S, H]``.\nProjection GEMMs stay outside this op; this package owns the grouped norm,\nscaled activation, gate reduction, and residual injection kernels around them.\n\nDeclare one immutable operation with ``plan(Caps(...), invocation=...)``;\n``PreparationSession`` admits its plan before ``bind`` attaches capacity\nstorage. The combine launches return live-sized tensors owned by\nPyTorch so compiled graphs do not functionalize capacity-sized mutations. The\nexplicitly named ``reference`` module contains PyTorch correctness oracles and\nis never a runtime fallback for the public GPU entry points.",
+   "uses": 5
+  },
+  "b12x.norm.hyperconnection.Caps": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/norm/hyperconnection/_impl.py:L26",
+   "sig": "class HyperConnectionCaps",
+   "doc": "Token capacity and static multi-stream HyperConnection geometry.",
+   "uses": 1
+  },
+  "b12x.norm.hyperconnection._impl": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/norm/hyperconnection/_impl.py",
+   "doc": "Planning, binding, and validation for HyperConnection primitives.",
+   "uses": 1
+  },
+  "b12x.norm.hyperconnection._impl.run_engram_mix_impl": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/norm/hyperconnection/_impl.py:L421",
+   "sig": "run_engram_mix_impl(state, projected_kv, norm_weights, *, eps, plan, out, token_mask=None) -> torch.Tensor",
+   "doc": "Apply Engram's signed-sqrt gate to caller-owned multi-stream state.\n\n``projected_kv`` concatenates the S keys and one shared value. The FP32\n``norm_weights`` is the offline product of the query/key affine weights;\nunlike Gemma normalization, these weights are not zero-centered.",
+   "uses": 2
+  },
+  "b12x.norm.hyperconnection.plan": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/norm/hyperconnection/_preparation.py:L136",
+   "sig": "plan_hyperconnection(caps, *, invocation=FrozenMapping(), override=None)",
+   "uses": 1
+  },
+  "b12x.norm.hyperconnection.run_engram_mix": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/norm/hyperconnection/api.py:L65",
+   "sig": "run_engram_mix(state, projected_kv, norm_weights, *, eps, plan, out, token_mask=None)",
+   "code": "def run_engram_mix(state, projected_kv, norm_weights, *, eps, plan: Plan, out, token_mask=None):\n    torch.ops.b12x.hyperconnection_engram_mix(\n        state, projected_kv, norm_weights, token_mask, out, float(eps), plan.handle,\n    )\n    return out",
+   "uses": 1
+  },
+  "b12x.preparation": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/preparation/__init__.py",
+   "doc": "Declarative configuration and session-prepared plans.",
+   "uses": 11
+  },
+  "b12x.preparation.CollectiveRequirement": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/preparation/types.py:L232",
+   "sig": "class CollectiveRequirement",
+   "uses": 2
+  },
+  "b12x.preparation.FrozenMapping": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/preparation/types.py:L101",
+   "sig": "class FrozenMapping(Mapping[str, object])\nFrozenMapping(values=None) -> None",
+   "doc": "A recursively immutable, hashable mapping for preparation metadata.",
+   "uses": 11
+  },
+  "b12x.preparation.MemoryRequirements": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/preparation/types.py:L173",
+   "sig": "class MemoryRequirements",
+   "uses": 2
+  },
+  "b12x.preparation.PersistentMemory": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/preparation/types.py:L160",
+   "sig": "class PersistentMemory",
+   "uses": 2
+  },
+  "b12x.preparation.Plan": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/preparation/types.py:L508",
+   "sig": "class Plan(_PreparedSlot, Generic[ConfigT])",
+   "doc": "(_PreparedSlot) Prepared-slot behavior shared by scalar and composite plans.",
+   "uses": 7
+  },
+  "b12x.preparation.PreparedCall": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/preparation/types.py:L345",
+   "sig": "class PreparedCall",
+   "doc": "Prepared operation; timed calls enqueue work on the current CUDA stream.\n\nA benchmark call must return without waiting for device work or using\nunjoined side streams. Reset and activation production run before its gate.\n``capture_safe`` describes caller capture support, not the timing method.",
+   "uses": 7
+  },
+  "b12x.preparation.require_prepared": {
+   "see": "b12x.preparation.types.require_prepared"
+  },
+  "b12x.preparation.types": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/preparation/types.py",
+   "doc": "Immutable declarations, prepared state, and preparation metadata.\n\nA ``Plan`` is a declaration: contract, query, invocation metadata, and the\ncomponent callbacks that compile, size, and materialize one configuration.\nA ``PreparationSession`` fills the plan's prepared slot in place. Families\nbind and run from the plan; nothing else carries executable state.",
+   "uses": 5
+  },
+  "b12x.preparation.types.Plan": {
+   "see": "b12x.preparation.Plan"
+  },
+  "b12x.preparation.types.plan_from_handle": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/preparation/types.py:L444",
+   "sig": "plan_from_handle(handle)",
+   "code": "def plan_from_handle(handle: int):\n    plan = _PLANS.get(handle)\n    if plan is None:\n        raise RuntimeError(f\"plan handle {handle} does not name a live plan\")\n    return plan",
+   "doc": "Resolve a live plan from the integer handle carried by b12x custom ops.",
+   "uses": 4
+  },
+  "b12x.preparation.types.require_prepared": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/preparation/types.py:L652",
+   "sig": "require_prepared(plan, component_id, device=None)",
+   "doc": "Return the plan's prepared state for ``component_id``.\n\nAn unprepared plan is materialized with its default configuration on\nfirst use, with a warning; after ``session.freeze()`` or during CUDA graph\ncapture that is an error.",
+   "uses": 14
+  },
+  "b12x.sequence": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/sequence/__init__.py",
+   "doc": "Stateful token-sequence feature kernels for b12x.\n\n- ``ple_hash``: prime-hashed learned n-gram embedding IDs.\n- ``ple_embedding``: fused PLE hashing and BF16, FP8, or NVFP4 table lookup.\n- ``ple``: stateful PLE residual contribution and short-convolution state.\n- ``gdn_decode``: packed gated-delta recurrent decode and output gating.\n- ``gdn_prefill``: chunked scalar-gated GDN prefill over the state pool.\n- ``kda_prefill``: chunked lower-bounded KDA prefill over the state pool.\n- ``mtp_feedback``: MTP token/multi-stream feedback fusion.\n- ``engram``: compressed-token n-gram hashes and row-sharded FP8 table lookup.\n- ``embedding``: exact unquantized token-row lookup with caller-owned output.",
+   "uses": 5
+  },
+  "b12x.sequence._shared": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/sequence/_shared/__init__.py",
+   "doc": "Math helpers shared by the sequence ops (not a public op package).",
+   "uses": 2
+  },
+  "b12x.sequence._shared._gds": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/sequence/_shared/_gds.py",
+   "doc": "Registered device staging and byte gathering for immutable disk row planes.",
+   "uses": 1
+  },
+  "b12x.sequence._shared._gds.GdsRows": {
+   "kind": "class",
+   "src": "b12x@2cc7f66 · b12x/sequence/_shared/_gds.py:L40",
+   "sig": "class GdsRows\nGdsRows(cache, queue_depth)",
+   "uses": 2
+  },
+  "b12x.sequence.engram": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/sequence/engram/__init__.py",
+   "doc": "DeepSeek V4.1 compressed-token Engram hash and FP8 gather.",
+   "uses": 17
+  },
+  "b12x.sequence.engram.Caps": {},
+  "b12x.sequence.engram.DiskTable": {},
+  "b12x.sequence.engram.bind": {},
+  "b12x.sequence.engram.bind_lookup": {},
+  "b12x.sequence.engram.build_compressed_token_map": {},
+  "b12x.sequence.engram.build_geometry": {},
+  "b12x.sequence.engram.plan": {},
+  "b12x.sequence.engram.run": {},
+  "b12x.sequence.engram.run_lookup": {},
+  "b12x.sequence.ple_hash": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/sequence/ple_hash/__init__.py",
+   "doc": "Prime-hashed learned n-gram embedding IDs.\n\n``compute_geometry`` calculates and validates host metadata separately from\nexecution; ``allocate_geometry`` explicitly allocates checkpoint-owned tensors.\nLoaders register those exact tensors before checkpoint load. ``plan`` declares\ngeometry and capacity without device allocation, and ``PreparationSession``\nproduces the prepared plan required by ``bind``. Device checkpoint tensors passed\nto a declaration require their host ``geometry`` metadata; preparation borrows\nthem without replacing their storage. ``run`` writes logical embedding IDs\nwhile leaving committed history immutable.\n\nCheckpoint multiplier indices denote token lag: the hash of an order-``n``\nwindow is ``xor(token[t-i] * multipliers[i] for i in range(n))``. Predecessors\nbehind an EOS boundary are replaced by EOS before hashing. Chronological\nhistory buffers retain oldest-to-current storage order.\n\nExact PyTorch oracles are available from\n:mod:`b12x.sequence.ple_hash.reference` and are never runtime fallbacks.",
+   "uses": 3
+  },
+  "b12x.sequence.ple_hash._contracts": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/sequence/ple_hash/_contracts.py",
+   "doc": "Capacity plans and runtime bindings for PLE hashing.",
+   "uses": 1
+  },
+  "b12x.sequence.ple_hash._contracts._require_mutation_alias_contract": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/sequence/ple_hash/_contracts.py:L70",
+   "sig": "_require_mutation_alias_contract(*, mutable, read_only) -> None",
+   "uses": 3
+  },
+  "b12x.sequence.ple_hash._contracts._require_tensor": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/sequence/ple_hash/_contracts.py:L39",
+   "sig": "_require_tensor(name, tensor, *, shape, dtype, device) -> None",
+   "code": "def _require_tensor(\n    name: str,\n    tensor: torch.Tensor,\n    *,\n    shape: tuple[int, ...],\n    dtype: torch.dtype,\n    device: torch.device,\n) -> None:\n    if tuple(tensor.shape) != shape:\n        raise ValueError(f\"{name} must have shape {shape}, got {tuple(tensor.shape)}\")\n    if tensor.dtype != dtype:\n        raise TypeError(f\"{name} must have dtype {dtype}, got {tensor.dtype}\")\n    if tensor.device != device:\n        raise ValueError(f\"{name} must be on {device}, got {tensor.device}\")\n    if not tensor.is_contiguous():\n        raise ValueError(f\"{name} must be contiguous\")",
+   "uses": 2
+  },
+  "b12x.sequence.ple_hash._kernels": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/sequence/ple_hash/_kernels.py",
+   "doc": "Triton kernels for packed EOS-bounded PLE hashing.",
+   "uses": 1
+  },
+  "b12x.sequence.ple_hash._kernels._request_ids_kernel": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/sequence/ple_hash/_kernels.py:L18",
+   "sig": "_request_ids_kernel(query_start_loc_ptr, num_seqs_ptr, num_tokens_ptr, request_ids_ptr, MAX_TOKENS)",
+   "uses": 1
+  },
+  "b12x.sequence.ple_hash._kernels._source_token": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/sequence/ple_hash/_kernels.py:L42",
+   "sig": "_source_token(token_ids_ptr, committed_history_ptr, query_start, request, query_relative, relative_position, eos_token_id, live, MAX_ORDER)",
+   "via": "triton 3.7.1 · triton/language/core.py:L2494",
+   "doc": "Returns a tensor of elements from either :code:`x` or :code:`y`, depending on :code:`condition`.\n\nNote that :code:`x` and :code:`y` are always evaluated regardless of the value of :code:`condition`.\n\nIf you want to avoid unintended memory operations, use the :code:`mask` arguments in `triton.load` and `triton.store` instead.\n\nThe shape of :code:`x` and :code:`y` are both broadcast to the shape of :code:`condition`.\n:code:`x` and :code:`y` must have the same data type.\n\n:param condition: When True (nonzero), yield x, otherwise yield y.\n:type condition: Block of triton.bool\n:param x: values selected at indices where condition is True.\n:param y: values selected at indices where condition is False.",
+   "uses": 2
+  },
+  "b12x.sequence.ple_hash.reference": {
+   "kind": "module",
+   "src": "b12x@2cc7f66 · b12x/sequence/ple_hash/reference.py",
+   "doc": "Exact, intentionally unoptimized PyTorch oracles for PLE hashing.",
+   "uses": 1
+  },
+  "b12x.sequence.ple_hash.reference.is_prime_64": {
+   "kind": "def",
+   "src": "b12x@2cc7f66 · b12x/sequence/ple_hash/reference.py:L20",
+   "sig": "is_prime_64(value) -> bool",
+   "doc": "Deterministically test primality over the unsigned 64-bit range.",
+   "uses": 2
+  },
+  "collections": {
+   "kind": "module",
+   "src": "python3.11 · collections/__init__.py",
+   "doc": "This module implements specialized container datatypes providing\nalternatives to Python's general purpose built-in containers, dict,\nlist, set, and tuple.\n\n* namedtuple   factory function for creating tuple subclasses with named fields\n* deque        list-like container with fast appends and pops on either end\n* ChainMap     dict-like class for creating a single view of multiple mappings\n* Counter      dict subclass for counting hashable objects\n* OrderedDict  dict subclass that remembers the order entries were added\n* defaultdict  dict subclass that calls a factory function to supply missing values\n* UserDict     wrapper around dictionary objects for easier dict subclassing\n* UserList     wrapper around list objects for easier list subclassing\n* UserString   wrapper around string objects for easier string subclassing",
+   "uses": 3
+  },
+  "collections.Counter": {
+   "kind": "class",
+   "src": "python3.11 · collections/__init__.py:L536",
+   "sig": "class Counter(dict)\nCounter(iterable=None, /, **kwds)",
+   "doc": "Dict subclass for counting hashable items.  Sometimes called a bag\nor multiset.  Elements are stored as dictionary keys and their counts\nare stored as dictionary values.\n\n>>> c = Counter('abcdeabcdabcaba')  # count elements from a string\n\n>>> c.most_common(3)                # three most common elements\n[('a', 5), ('b', 4), ('c', 3)]\n>>> sorted(c)                       # list all unique elements\n['a', 'b', 'c', 'd', 'e']\n>>> ''.join(sorted(c.elements()))   # list elements with repetitions\n'aaaaabbbbcccdde'\n>>> sum(c.values())                 # total of all counts\n15\n\n>>> c['a']                          # count of letter 'a'\n5\n>>> for elem in 'shazam':           # update counts from an iterable\n...     c[elem] += 1                # by adding 1 to each element's count\n>>> c['a']                          # now there are seven 'a'\n7\n>>> del c['b']                      # remove all 'b'\n>>> c['b']                          # now there are zero 'b'\n0\n\n>>> d = Counter('simsalabim')       # make another counter\n>>> c.update(d)                     # add in the second counter\n>>> c['a']                          # now there are nine 'a'\n9 …",
+   "uses": 2
+  },
+  "collections.abc": {
+   "kind": "module",
+   "src": "python3.11 · collections/abc.py",
+   "uses": 2
+  },
+  "collections.abc.Callable": {
+   "kind": "class",
+   "src": "python3.11 · _collections_abc.py:L508",
+   "sig": "class Callable(metaclass=ABCMeta)",
+   "uses": 4
+  },
+  "collections.abc.Sequence": {
+   "kind": "class",
+   "src": "python3.11 · _collections_abc.py:L973",
+   "sig": "class Sequence(Reversible, Collection)",
+   "doc": "All the operations on a read-only sequence.\n\nConcrete subclasses must override __new__ or __init__,\n__getitem__, and __len__.",
+   "uses": 2
+  },
+  "concurrent": {
+   "kind": "module",
+   "src": "python3.11 · concurrent/__init__.py",
+   "uses": 1
+  },
+  "concurrent.futures": {
+   "kind": "module",
+   "src": "python3.11 · concurrent/futures/__init__.py",
+   "doc": "Execute computations asynchronously using threads or processes.",
+   "uses": 1
+  },
+  "concurrent.futures.ThreadPoolExecutor": {},
+  "contextlib": {
+   "kind": "module",
+   "src": "python3.11 · contextlib.py",
+   "doc": "Utilities for with-statement contexts.  See PEP 343.",
+   "uses": 5
+  },
+  "contextlib.ExitStack": {
+   "kind": "class",
+   "src": "python3.11 · contextlib.py:L544",
+   "sig": "class ExitStack(_BaseExitStack, AbstractContextManager)",
+   "doc": "Context manager for dynamic management of a stack of exit callbacks.\n\nFor example:\n    with ExitStack() as stack:\n        files = [stack.enter_context(open(fname)) for fname in filenames]\n        # All opened files will automatically be closed at the end of\n        # the with statement, even if attempts to open files later\n        # in the list raise an exception.",
+   "uses": 4
+  },
+  "contextlib.contextmanager": {
+   "kind": "def",
+   "src": "python3.11 · contextlib.py:L272",
+   "sig": "contextmanager(func)",
+   "code": "def contextmanager(func):\n    @wraps(func)\n    def helper(*args, **kwds):\n        return _GeneratorContextManager(func, args, kwds)\n    return helper",
+   "doc": "@contextmanager decorator.\n\nTypical usage:\n\n    @contextmanager\n    def some_generator(<arguments>):\n        <setup>\n        try:\n            yield <value>\n        finally:\n            <cleanup>\n\nThis makes this:\n\n    with some_generator(<arguments>) as <variable>:\n        <body>\n\nequivalent to this:\n\n    <setup>\n    try:\n        <variable> = <value>\n        <body>\n    finally:\n        <cleanup>",
+   "uses": 9
+  },
+  "contextlib.nullcontext": {
+   "kind": "class",
+   "src": "python3.11 · contextlib.py:L752",
+   "sig": "class nullcontext(AbstractContextManager, AbstractAsyncContextManager)\nnullcontext(enter_result=None)",
+   "doc": "Context manager that does no additional processing.\n\nUsed as a stand-in for a normal context manager, when a particular\nblock of code is only sometimes used with a normal context manager:\n\ncm = optional_cm if condition else nullcontext()\nwith cm:\n    # Perform operation, using optional_cm if condition is True",
+   "uses": 2
+  },
+  "contextlib.suppress": {
+   "kind": "class",
+   "src": "python3.11 · contextlib.py:L429",
+   "sig": "class suppress(AbstractContextManager)\nsuppress(*exceptions)",
+   "doc": "Context manager to suppress specified exceptions\n\nAfter the exception is suppressed, execution proceeds with the next\nstatement following the with statement.\n\n     with suppress(FileNotFoundError):\n         os.remove(somefile)\n     # Execution still resumes here if the file was already removed",
+   "uses": 3
+  },
+  "ctypes": {
+   "kind": "module",
+   "src": "python3.11 · ctypes/__init__.py",
+   "doc": "create and manipulate C data types in Python",
+   "uses": 33
+  },
+  "ctypes.CDLL": {
+   "kind": "class",
+   "src": "python3.11 · ctypes/__init__.py:L321",
+   "sig": "class CDLL(object)\nCDLL(name, mode=DEFAULT_MODE, handle=None, use_errno=False, use_last_error=False, winmode=None)",
+   "doc": "An instance of this class represents a loaded dll/shared\nlibrary, exporting functions using the standard C calling\nconvention (named 'cdecl' on Windows).\n\nThe exported functions can be accessed as attributes, or by\nindexing with the function name.  Examples:\n\n<obj>.qsort -> callable object\n<obj>['qsort'] -> callable object\n\nCalling the functions releases the Python GIL during the call and\nreacquires it afterwards.",
+   "uses": 1
+  },
+  "ctypes.POINTER": {},
+  "ctypes.Structure": {},
+  "ctypes.byref": {},
+  "ctypes.c_byte": {
+   "kind": "class",
+   "src": "python3.11 · ctypes/__init__.py:L230",
+   "sig": "class c_byte(_SimpleCData)",
+   "uses": 1
+  },
+  "ctypes.c_char_p": {
+   "kind": "class",
+   "src": "python3.11 · ctypes/__init__.py:L240",
+   "sig": "class c_char_p(_SimpleCData)",
+   "uses": 1
+  },
+  "ctypes.c_int": {
+   "kind": "class",
+   "src": "python3.11 · ctypes/__init__.py:L186",
+   "sig": "class c_int(_SimpleCData)",
+   "uses": 4
+  },
+  "ctypes.c_size_t": {
+   "kind": "class",
+   "src": "python3.11 · ctypes/__init__.py:L216",
+   "sig": "class c_ulonglong(_SimpleCData)",
+   "uses": 3
+  },
+  "ctypes.c_uint": {
+   "kind": "class",
+   "src": "python3.11 · ctypes/__init__.py:L190",
+   "sig": "class c_uint(_SimpleCData)",
+   "uses": 1
+  },
+  "ctypes.c_void_p": {
+   "kind": "class",
+   "src": "python3.11 · ctypes/__init__.py:L246",
+   "sig": "class c_void_p(_SimpleCData)",
+   "uses": 13
+  },
+  "ctypes.sizeof": {},
+  "cuda": {
+   "kind": "module",
+   "src": "cuda-bindings 13.5.1 · cuda/",
+   "uses": 5
+  },
+  "cuda.bindings": {
+   "kind": "module",
+   "src": "cuda-bindings 13.5.1 · cuda/bindings/__init__.py",
+   "uses": 5
+  },
+  "cuda.bindings.driver": {},
+  "cuda.bindings.runtime": {},
+  "cuda.bindings.runtime.cudaError_t": {},
+  "cuda.bindings.runtime.cudaError_t.cudaSuccess": {},
+  "cuda.bindings.runtime.cudaFreeHost": {},
+  "cuda.bindings.runtime.cudaHostAlloc": {},
+  "cuda.bindings.runtime.cudaHostAllocMapped": {},
+  "cuda.bindings.runtime.cudaHostAllocWriteCombined": {},
+  "cuda.bindings.runtime.cudaHostGetDevicePointer": {},
+  "cutlass": {
+   "kind": "module",
+   "src": "cutlass-dsl@4.7.1 · cutlass/__init__.py",
+   "uses": 102
+  },
+  "cutlass.Float32": {
+   "kind": "class",
+   "src": "cutlass-dsl@4.7.1 · cutlass/base_dsl/typing.py:L2163",
+   "sig": "class Float32(Float, metaclass=FloatMeta, width=32, mlir_type=T.f32)",
+   "doc": "(Float) A class representing floating-point values.\n\n:param x: The input value to convert to this float type.\n:type x: Union[bool, int, float, ir.Value, Integer, Float]\n\nType conversion behavior:\n\n1. Python scalars (bool, int, float):\n   - Converted through numpy dtype casting\n   - Example: Float32(1.7) -> 1.7\n\n2. MLIR Value with FloatType:\n   - If width differs: converts between float types\n   - Example: f16 -> f32\n\n3. MLIR Value with IntegerType:\n   - Not supported, raises ValueError\n\n4. Integer:\n   - Converts using MLIR int-to-float operation\n   - Example: Float32(Int32(5)) -> 5.0\n\n5. Float:\n   - Direct conversion between float types\n   - Example: Float32(Float32(1.5)) -> 1.5\n\n.. note::\n    The following narrow precision types are only supported in device code:\n\n    8-bit float types:\n        - Float8E5M2\n        - Float8E4M3\n        - Float8E4M3FN\n        - Float8E8M0FNU\n        - Float8E4M3B11FNUZ\n\n    6-bit float types:\n        - Float6E3M2FN\n        - Float6E2M3FN\n\n    4-bit float types:\n        - Float4E2M1FN\n\n    Narrow precision types and special floating-point formats support matrix on device: …",
+   "uses": 32
+  },
+  "cutlass.Int32": {
+   "kind": "class",
+   "src": "cutlass-dsl@4.7.1 · cutlass/base_dsl/typing.py:L2121",
+   "sig": "class Int32(Integer, metaclass=IntegerMeta, width=32, signed=True, mlir_type=T.i32)",
+   "doc": "(Integer) A class representing integer values with specific width and signedness.\n\nThis class provides functionality to create and manipulate integer values with\nconfigurable width and signedness. It supports conversion from various input types\nincluding Python scalars, MLIR Values, and other numeric types.\n\n:param x: The input value to convert to this integer type\n:type x: Union[bool, int, float, ir.Value, Integer, Float]\n\n:return: A new Integer instance with the converted value\n:rtype: Integer\n\n:raises AssertionError: If the type's numpy_dtype is None\n:raises NotImplementedError: If converting between different Integer types\n:raises ValueError: If the input type is not supported for conversion\n:raises OverflowError: If converting float infinity to integer\n\nType conversion behavior:\n\n* Python scalars (bool, int, float):\n    * Converted through numpy dtype casting\n    * NaN and infinity values are rejected\n    * Example: Int8(256) -> -256 (overflow behavior)\n\n* MLIR Value with IntegerType:\n    * Width differences handled by signless to signed/unsigned conversion\n    * Example: i8 -> i8/ui8 depending on target type …",
+   "uses": 62
+  },
+  "cutlass.Int64": {
+   "kind": "class",
+   "src": "cutlass-dsl@4.7.1 · cutlass/base_dsl/typing.py:L2124",
+   "sig": "class Int64(Integer, metaclass=IntegerMeta, width=64, signed=True, mlir_type=T.i64)",
+   "doc": "(Integer) A class representing integer values with specific width and signedness.\n\nThis class provides functionality to create and manipulate integer values with\nconfigurable width and signedness. It supports conversion from various input types\nincluding Python scalars, MLIR Values, and other numeric types.\n\n:param x: The input value to convert to this integer type\n:type x: Union[bool, int, float, ir.Value, Integer, Float]\n\n:return: A new Integer instance with the converted value\n:rtype: Integer\n\n:raises AssertionError: If the type's numpy_dtype is None\n:raises NotImplementedError: If converting between different Integer types\n:raises ValueError: If the input type is not supported for conversion\n:raises OverflowError: If converting float infinity to integer\n\nType conversion behavior:\n\n* Python scalars (bool, int, float):\n    * Converted through numpy dtype casting\n    * NaN and infinity values are rejected\n    * Example: Int8(256) -> -256 (overflow behavior)\n\n* MLIR Value with IntegerType:\n    * Width differences handled by signless to signed/unsigned conversion\n    * Example: i8 -> i8/ui8 depending on target type …",
+   "uses": 223
+  },
+  "cutlass.Uint32": {
+   "kind": "class",
+   "src": "cutlass-dsl@4.7.1 · cutlass/base_dsl/typing.py:L2140",
+   "sig": "class Uint32(Integer, metaclass=IntegerMeta, width=32, signed=False, mlir_type=T.i32)",
+   "doc": "(Integer) A class representing integer values with specific width and signedness.\n\nThis class provides functionality to create and manipulate integer values with\nconfigurable width and signedness. It supports conversion from various input types\nincluding Python scalars, MLIR Values, and other numeric types.\n\n:param x: The input value to convert to this integer type\n:type x: Union[bool, int, float, ir.Value, Integer, Float]\n\n:return: A new Integer instance with the converted value\n:rtype: Integer\n\n:raises AssertionError: If the type's numpy_dtype is None\n:raises NotImplementedError: If converting between different Integer types\n:raises ValueError: If the input type is not supported for conversion\n:raises OverflowError: If converting float infinity to integer\n\nType conversion behavior:\n\n* Python scalars (bool, int, float):\n    * Converted through numpy dtype casting\n    * NaN and infinity values are rejected\n    * Example: Int8(256) -> -256 (overflow behavior)\n\n* MLIR Value with IntegerType:\n    * Width differences handled by signless to signed/unsigned conversion\n    * Example: i8 -> i8/ui8 depending on target type …",
+   "uses": 74
+  },
+  "cutlass.Uint64": {
+   "kind": "class",
+   "src": "cutlass-dsl@4.7.1 · cutlass/base_dsl/typing.py:L2145",
+   "sig": "class Uint64(Integer, metaclass=IntegerMeta, width=64, signed=False, mlir_type=T.i64)",
+   "doc": "(Integer) A class representing integer values with specific width and signedness.\n\nThis class provides functionality to create and manipulate integer values with\nconfigurable width and signedness. It supports conversion from various input types\nincluding Python scalars, MLIR Values, and other numeric types.\n\n:param x: The input value to convert to this integer type\n:type x: Union[bool, int, float, ir.Value, Integer, Float]\n\n:return: A new Integer instance with the converted value\n:rtype: Integer\n\n:raises AssertionError: If the type's numpy_dtype is None\n:raises NotImplementedError: If converting between different Integer types\n:raises ValueError: If the input type is not supported for conversion\n:raises OverflowError: If converting float infinity to integer\n\nType conversion behavior:\n\n* Python scalars (bool, int, float):\n    * Converted through numpy dtype casting\n    * NaN and infinity values are rejected\n    * Example: Int8(256) -> -256 (overflow behavior)\n\n* MLIR Value with IntegerType:\n    * Width differences handled by signless to signed/unsigned conversion\n    * Example: i8 -> i8/ui8 depending on target type …",
+   "uses": 11
+  },
+  "cutlass._mlir": {
+   "kind": "module",
+   "src": "cutlass-dsl@4.7.1 · cutlass/_mlir/",
+   "uses": 1
+  },
+  "cutlass._mlir.dialects": {
+   "kind": "module",
+   "src": "cutlass-dsl@4.7.1 · cutlass/_mlir/dialects/",
+   "uses": 1
+  },
+  "cutlass._mlir.dialects.llvm": {
+   "kind": "module",
+   "src": "cutlass-dsl@4.7.1 · cutlass/_mlir/dialects/llvm.py",
+   "uses": 63
+  },
+  "cutlass._mlir.dialects.llvm.AsmDialect": {
+   "kind": "class",
+   "src": "cutlass-dsl@4.7.1 · cutlass/_mlir/dialects/_llvm_enum_gen.py:L9",
+   "sig": "class AsmDialect(IntEnum)",
+   "doc": "ATT (0) or Intel (1) asm dialect",
+   "uses": 27
+  },
+  "cutlass._mlir.dialects.llvm.AsmDialect.AD_ATT": {
+   "kind": "attr",
+   "src": "cutlass-dsl@4.7.1 · cutlass/_mlir/dialects/_llvm_enum_gen.py:L12",
+   "code": "AD_ATT = 0",
+   "uses": 27
+  },
+  "cutlass._mlir.dialects.llvm.StructType": {},
+  "cutlass._mlir.dialects.llvm.StructType.get_literal": {},
+  "cutlass._mlir.dialects.llvm.extractvalue": {
+   "kind": "MLIR op",
+   "src": "cutlass-dsl@4.7.1 · cutlass/_mlir/dialects/_llvm_ops_gen.py:L3620",
+   "op": "llvm.extractvalue",
+   "sig": "extractvalue(res, container, position) -> _ods_ir.OpResult",
+   "uses": 5
+  },
+  "cutlass._mlir.dialects.llvm.inline_asm": {
+   "kind": "def",
+   "src": "cutlass-dsl@4.7.1 · cutlass/_mlir/dialects/_llvm_ops_gen.py:L5689",
+   "sig": "inline_asm(res, operands_, asm_string, constraints, *, has_side_effects=None, is_align_stack=None, tail_call_kind=None, asm_dialect=None, operand_attrs=None, loc=None, ip=None) -> _Union[_ods_ir.OpResult, _ods_ir.OpResu…",
+   "code": "def inline_asm(res, operands_, asm_string, constraints, *, has_side_effects=None, is_align_stack=None, tail_call_kind=None, asm_dialect=None, operand_attrs=None, loc=None, ip=None) -> _Union[_ods_ir.OpResult, _ods_ir.OpResultList, InlineAsmOp]:\n  op = InlineAsmOp(res=res, operands_=operands_, asm_string=asm_string, constraints=constraints, has_side_effects=has_side_effects, is_align_stack=is_align_stack, tail_call_kind=tail_call_kind, asm_dialect=asm_dialect, operand_attrs=operand_attrs, loc=loc, ip=ip); results = op.results\n  return results if len(results) > 1 else (results[0] if len(results) == 1 else op)",
+   "uses": 27
+  },
+  "cutlass.const_expr": {
+   "kind": "def",
+   "src": "cutlass-dsl@4.7.1 · cutlass/base_dsl/ast_helpers.py:L416",
+   "sig": "const_expr(expression) -> Any",
+   "doc": "This function is used to check if the expression is a python value.\nIf the expression is a python value, return the boolean value of the expression.\nIf the expression is a dynamic expression, raise an error.",
+   "uses": 37
+  },
+  "cutlass.cute": {
+   "kind": "module",
+   "src": "cutlass-dsl@4.7.1 · cutlass/cute/__init__.py",
+   "uses": 75
+  },
+  "cutlass.cute.AddressSpace": {
+   "kind": "class",
+   "src": "cutlass-dsl@4.7.1 · cutlass/base_dsl/enums.py:L165",
+   "sig": "class AddressSpace(IntEnum)",
+   "doc": "Public CUTLASS address-space enum.\n\nValues match the CuTe MLIR dialect address-space encoding, but this enum is\nintentionally defined in Python so public APIs do not depend on a dialect\nbinding object.",
+   "uses": 12
+  },
+  "cutlass.cute.AddressSpace.gmem": {
+   "kind": "attr",
+   "src": "cutlass-dsl@4.7.1 · cutlass/base_dsl/enums.py:L174",
+   "code": "gmem = 1",
+   "uses": 12
+  },
+  "cutlass.cute.arch": {
+   "kind": "module",
+   "src": "cutlass-dsl@4.7.1 · cutlass/cute/arch/__init__.py",
+   "uses": 27
+  },
+  "cutlass.cute.arch.block_idx": {
+   "kind": "def",
+   "src": "cutlass-dsl@4.7.1 · cutlass/cute/arch/nvvm_wrappers.py:L397",
+   "sig": "block_idx(*, loc=None, ip=None) -> Tuple[Int32, Int32, Int32]",
+   "code": "@dsl_user_op\ndef block_idx(\n    *, loc: Optional[ir.Location] = None, ip: Optional[ir.InsertionPoint] = None\n) -> Tuple[Int32, Int32, Int32]:\n    return (\n        Int32(nvvm.read_ptx_sreg_ctaid_x(T.i32(), loc=loc, ip=ip)),\n        Int32(nvvm.read_ptx_sreg_ctaid_y(T.i32(), loc=loc, ip=ip)),\n        Int32(nvvm.read_ptx_sreg_ctaid_z(T.i32(), loc=loc, ip=ip)),\n    )",
+   "doc": "Returns the CTA identifier within a grid.",
+   "uses": 4
+  },
+  "cutlass.cute.arch.grid_dim": {
+   "kind": "def",
+   "src": "cutlass-dsl@4.7.1 · cutlass/cute/arch/nvvm_wrappers.py:L411",
+   "sig": "grid_dim(*, loc=None, ip=None) -> Tuple[Int32, Int32, Int32]",
+   "code": "@dsl_user_op\ndef grid_dim(\n    *, loc: Optional[ir.Location] = None, ip: Optional[ir.InsertionPoint] = None\n) -> Tuple[Int32, Int32, Int32]:\n    return (\n        Int32(nvvm.read_ptx_sreg_nctaid_x(T.i32(), loc=loc, ip=ip)),\n        Int32(nvvm.read_ptx_sreg_nctaid_y(T.i32(), loc=loc, ip=ip)),\n        Int32(nvvm.read_ptx_sreg_nctaid_z(T.i32(), loc=loc, ip=ip)),\n    )",
+   "doc": "Returns the number of CTAs in each dimension of the grid.",
+   "uses": 2
+  },
+  "cutlass.cute.arch.griddepcontrol_launch_dependents": {
+   "kind": "def",
+   "src": "cutlass-dsl@4.7.1 · cutlass/cute/arch/nvvm_wrappers.py:L2448",
+   "sig": "griddepcontrol_launch_dependents(*, loc=None, ip=None) -> None",
+   "code": "@dsl_user_op\ndef griddepcontrol_launch_dependents(\n    *, loc: Optional[ir.Location] = None, ip: Optional[ir.InsertionPoint] = None\n) -> None:\n    llvm.inline_asm(\n        res=None,\n        operands_=[],\n        asm_string=\"griddepcontrol.launch_dependents;\",\n        constraints=\"\",\n        has_side_effects=True,\n        asm_dialect=llvm.AsmDialect.AD_ATT,\n        loc=loc,\n        ip=ip,\n    )",
+   "doc": "Issuing the launch_dependents instruction hints a dependent kernel to launch earlier.\nlaunch_dependents doesn't impact the functionality but the performance:\nLaunching a dependent kernel too early can compete with current kernels,\nwhile launching too late can lead to a long latency.",
+   "uses": 1
+  },
+  "cutlass.cute.arch.shuffle_sync_down": {
+   "kind": "var",
+   "src": "cutlass-dsl@4.7.1 · cutlass/cute/arch/nvvm_wrappers.py:L778",
+   "code": "shuffle_sync_down = partial(shuffle_sync_op, kind=nvvm.ShflKind.down)",
+   "uses": 1
+  },
+  "cutlass.cute.arch.sync_threads": {
+   "kind": "def",
+   "src": "cutlass-dsl@4.7.1 · cutlass/cute/arch/nvvm_wrappers.py:L909",
+   "sig": "sync_threads(*, loc=None, ip=None) -> None",
+   "code": "@dsl_user_op\ndef sync_threads(\n    *, loc: Optional[ir.Location] = None, ip: Optional[ir.InsertionPoint] = None\n) -> None:\n    nvvm.barrier(res=None, loc=loc, ip=ip)",
+   "doc": "Synchronizes all threads within a CTA.",
+   "uses": 12
+  },
+  "cutlass.cute.arch.thread_idx": {
+   "kind": "def",
+   "src": "cutlass-dsl@4.7.1 · cutlass/cute/arch/nvvm_wrappers.py:L369",
+   "sig": "thread_idx(*, loc=None, ip=None) -> Tuple[Int32, Int32, Int32]",
+   "code": "@dsl_user_op\ndef thread_idx(\n    *, loc: Optional[ir.Location] = None, ip: Optional[ir.InsertionPoint] = None\n) -> Tuple[Int32, Int32, Int32]:\n    return (\n        Int32(nvvm.read_ptx_sreg_tid_x(T.i32(), loc=loc, ip=ip)),\n        Int32(nvvm.read_ptx_sreg_tid_y(T.i32(), loc=loc, ip=ip)),\n        Int32(nvvm.read_ptx_sreg_tid_z(T.i32(), loc=loc, ip=ip)),\n    )",
+   "doc": "Returns the thread index within a CTA.",
+   "uses": 7
+  },
+  "cutlass.cute.jit": {
+   "kind": "method",
+   "src": "cutlass-dsl@4.7.1 · cutlass/cutlass_dsl/cutlass.py:L1639",
+   "sig": "jit(*dargs, **dkwargs) -> Any",
+   "doc": "Decorator to mark a function for JIT compilation for Host code.\n\nParameters\n----------\nis_experimental : bool, optional\n    When True, route compilation through the experimental CuTe DSL\n    path (equivalent to ``cute.experimental.jit``). Defaults to\n    False.\n\n    This option exists to ease the migration of users away from\n    ``cute.experimental`` toward the unified ``cute`` decorator;\n    ``cute.experimental`` is deprecated and will be removed once\n    its functionality has been folded into ``cute``.",
+   "uses": 17
+  },
+  "cutlass.cute.kernel": {
+   "kind": "method",
+   "src": "cutlass-dsl@4.7.1 · cutlass/cutlass_dsl/cutlass.py:L1673",
+   "sig": "kernel(*dargs, **dkwargs) -> Any",
+   "doc": "Decorator to mark a function for JIT compilation for GPU device code.\n\nParameters\n----------\nis_experimental : bool, optional\n    When True, route compilation through the experimental CuTe DSL\n    path (equivalent to ``cute.experimental.kernel``). Defaults to\n    False.\n\n    This option exists to ease the migration of users away from\n    ``cute.experimental`` toward the unified ``cute`` decorator;\n    ``cute.experimental`` is deprecated and will be removed once\n    its functionality has been folded into ``cute``. Pair this\n    flag with ``cute.jit(is_experimental=True)`` and\n    ``cute.compile(..., is_experimental=True)`` so that the host\n    launcher, the device kernel, and the explicit compile entry\n    point all dispatch through the same DSL; mixing experimental\n    and non-experimental decorations on the same kernel triggers\n    preprocessor mismatches.\nattributes : optional\n    Kernel-level attribute spec, only supported when routing to\n    ``CuteExperimentalDSL`` (i.e. ``is_experimental=True``).\n    Stamped onto the wrapped function via\n    ``CuteExperimentalDSL._KERNEL_ATTR_SPEC_FIELD``.",
+   "uses": 2
+  },
+  "cutlass.cute.make_layout": {
+   "kind": "def",
+   "src": "cutlass-dsl@4.7.1 · cutlass/cute/core.py:L3627",
+   "sig": "make_layout(shape, *, stride=None, loc=None, ip=None) -> Layout",
+   "doc": "Create a CuTe Layout object from shape and optional stride information.\n\nA Layout in CuTe represents the mapping between logical and physical coordinates of a tensor.\nThis function creates a Layout object that defines how tensor elements are arranged in memory.\n\nAs an alternative to a shape, an iterable of :class:`Layout` objects may be\npassed, in which case each layout becomes a separate mode of the result (the\n``stride`` argument is ignored). This mirrors CuTe's variadic\n``make_layout(layoutA, layoutB, ...)``.\n\n:param shape: Shape of the layout defining the size of each mode, or an iterable of Layout objects to concatenate (each becomes a mode)\n:type shape: Union[Shape, Iterable[Layout]]\n:param stride: Optional stride values for each mode, defaults to None (ignored when shape is an iterable of layouts)\n:type stride: Union[Stride, None]\n:param loc: Source location information, defaults to None\n:type loc: Optional[Location]\n:param ip: Insertion point for IR generation, defaults to None\n:type ip: Optional[InsertionPoint]\n:return: A new Layout object with the specified shape and stride\n:rtype: Layout\n\n**Examples:**\n\n.. code-block:: python …",
+   "uses": 2
+  },
+  "cutlass.cute.make_rmem_tensor": {
+   "kind": "def",
+   "src": "cutlass-dsl@4.7.1 · cutlass/cute/tensor.py:L917",
+   "sig": "make_rmem_tensor(layout_or_shape, dtype, *, loc=None, ip=None) -> Tensor",
+   "doc": "Creates a tensor in register memory with the specified layout/shape and data type.\n\nThis function allocates a tensor in register memory (rmem) usually on stack with\neither a provided layout or creates a new layout from the given shape. The tensor\nwill have elements of the specified numeric data type.\n\n:param layout_or_shape: Either a Layout object defining the tensor's memory organization,\n                      or a Shape defining its dimensions\n:type layout_or_shape: Union[Layout, Shape]\n:param dtype: The data type for tensor elements (must be a Numeric type)\n:type dtype: Type[Numeric]\n:param loc: Source location for MLIR operation tracking, defaults to None\n:type loc: Optional[Location]\n:param ip: Insertion point for MLIR operation, defaults to None\n:type ip: Optional[InsertionPoint]\n:return: A tensor allocated in register memory\n:rtype: Tensor\n\n**Examples:**\n\n.. code-block:: python\n\n    # Create rmem tensor with explicit layout\n    layout = make_layout((128, 32))\n    tensor = make_rmem_tensor(layout, cutlass.Float16)\n\n    # Create rmem tensor directly from shape\n    tensor = make_rmem_tensor((64, 64), cutlass.Float32) …",
+   "uses": 13
+  },
+  "cutlass.cutlass_dsl": {
+   "kind": "module",
+   "src": "cutlass-dsl@4.7.1 · cutlass/cutlass_dsl/__init__.py",
+   "uses": 1
+  },
+  "cutlass.cutlass_dsl.T": {
+   "kind": "module",
+   "src": "cutlass-dsl@4.7.1 · cutlass/_mlir/extras/types.py",
+   "uses": 29
+  },
+  "cutlass.cutlass_dsl.T.f32": {
+   "kind": "var",
+   "src": "cutlass-dsl@4.7.1 · cutlass/_mlir/extras/types.py:L67",
+   "code": "f32 = lambda: F32Type.get()",
+   "uses": 11
+  },
+  "cutlass.cutlass_dsl.T.i32": {
+   "kind": "var",
+   "src": "cutlass-dsl@4.7.1 · cutlass/_mlir/extras/types.py:L53",
+   "code": "i32 = lambda: i(32)",
+   "uses": 15
+  },
+  "cutlass.cutlass_dsl.T.i64": {
+   "kind": "var",
+   "src": "cutlass-dsl@4.7.1 · cutlass/_mlir/extras/types.py:L54",
+   "code": "i64 = lambda: i(64)",
+   "uses": 2
+  },
+  "cutlass.cutlass_dsl.dsl_user_op": {
+   "kind": "def",
+   "src": "cutlass-dsl@4.7.1 · cutlass/_mlir_helpers/op.py:L284",
+   "sig": "dsl_user_op(opFunc) -> Callable[..., Any]",
+   "doc": "Decorator for user-facing DSL op wrappers.\n\nResponsibilities:\n\n1. Attach source locations when line info / diagnostics are enabled so\n   diagnostics and IR dumps point back at the user's Python call site.\n2. Run trace-time MLIR verification on each newly-built op so verifier\n   errors surface at the call site rather than at module-verify time.\n\nVerification snapshots ``InsertionPoint.current.block`` and its op\ncount before invoking ``opFunc``, then calls ``OpView.verify()`` on\nevery op appended during the call. ``verify()`` recurses through\nregions, so a wrapper that opens an ``scf.if`` covers the body via\nthe outer op.\n\nDisabled by default; enable with the ``CUTE_DSL_VERIFY_TRACE`` env\nvar (``1`` / ``true`` / ``on`` / ``yes``) or ``set_verify_trace(True)``.\n\n:param opFunc: The user-facing API function.\n:type opFunc: Callable\n:return: The wrapped user-facing API function.\n:rtype: Callable",
+   "uses": 28
+  },
+  "cutlass.range_constexpr": {
+   "kind": "def",
+   "src": "cutlass-dsl@4.7.1 · cutlass/base_dsl/ast_helpers.py:L407",
+   "sig": "range_constexpr(*args) -> range",
+   "code": "def range_constexpr(*args: Any) -> range:\n    raise DSLRuntimeError(\"range_constexpr should be preprocessed by preprocessor.\")",
+   "uses": 21
+  },
+  "cutlass.utils": {
+   "kind": "module",
+   "src": "cutlass-dsl@4.7.1 · cutlass/utils/__init__.py",
+   "uses": 1
+  },
+  "cutlass.utils.SmemAllocator": {
+   "kind": "class",
+   "src": "cutlass-dsl@4.7.1 · cutlass/utils/smem_allocator.py:L71",
+   "sig": "class SmemAllocator\nSmemAllocator(*, loc=None, ip=None)",
+   "doc": "A helper class for managing shared memory allocation on GPU.\n\nThis class manages shared memory and provides APIs for allocation of raw bytes,\nnumeric types, arrays, and tensors with specified layouts and alignments.\n\n.. note::\n    - SmemAllocator will automatically calculate the usage upon kernel launch.\n    - There is no need to explicitly specify shared memory size in kernel launch.\n    - Currently only supports static layouts. Dynamic layouts are not supported.\n\n**Examples**:\n\n.. code-block:: python\n\n    smem = SmemAllocator()\n\n    # Allocate raw bytes\n    buf_ptr = smem.allocate(100)  # 100 bytes\n\n    # Allocate numeric type\n    int8_ptr = smem.allocate(Int8)  # 1 byte\n\n    # Define a struct\n    @cute.struct\n    class SharedStorage:\n        alpha: cutlass.Float32\n        x: cutlass.Int32\n\n    # Allocate struct\n    struct_ptr = smem.allocate(SharedStorage)  # 8 bytes\n\n    # use of struct members\n    struct_ptr.alpha = 1.0\n    struct_ptr.x = 2\n    x_ptr = struct_ptr.x.ptr\n\n    # Allocate array\n    int8_array = smem.allocate_array(Int8, 10)  # 10 bytes\n\n    # Allocate tensor\n    layout = cute.make_layout((16, 16))\n    tensor = smem.allocate_tensor(Int8, layout)  # 256 bytes",
+   "uses": 1
+  },
+  "dataclasses": {
+   "kind": "module",
+   "src": "python3.11 · dataclasses.py",
+   "uses": 7
+  },
+  "dataclasses.dataclass": {
+   "kind": "def",
+   "src": "python3.11 · dataclasses.py:L1204",
+   "sig": "dataclass(cls=None, /, *, init=True, repr=True, eq=True, order=False, unsafe_hash=False, frozen=False, match_args=True, kw_only=False, slots=False, weakref_slot=False)",
+   "code": "def dataclass(cls=None, /, *, init=True, repr=True, eq=True, order=False,\n              unsafe_hash=False, frozen=False, match_args=True,\n              kw_only=False, slots=False, weakref_slot=False):\n\n    def wrap(cls):\n        return _process_class(cls, init, repr, eq, order, unsafe_hash,\n                              frozen, match_args, kw_only, slots,\n                              weakref_slot)\n\n    # See if we're being called as @dataclass or @dataclass().\n    if cls is None:\n        # We're called with parens.\n        return wrap\n\n    # We're called as @dataclass without parens.\n    return wrap(cls)",
+   "doc": "Add dunder methods based on the fields defined in the class.\n\nExamines PEP 526 __annotations__ to determine fields.\n\nIf init is true, an __init__() method is added to the class. If repr\nis true, a __repr__() method is added. If order is true, rich\ncomparison dunder methods are added. If unsafe_hash is true, a\n__hash__() method is added. If frozen is true, fields may not be\nassigned to after instance creation. If match_args is true, the\n__match_args__ tuple is added. If kw_only is true, then by default\nall fields are keyword-only. If slots is true, a new class with a\n__slots__ attribute is returned.",
+   "uses": 21
+  },
+  "dataclasses.field": {
+   "kind": "def",
+   "src": "python3.11 · dataclasses.py:L368",
+   "sig": "field(*, default=MISSING, default_factory=MISSING, init=True, repr=True, hash=None, compare=True, metadata=None, kw_only=MISSING)",
+   "code": "def field(*, default=MISSING, default_factory=MISSING, init=True, repr=True,\n          hash=None, compare=True, metadata=None, kw_only=MISSING):\n\n    if default is not MISSING and default_factory is not MISSING:\n        raise ValueError('cannot specify both default and default_factory')\n    return Field(default, default_factory, init, repr, hash, compare,\n                 metadata, kw_only)",
+   "doc": "Return an object to identify dataclass fields.\n\ndefault is the default value of the field.  default_factory is a\n0-argument function called to initialize a field's value.  If init\nis true, the field will be a parameter to the class's __init__()\nfunction.  If repr is true, the field will be included in the\nobject's repr().  If hash is true, the field will be included in the\nobject's hash().  If compare is true, the field will be used in\ncomparison functions.  metadata, if specified, must be a mapping\nwhich is stored but not otherwise examined by dataclass.  If kw_only\nis true, the field will become a keyword-only parameter to\n__init__().\n\nIt is an error to specify both default and default_factory.",
+   "uses": 5
+  },
+  "functools": {
+   "kind": "module",
+   "src": "python3.11 · functools.py",
+   "doc": "functools.py - Tools for working with functions and callable objects",
+   "uses": 6
+  },
+  "functools.cache": {
+   "kind": "def",
+   "src": "python3.11 · functools.py:L651",
+   "sig": "cache(user_function, /)",
+   "code": "def cache(user_function, /):\n    return lru_cache(maxsize=None)(user_function)",
+   "doc": "Simple lightweight unbounded cache.  Sometimes called \"memoize\".",
+   "uses": 2
+  },
+  "functools.lru_cache": {
+   "kind": "def",
+   "src": "python3.11 · functools.py:L479",
+   "sig": "lru_cache(maxsize=128, typed=False)",
+   "doc": "Least-recently-used cache decorator.\n\nIf *maxsize* is set to None, the LRU features are disabled and the cache\ncan grow without bound.\n\nIf *typed* is True, arguments of different types will be cached separately.\nFor example, f(3.0) and f(3) will be treated as distinct calls with\ndistinct results.\n\nArguments to the cached function must be hashable.\n\nView the cache statistics named tuple (hits, misses, maxsize, currsize)\nwith f.cache_info().  Clear the cache and statistics with f.cache_clear().\nAccess the underlying function with f.__wrapped__.\n\nSee:  https://en.wikipedia.org/wiki/Cache_replacement_policies#Least_recently_used_(LRU)",
+   "uses": 8
+  },
+  "itertools": {},
+  "itertools.count": {},
+  "logging": {
+   "kind": "module",
+   "src": "python3.11 · logging/__init__.py",
+   "doc": "Logging package for Python. Based on PEP 282 and comments thereto in\ncomp.lang.python.\n\nCopyright (C) 2001-2019 Vinay Sajip. All Rights Reserved.\n\nTo use, simply 'import logging' and log away!",
+   "uses": 4
+  },
+  "logging.getLogger": {
+   "kind": "def",
+   "src": "python3.11 · logging/__init__.py:L2074",
+   "sig": "getLogger(name=None)",
+   "code": "def getLogger(name=None):\n    if not name or isinstance(name, str) and name == root.name:\n        return root\n    return Logger.manager.getLogger(name)",
+   "doc": "Return a logger with the specified name, creating it if necessary.\n\nIf no name is specified, return the root logger.",
+   "uses": 2
+  },
+  "math": {},
+  "math.prod": {},
+  "numpy": {
+   "kind": "module",
+   "src": "numpy 2.5.5 · numpy/__init__.py",
+   "doc": "NumPy\n=====\n\nProvides\n  1. An array object of arbitrary homogeneous items\n  2. Fast mathematical operations over arrays\n  3. Linear Algebra, Fourier Transforms, Random Number Generation\n\nHow to use the documentation\n----------------------------\nDocumentation is available in two forms: docstrings provided\nwith the code, and a loose standing reference guide, available from\n`the NumPy homepage <https://numpy.org>`_.\n\nWe recommend exploring the docstrings using\n`IPython <https://ipython.org>`_, an advanced Python shell with\nTAB-completion and introspection capabilities.  See below for further\ninstructions.\n\nThe docstring examples assume that `numpy` has been imported as ``np``::\n\n  >>> import numpy as np\n\nCode snippets are indicated by three greater-than signs::\n\n  >>> x = 42\n  >>> x = x + 1\n\nUse the built-in ``help`` function to view a function's docstring::\n\n  >>> help(np.sort)\n  ... # doctest: +SKIP …",
+   "uses": 5
+  },
+  "numpy.int64": {},
+  "numpy.random": {
+   "kind": "module",
+   "src": "numpy 2.5.5 · numpy/random/__init__.py",
+   "doc": "========================\nRandom Number Generation\n========================\n\nUse ``default_rng()`` to create a `Generator` and call its methods.\n\n=============== =========================================================\nGenerator\n--------------- ---------------------------------------------------------\nGenerator       Class implementing all of the random number distributions\ndefault_rng     Default constructor for ``Generator``\n=============== =========================================================\n\n============================================= ===\nBitGenerator Streams that work with Generator\n--------------------------------------------- ---\nMT19937\nPCG64\nPCG64DXSM\nPhilox\nSFC64\n============================================= ===\n\n============================================= ===\nGetting entropy to initialize a BitGenerator\n--------------------------------------------- ---\nSeedSequence\n============================================= ===\n\n\nLegacy\n------\n\nFor backwards compatibility with previous versions of numpy before 1.17, the\nvarious aliases to the global `RandomState` methods are left alone and do not\nuse the new `Generator` API. …",
+   "uses": 2
+  },
+  "numpy.random.Generator": {},
+  "numpy.random.PCG64": {
+   "kind": "class",
+   "src": "numpy 2.5.5 · numpy/random/_pcg64.pyi:L20",
+   "sig": "class PCG64(BitGenerator)\nPCG64(seed=...) -> None",
+   "uses": 1
+  },
+  "operator": {
+   "kind": "module",
+   "src": "python3.11 · operator.py",
+   "doc": "Operator Interface\n\nThis module exports a set of functions corresponding to the intrinsic\noperators of Python.  For example, operator.add(x, y) is equivalent\nto the expression x+y.  The function names are those used for special\nmethods; variants without leading and trailing '__' are also provided\nfor convenience.\n\nThis is the pure Python implementation of the module.",
+   "uses": 19
+  },
+  "operator.index": {
+   "kind": "def",
+   "src": "python3.11 · operator.py:L87",
+   "sig": "index(a)",
+   "code": "def index(a):\n    return a.__index__()",
+   "doc": "Same as a.__index__().",
+   "uses": 16
+  },
+  "os": {
+   "kind": "module",
+   "src": "python3.11 · os.py",
+   "doc": "OS routines for NT or Posix depending on what system we're on.\n\nThis exports:\n  - all functions from posix or nt, e.g. unlink, stat, etc.\n  - os.path is either posixpath or ntpath\n  - os.name is either 'posix' or 'nt'\n  - os.curdir is a string representing the current directory (always '.')\n  - os.pardir is a string representing the parent directory (always '..')\n  - os.sep is the (or a most common) pathname separator ('/' or '\\\\')\n  - os.extsep is the extension separator (always '.')\n  - os.altsep is the alternate pathname separator (None or '/')\n  - os.pathsep is the component separator used in $PATH etc\n  - os.linesep is the line separator in text files ('\\r' or '\\n' or '\\r\\n')\n  - os.defpath is the default search path for executables\n  - os.devnull is the file path of the null device ('/dev/null', etc.)\n\nPrograms that import and use 'os' stand a better chance of being\nportable between different platforms.  Of course, they must then\nonly use functions that are defined by all platforms (e.g., unlink\nand opendir), and leave all pathname manipulation to os.path\n(e.g., split and join).",
+   "uses": 37
+  },
+  "os.environ": {
+   "kind": "var",
+   "src": "python3.11 · os.py:L769",
+   "code": "environ = _createenviron()",
+   "doc": "unicode environ",
+   "uses": 1
+  },
+  "os.environ.get": {},
+  "os.fspath": {
+   "kind": "def",
+   "src": "python3.11 · os.py:L1036",
+   "sig": "_fspath(path)",
+   "doc": "Return the path representation of a path-like object.\n\nIf str or bytes is passed in, it is returned unchanged. Otherwise the\nos.PathLike interface is used to get the path representation. If the\npath representation is not str or bytes, TypeError is raised. If the\nprovided path is not str, bytes, or os.PathLike, TypeError is raised.",
+   "uses": 3
+  },
+  "os.fstat": {},
+  "os.getenv": {
+   "kind": "def",
+   "src": "python3.11 · os.py:L773",
+   "sig": "getenv(key, default=None)",
+   "code": "def getenv(key, default=None):\n    return environ.get(key, default)",
+   "doc": "Get an environment variable, return None if it doesn't exist.\nThe optional second argument can specify an alternate default.\nkey, default and the result are str.",
+   "uses": 18
+  },
+  "os.geteuid": {},
+  "os.path": {
+   "kind": "module",
+   "src": "python3.11 · ntpath.py",
+   "doc": "Common pathname manipulations, WindowsNT/95 version.\n\nInstead of importing this module directly, import os and refer to this\nmodule as os.path.",
+   "uses": 5
+  },
+  "os.path.basename": {
+   "kind": "def",
+   "src": "python3.11 · ntpath.py:L242",
+   "sig": "basename(p)",
+   "code": "def basename(p):\n    return split(p)[1]",
+   "doc": "Returns the final component of a pathname",
+   "uses": 1
+  },
+  "os.path.dirname": {
+   "kind": "def",
+   "src": "python3.11 · ntpath.py:L249",
+   "sig": "dirname(p)",
+   "code": "def dirname(p):\n    return split(p)[0]",
+   "doc": "Returns the directory component of a pathname",
+   "uses": 1
+  },
+  "os.path.join": {
+   "kind": "def",
+   "src": "python3.11 · ntpath.py:L107",
+   "sig": "join(path, *paths)",
+   "uses": 2
+  },
+  "os.path.realpath": {
+   "kind": "def",
+   "src": "python3.11 · ntpath.py:L546",
+   "sig": "_abspath_fallback(path)",
+   "code": "def _abspath_fallback(path):\n\n    path = os.fspath(path)\n    if not isabs(path):\n        if isinstance(path, bytes):\n            cwd = os.getcwdb()\n        else:\n            cwd = os.getcwd()\n        path = join(cwd, path)\n    return normpath(path)",
+   "doc": "Return the absolute version of a path as a fallback function in case\n`nt._getfullpathname` is not available or raises OSError. See bpo-31047 for\nmore.",
+   "uses": 1
+  },
+  "pydantic": {
+   "kind": "module",
+   "src": "pydantic 2.14.4 · pydantic/__init__.py",
+   "uses": 1
+  },
+  "pydantic.Field": {
+   "kind": "def",
+   "src": "pydantic 2.14.4 · pydantic/fields.py:L1327",
+   "sig": "Field(default=PydanticUndefined, *, default_factory=_Unset, alias=_Unset, alias_priority=_Unset, validation_alias=_Unset, serialization_alias=_Unset, title=_Unset, field_title_generator=_Unset, description=_Unset, examples=_Unset, exclude=_Unset, exclude_if=_Unset, discriminator=_Unset, deprecated=_Unset, json_schema_extra=_Unset, frozen=_Unset, validate_default=_Unset, repr=_Unset, init=_Unset, init_var=_Unset, kw_only=_Unset, pattern=_Unset, strict=_Unset, coerce_numbers_to_str=_Unset, gt=_Unset, ge=_Unset, lt=_Unset, le=_Unset, multiple_of=_Unset, allow_inf_nan=_Unset, max_digits=_Unset, decimal_places=_Unset, min_length=_Unset, max_length=_Unset, union_mode=_Unset, fail_fast=_Unset, **extra) -> Any",
+   "doc": "!!! abstract \"Usage Documentation\"\n    [Fields](../concepts/fields.md)\n\nCreate a field for objects that can be configured.\n\nUsed to provide extra information about a field, either for the model schema or complex validation. Some arguments\napply only to number fields (`int`, `float`, `Decimal`) and some apply only to `str`.\n\nNote:\n    - Any `_Unset` objects will be replaced by the corresponding default value of the `FieldInfo` constructor. …",
+   "uses": 2
+  },
+  "pydantic.model_validator": {
+   "kind": "def",
+   "src": "pydantic 2.14.4 · pydantic/functional_validators.py:L677",
+   "sig": "model_validator(*, mode) -> Any",
+   "doc": "!!! abstract \"Usage Documentation\"\n    [Model Validators](../concepts/validators.md#model-validators)\n\nDecorate model methods for validation purposes.\n\nExample usage:\n```python\nfrom typing_extensions import Self\n\nfrom pydantic import BaseModel, ValidationError, model_validator\n\nclass Square(BaseModel):\n    width: float\n    height: float\n\n    @model_validator(mode='after')\n    def verify_square(self) -> Self:\n        if self.width != self.height:\n            raise ValueError('width and height do not match')\n        return self\n\ns = Square(width=1, height=1)\nprint(repr(s))\n#> Square(width=1.0, height=1.0)\n\ntry:\n    Square(width=1, height=2)\nexcept ValidationError as e:\n    print(e)\n    '''\n    1 validation error for Square\n      Value error, width and height do not match [type=value_error, input_value={'width': 1, 'height': 2}, input_type=dict]\n    '''\n```\n\nFor more in depth examples, see [Model Validators](../concepts/validators.md#model-validators). …",
+   "uses": 2
+  },
+  "re": {
+   "kind": "module",
+   "src": "python3.11 · re/__init__.py",
+   "doc": "Support for regular expressions (RE).\n\nThis module provides regular expression matching operations similar to\nthose found in Perl.  It supports both 8-bit and Unicode strings; both\nthe pattern and the strings being processed can contain null bytes and\ncharacters outside the US ASCII range.\n\nRegular expressions can contain both special and ordinary characters.\nMost ordinary characters, like \"A\", \"a\", or \"0\", are the simplest\nregular expressions; they simply match themselves.  You can\nconcatenate ordinary characters, so last matches the string 'last'. …",
+   "uses": 2
+  },
+  "re.match": {
+   "kind": "def",
+   "src": "python3.11 · re/__init__.py:L163",
+   "sig": "match(pattern, string, flags=0)",
+   "code": "def match(pattern, string, flags=0):\n    return _compile(pattern, flags).match(string)",
+   "doc": "Try to apply the pattern at the start of the string, returning\na Match object, or None if no match was found.",
+   "uses": 1
+  },
+  "regex": {
+   "kind": "module",
+   "src": "regex 2026.12.10 · regex/__init__.py",
+   "uses": 3
+  },
+  "regex.fullmatch": {
+   "kind": "def",
+   "src": "regex 2026.12.10 · regex/_main.py:L268",
+   "sig": "fullmatch(pattern, string, flags=0, pos=None, endpos=None, partial=False, concurrent=None, timeout=None, ignore_unused=False, **kwargs)",
+   "code": "def fullmatch(pattern, string, flags=0, pos=None, endpos=None, partial=False,\n  concurrent=None, timeout=None, ignore_unused=False, **kwargs):\n    pat = _compile(pattern, flags, ignore_unused, kwargs, True)\n    return pat.fullmatch(string, pos, endpos, concurrent, partial, timeout)",
+   "doc": "Try to apply the pattern against all of the string, returning a match\nobject, or None if no match was found.",
+   "uses": 1
+  },
+  "subprocess": {
+   "kind": "module",
+   "src": "python3.11 · subprocess.py",
+   "doc": "Subprocesses with accessible I/O streams\n\nThis module allows you to spawn processes, connect to their\ninput/output/error pipes, and obtain their return codes.\n\nFor a complete description of this module see the Python documentation.\n\nMain API\n========\nrun(...): Runs a command, waits for it to complete, then returns a\n          CompletedProcess instance.\nPopen(...): A class for flexibly executing a command in a new process\n\nConstants\n---------\nDEVNULL: Special value that indicates that os.devnull should be used\nPIPE:    Special value that indicates a pipe should be created\nSTDOUT:  Special value that indicates that stderr should go to stdout\n\n\nOlder API\n=========\ncall(...): Runs a command, waits for it to complete, then returns\n    the return code.\ncheck_call(...): Same as call() but raises CalledProcessError()\n    if return code is not 0\ncheck_output(...): Same as check_call() but returns the contents of\n    stdout instead of a return code\ngetoutput(...): Runs a command in the shell, waits for it to complete,\n    then returns the output\ngetstatusoutput(...): Runs a command in the shell, waits for it to complete,\n    then returns a (exitcode, output) tuple",
+   "uses": 3
+  },
+  "subprocess.SubprocessError": {
+   "kind": "class",
+   "src": "python3.11 · subprocess.py:L123",
+   "sig": "class SubprocessError(Exception)",
+   "uses": 1
+  },
+  "subprocess.run": {
+   "kind": "def",
+   "src": "python3.11 · subprocess.py:L506",
+   "sig": "run(*popenargs, input=None, capture_output=False, timeout=None, check=False, **kwargs)",
+   "doc": "Run command with arguments and return a CompletedProcess instance.\n\nThe returned instance will have attributes args, returncode, stdout and\nstderr. By default, stdout and stderr are not captured, and those attributes\nwill be None. Pass stdout=PIPE and/or stderr=PIPE in order to capture them,\nor pass capture_output=True to capture both.\n\nIf check is True and the exit code was non-zero, it raises a\nCalledProcessError. The CalledProcessError object will have the return code\nin the returncode attribute, and output & stderr attributes if those streams\nwere captured.\n\nIf timeout is given, and the process takes too long, a TimeoutExpired\nexception will be raised.\n\nThere is an optional argument \"input\", allowing you to\npass bytes or a string to the subprocess's stdin.  If you use this argument\nyou may not also use the Popen constructor's \"stdin\" argument, as\nit will be used internally. …",
+   "uses": 1
+  },
+  "sys": {},
+  "sys.exit": {},
+  "sys.is_finalizing": {},
+  "threading": {
+   "kind": "module",
+   "src": "python3.11 · threading.py",
+   "doc": "Thread module emulating a subset of Java's threading model.",
+   "uses": 5
+  },
+  "threading.RLock": {
+   "kind": "def",
+   "src": "python3.11 · threading.py:L90",
+   "sig": "RLock(*args, **kwargs)",
+   "code": "def RLock(*args, **kwargs):\n    if _CRLock is None:\n        return _PyRLock(*args, **kwargs)\n    return _CRLock(*args, **kwargs)",
+   "doc": "Factory function that returns a new reentrant lock.\n\nA reentrant lock must be released by the thread that acquired it. Once a\nthread has acquired a reentrant lock, the same thread may acquire it again\nwithout blocking; the thread must release it once for each time it has\nacquired it.",
+   "uses": 3
+  },
+  "threading.get_ident": {
+   "kind": "var",
+   "src": "python3.11 · threading.py:L37",
+   "code": "get_ident = _thread.get_ident",
+   "uses": 2
+  },
+  "time": {},
+  "time.perf_counter": {},
+  "time.sleep": {},
+  "time.time": {},
+  "tokenizers": {
+   "kind": "module",
+   "src": "tokenizers 0.23.3 · tokenizers/__init__.py",
+   "doc": "Tokenizers — fast, batteries-included tokenization library.\n\nFree-threaded Python (3.14t) note:\n    Wheels built against free-threaded CPython declare ``Py_MOD_GIL_NOT_USED``\n    and use ``RwLock``-guarded interior mutability so component setters are\n    safe to call from multiple threads. Compound mutations\n    (``tokenizer.post_processor.special_tokens = …``) are still not atomic —\n    use a Python lock if you need the read-then-write to be serialized.\n    See ``docs/free-threading-audit.md`` for the full analysis.",
+   "uses": 1
+  },
+  "tokenizers.Regex": {},
+  "tokenizers.normalizers": {
+   "kind": "module",
+   "src": "tokenizers 0.23.3 · tokenizers/normalizers/__init__.py",
+   "uses": 10
+  },
+  "tokenizers.normalizers.Lowercase": {
+   "kind": "var",
+   "src": "tokenizers 0.23.3 · tokenizers/normalizers/__init__.py:L11",
+   "code": "Lowercase = normalizers.Lowercase",
+   "uses": 1
+  },
+  "tokenizers.normalizers.NFD": {
+   "kind": "var",
+   "src": "tokenizers 0.23.3 · tokenizers/normalizers/__init__.py:L6",
+   "code": "NFD = normalizers.NFD",
+   "uses": 1
+  },
+  "tokenizers.normalizers.NFKC": {
+   "kind": "var",
+   "src": "tokenizers 0.23.3 · tokenizers/normalizers/__init__.py:L9",
+   "code": "NFKC = normalizers.NFKC",
+   "uses": 1
+  },
+  "tokenizers.normalizers.Replace": {
+   "kind": "var",
+   "src": "tokenizers 0.23.3 · tokenizers/normalizers/__init__.py:L17",
+   "code": "Replace = normalizers.Replace",
+   "uses": 3
+  },
+  "tokenizers.normalizers.Sequence": {
+   "kind": "var",
+   "src": "tokenizers 0.23.3 · tokenizers/normalizers/__init__.py:L10",
+   "code": "Sequence = normalizers.Sequence",
+   "uses": 1
+  },
+  "tokenizers.normalizers.Strip": {
+   "kind": "var",
+   "src": "tokenizers 0.23.3 · tokenizers/normalizers/__init__.py:L13",
+   "code": "Strip = normalizers.Strip",
+   "uses": 1
+  },
+  "tokenizers.normalizers.StripAccents": {
+   "kind": "var",
+   "src": "tokenizers 0.23.3 · tokenizers/normalizers/__init__.py:L14",
+   "code": "StripAccents = normalizers.StripAccents",
+   "uses": 1
+  },
+  "torch": {
+   "kind": "module",
+   "src": "torch 2.13.0+cpu · torch/__init__.py",
+   "doc": "The torch package contains data structures for multi-dimensional\ntensors and defines mathematical operations over these tensors.\nAdditionally, it provides many utilities for efficient serialization of\nTensors and arbitrary types, and other useful utilities.\n\nIt has a CUDA counterpart, that enables you to run your tensor computations\non an NVIDIA GPU with compute capability >= 3.0.",
+   "uses": 272
+  },
+  "torch.Tensor": {
+   "kind": "class",
+   "src": "torch 2.13.0+cpu · torch/_tensor.py:L102",
+   "sig": "class Tensor(torch._C.TensorBase)",
+   "uses": 25
+  },
+  "torch._C": {
+   "kind": "module",
+   "src": "torch 2.13.0+cpu · torch/_C/__init__.pyi",
+   "uses": 1
+  },
+  "torch.accelerator": {
+   "kind": "module",
+   "src": "torch 2.13.0+cpu · torch/accelerator/__init__.py",
+   "doc": "This package introduces support for the current :ref:`accelerator<accelerators>` in python.",
+   "uses": 1
+  },
+  "torch.accelerator.current_device_index": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/accelerator/__init__.py:L134",
+   "sig": "current_device_index() -> int",
+   "code": "def current_device_index() -> int:\n    return torch._C._accelerator_getDeviceIndex()",
+   "doc": "Return the index of a currently selected device for the current :ref:`accelerator<accelerators>`.\n\nReturns:\n    int: the index of a currently selected device.",
+   "uses": 1
+  },
+  "torch.bfloat16": {
+   "kind": "var",
+   "src": "torch 2.13.0+cpu · torch/_C/__init__.pyi:L236",
+   "code": "bfloat16: dtype = ...",
+   "uses": 19
+  },
+  "torch.bfloat16.itemsize": {},
+  "torch.bool": {
+   "kind": "var",
+   "src": "torch 2.13.0+cpu · torch/_C/__init__.pyi:L264",
+   "code": "bool: dtype = ...",
+   "uses": 4
+  },
+  "torch.compiler": {
+   "kind": "module",
+   "src": "torch 2.13.0+cpu · torch/compiler/__init__.py",
+   "uses": 4
+  },
+  "torch.compiler.is_compiling": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/compiler/__init__.py:L477",
+   "sig": "is_compiling() -> bool",
+   "code": "def is_compiling() -> bool:\n    if torch.jit.is_scripting():\n        return False\n    else:\n        return _is_compiling_flag",
+   "doc": "Indicates whether a graph is executed/traced as part of torch.compile() or torch.export().\n\nNote that there are 2 other related flags that should deprecated eventually:\n  * torch._dynamo.external_utils.is_compiling()\n  * torch._utils.is_compiling()\n\nExample::\n\n    >>> def forward(self, x):\n    >>>     if not torch.compiler.is_compiling():\n    >>>        pass # ...logic that is not needed in a compiled/traced graph...\n    >>>\n    >>>     # ...rest of the function...",
+   "uses": 4
+  },
+  "torch.cuda": {
+   "kind": "module",
+   "src": "torch 2.13.0+cpu · torch/cuda/__init__.py",
+   "doc": "This package adds support for CUDA tensor types.\n\nIt implements the same function as CPU tensors, but they utilize\nGPUs for computation.\n\nIt is lazily initialized, so you can always import it, and use\n:func:`is_available()` to determine if your system supports CUDA.\n\n:ref:`cuda-semantics` has more details about working with CUDA.",
+   "uses": 50
+  },
+  "torch.cuda.Event": {
+   "kind": "class",
+   "src": "torch 2.13.0+cpu · torch/cuda/streams.py:L159",
+   "sig": "class Event(torch._C._CudaEventBase)",
+   "doc": "Wrapper around a CUDA event.\n\nCUDA events are synchronization markers that can be used to monitor the\ndevice's progress, to accurately measure timing, and to synchronize CUDA\nstreams.\n\nThe underlying CUDA events are lazily initialized when the event is first\nrecorded or exported to another process. After creation, only streams on the\nsame device may record the event. However, streams on any device can wait on\nthe event. …",
+   "uses": 2
+  },
+  "torch.cuda.Stream": {
+   "kind": "class",
+   "src": "torch 2.13.0+cpu · torch/cuda/streams.py:L17",
+   "sig": "class Stream(torch._C._CudaStreamBase)",
+   "doc": "Wrapper around a CUDA stream.\n\nA CUDA stream is a linear sequence of execution that belongs to a specific\ndevice, independent from other streams. It supports with statement as a\ncontext manager to ensure the operators within the with block are running\non the corresponding stream.  See :ref:`cuda-semantics` for details.\n\nArgs:\n    device(torch.device or int, optional): a device on which to allocate\n        the stream. If :attr:`device` is ``None`` (default) or a negative\n        integer, this will use the current device.\n    priority(int, optional): priority of the stream, which can be positive, 0, or negative.\n        A lower number indicates a higher priority. By default, the priority is set to 0.\n        If the value falls outside of the allowed priority range, it will automatically be\n        mapped to the nearest valid priority (lowest for large positive numbers or\n        highest for large negative numbers).",
+   "uses": 4
+  },
+  "torch.cuda.current_device": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/cuda/__init__.py:L1203",
+   "sig": "current_device() -> int",
+   "code": "def current_device() -> int:\n    _lazy_init()\n    return torch._C._cuda_getDevice()",
+   "doc": "Return the index of a currently selected device.",
+   "uses": 7
+  },
+  "torch.cuda.current_stream": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/cuda/__init__.py:L1235",
+   "sig": "current_stream(device=None) -> Stream",
+   "code": "def current_stream(device: Device = None) -> Stream:\n    _lazy_init()\n    streamdata = torch._C._cuda_getCurrentStream(\n        _get_device_index(device, optional=True)\n    )\n    return Stream(\n        stream_id=streamdata[0], device_index=streamdata[1], device_type=streamdata[2]\n    )",
+   "doc": "Return the currently selected :class:`Stream` for a given device.\n\nArgs:\n    device (torch.device or int, optional): selected device. Returns\n        the currently selected :class:`Stream` for the current device, given\n        by :func:`~torch.cuda.current_device`, if :attr:`device` is ``None``\n        (default).",
+   "uses": 3
+  },
+  "torch.cuda.device": {
+   "kind": "class",
+   "src": "torch 2.13.0+cpu · torch/cuda/__init__.py:L642",
+   "sig": "class device\ndevice(device)",
+   "doc": "Context-manager that changes the selected device.\n\nArgs:\n    device (torch.device or int): device index to select. It's a no-op if\n        this argument is a negative integer or ``None``.",
+   "uses": 11
+  },
+  "torch.cuda.device_count": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/cuda/__init__.py:L1150",
+   "sig": "device_count() -> int",
+   "doc": "Return the number of GPUs available.\n\n.. note:: This API will NOT poison fork if NVML discovery succeeds.\n    See :ref:`multiprocessing-poison-fork-note` for more details.",
+   "uses": 1
+  },
+  "torch.cuda.get_device_properties": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/cuda/__init__.py:L725",
+   "sig": "get_device_properties(device=None) -> _CudaDeviceProperties",
+   "code": "def get_device_properties(device: Device = None) -> _CudaDeviceProperties:\n    _lazy_init()  # will define _get_device_properties\n    device = _get_device_index(device, optional=True)\n    if device < 0 or device >= device_count():\n        raise AssertionError(\"Invalid device id\")\n    return _get_device_properties(device)  # type: ignore[name-defined]",
+   "doc": "Get the properties of a device.\n\nArgs:\n    device (torch.device or int or str, optional): device for which to return the\n        properties of the device.  It uses the current device, given by\n        :func:`~torch.cuda.current_device`, if :attr:`device` is ``None``\n        (default).\n\nReturns:\n    _CudaDeviceProperties: the properties of the device",
+   "uses": 1
+  },
+  "torch.cuda.is_available": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/cuda/__init__.py:L169",
+   "sig": "is_available() -> bool",
+   "code": "def is_available() -> bool:\n    if not _is_compiled():\n        return False\n    if _nvml_based_avail():\n        # The user has set an env variable to request this availability check that attempts to avoid fork poisoning by\n        # using NVML at the cost of a weaker CUDA availability assessment. Note that if NVML discovery/initialization\n        # fails, this assessment falls back to the default CUDA Runtime API assessment (`cudaGetDeviceCount`)\n        return device_count() > 0\n    else:\n        # The default availability inspection never throws and returns 0 if the driver is missing or can't\n        # be initialized. This uses the CUDA Runtime API `cudaGetDeviceCount` which in turn initializes the CUDA Driver\n        # API via `cuInit`\n        return torch._C._cuda_getDeviceCount() > 0",
+   "doc": "Return a bool indicating if CUDA is currently available.\n\n.. note:: This function will NOT poison fork if the environment variable\n    ``PYTORCH_NVML_BASED_CUDA_CHECK=1`` is set. For more details, see\n    :ref:`multiprocessing-poison-fork-note`.",
+   "uses": 1
+  },
+  "torch.cuda.is_current_stream_capturing": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/cuda/graphs.py:L57",
+   "sig": "is_current_stream_capturing() -> bool",
+   "code": "def is_current_stream_capturing() -> bool:\n    return _cuda_isCurrentStreamCapturing()",
+   "doc": "Return True if CUDA graph capture is underway on the current CUDA stream, False otherwise.\n\nIf a CUDA context does not exist on the current device, returns False without initializing the context.",
+   "uses": 4
+  },
+  "torch.cuda.set_device": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/cuda/__init__.py:L677",
+   "sig": "set_device(device) -> None",
+   "code": "def set_device(device: Device) -> None:\n    device = _get_device_index(device)\n    if device >= 0:\n        torch._C._cuda_setDevice(device)",
+   "doc": "Set the current device.\n\nUsage of this function is discouraged in favor of :any:`device`. In most\ncases it's better to use ``CUDA_VISIBLE_DEVICES`` environmental variable.\n\nArgs:\n    device (torch.device or int): selected device. This function is a no-op\n        if this argument is negative.",
+   "uses": 2
+  },
+  "torch.cuda.stream": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/cuda/__init__.py:L814",
+   "sig": "stream(stream) -> StreamContext",
+   "code": "def stream(stream: Optional[\"torch.cuda.Stream\"]) -> StreamContext:\n    return StreamContext(stream)",
+   "doc": "Wrap around the Context-manager StreamContext that selects a given stream.\n\nArguments:\n    stream (Stream): selected stream. This manager is a no-op if it's\n        ``None``.\n.. note::\n    In eager mode stream is of type Stream class while in JIT it is\n    an object of the custom class ``torch.classes.cuda.Stream``.",
+   "uses": 7
+  },
+  "torch.cuda.synchronize": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/cuda/__init__.py:L1209",
+   "sig": "synchronize(device=None) -> None",
+   "code": "def synchronize(device: Device = None) -> None:\n    _lazy_init()\n    with torch.cuda.device(device):\n        return torch._C._cuda_synchronize()",
+   "doc": "Wait for all kernels in all streams on a CUDA device to complete.\n\nArgs:\n    device (torch.device or int, optional): device for which to synchronize.\n        It uses the current device, given by :func:`~torch.cuda.current_device`,\n        if :attr:`device` is ``None`` (default).",
+   "uses": 6
+  },
+  "torch.device": {
+   "kind": "class",
+   "src": "torch 2.13.0+cpu · torch/_C/__init__.pyi:L105",
+   "sig": "class device\ndevice(device) -> None",
+   "uses": 16
+  },
+  "torch.distributed": {
+   "kind": "module",
+   "src": "torch 2.13.0+cpu · torch/distributed/__init__.py",
+   "uses": 38
+  },
+  "torch.distributed.ProcessGroup": {
+   "kind": "class",
+   "src": "torch 2.13.0+cpu · torch/_C/_distributed_c10d.pyi:L362",
+   "sig": "class ProcessGroup\nProcessGroup(store, rank, size) -> None",
+   "uses": 4
+  },
+  "torch.distributed.ReduceOp": {
+   "kind": "class",
+   "src": "torch 2.13.0+cpu · torch/_C/_distributed_c10d.pyi:L120",
+   "sig": "class ReduceOp\nReduceOp(op) -> None",
+   "uses": 1
+  },
+  "torch.distributed.ReduceOp.MAX": {
+   "kind": "attr",
+   "src": "torch 2.13.0+cpu · torch/_C/_distributed_c10d.pyi:L135",
+   "code": "MAX: RedOpType = ...",
+   "uses": 1
+  },
+  "torch.distributed.all_reduce": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/distributed/distributed_c10d.py:L3156",
+   "sig": "all_reduce(tensor, op=ReduceOp.SUM, group=None, async_op=False)",
+   "doc": "Reduces the tensor data across all machines in a way that all get the final result.\n\nAfter the call ``tensor`` is going to be bitwise identical in all processes.\n\nComplex tensors are supported.\n\nArgs:\n    tensor (Tensor): Input and output of the collective. The function\n        operates in-place.\n    op (optional): One of the values from\n        ``torch.distributed.ReduceOp``\n        enum.  Specifies an operation used for element-wise reductions.\n    group (ProcessGroup, optional): The process group to work on. If None,\n        the default process group will be used.\n    async_op (bool, optional): Whether this op should be an async op\n\nReturns:\n    Async work handle, if async_op is set to True.\n    None, if not async_op or if not part of the group …",
+   "uses": 1
+  },
+  "torch.distributed.barrier": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/distributed/distributed_c10d.py:L5284",
+   "sig": "barrier(group=GroupMember.WORLD, async_op=False, device_ids=None, timeout=None)",
+   "doc": "Synchronize all processes.\n\nThis collective blocks processes until the whole group enters this function,\nif async_op is False, or if async work handle is called on wait().\n\nArgs:\n    group (ProcessGroup, optional): The process group to work on. If None,\n        the default process group will be used.\n    async_op (bool, optional): Whether this op should be an async op\n    device_ids ([int], optional): List of device/GPU ids. Only one id is expected.\n    timeout (datetime.timedelta, optional): Timeout for barrier.\n        If ``None``, the default process group timeout will be used.\n\nReturns:\n    Async work handle, if async_op is set to True.\n    None, if not async_op or if not part of the group …",
+   "uses": 2
+  },
+  "torch.distributed.broadcast_object_list": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/distributed/distributed_c10d.py:L3925",
+   "sig": "broadcast_object_list(object_list, src=None, group=None, device=None, group_src=None)",
+   "doc": "Broadcasts picklable objects in ``object_list`` to the whole group.\n\nSimilar to :func:`broadcast`, but Python objects can be passed in.\nNote that all objects in ``object_list`` must be picklable in order to be\nbroadcasted.\n\nArgs:\n    object_list (List[Any]): List of input objects to broadcast.\n        Each object must be picklable. Only objects on the ``src`` rank will\n        be broadcast, but each rank must provide lists of equal sizes.\n    src (int): Source rank from which to broadcast ``object_list``.\n        Source rank is based on global process group (regardless of ``group`` argument)\n    group: (ProcessGroup, optional): The process group to work on. If None,\n        the default process group will be used. Default is ``None``.\n    device (``torch.device``, optional): If not None, the objects are\n        serialized and converted to tensors which are moved to the\n        ``device`` before broadcasting. Default is ``None``.\n    group_src (int): Source rank on ``group``.  Must not specify one of ``group_src``\n        and ``src`` but not both.\n\nReturns:\n    ``None``. If rank is part of the group, ``object_list`` will contain the\n    broadcasted objects from ``src`` rank. …",
+   "uses": 1
+  },
+  "torch.distributed.get_backend": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/distributed/distributed_c10d.py:L1471",
+   "sig": "get_backend(group=None) -> Backend",
+   "code": "def get_backend(group: ProcessGroup | None = None) -> Backend:\n    pg = group or _get_default_group()\n    if _rank_not_in_group(pg):\n        raise ValueError(\"Invalid process group specified\")\n\n    pg_store = _world.pg_map.get(pg, None)\n    if pg_store is None:\n        raise ValueError(\n            f\"Process group {pg} is not initialized in the world group map. Please initialize the group first.\"\n        )\n\n    return Backend(not_none(pg_store)[0])",
+   "doc": "Return the backend of the given process group.\n\nArgs:\n    group (ProcessGroup, optional): The process group to work on. The\n        default is the general main process group. If another specific group\n        is specified, the calling process must be part of :attr:`group`.\n\nReturns:\n    The backend of the given process group as a lower case string.",
+   "uses": 2
+  },
+  "torch.distributed.get_global_rank": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/distributed/distributed_c10d.py:L1139",
+   "sig": "get_global_rank(group, group_rank) -> int",
+   "code": "def get_global_rank(group: ProcessGroup, group_rank: int) -> int:\n    if group is GroupMember.WORLD:\n        return group_rank\n    if group not in _world.pg_group_ranks:\n        raise ValueError(\n            f\"Group {group} is not registered, please create group with torch.distributed.new_group API\"\n        )\n    for rank, grp_rank in _world.pg_group_ranks[group].items():\n        if grp_rank == group_rank:\n            return rank\n    raise ValueError(f\"Group rank {group_rank} is not part of group {group}\")",
+   "doc": "Translate a group rank into a global rank.\n\n``group_rank`` must be part of `group` otherwise this raises RuntimeError.\n\nArgs:\n    group (ProcessGroup): ProcessGroup to find the global rank from.\n    group_rank (int): Group rank to query.\n\nReturns:\n    Global rank of ``group_rank`` relative to ``group``\n\nN.B. calling this function on the default process group returns identity",
+   "uses": 1
+  },
+  "torch.distributed.get_process_group_ranks": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/distributed/distributed_c10d.py:L1177",
+   "sig": "get_process_group_ranks(group) -> list[int]",
+   "code": "def get_process_group_ranks(group: ProcessGroup | None) -> list[int]:\n    return list(_world.pg_group_ranks[group or _get_default_group()].keys())",
+   "doc": "Get all ranks associated with ``group``.\n\nArgs:\n    group (Optional[ProcessGroup]): ProcessGroup to get all ranks from.\n        If None, the default process group will be used.\n\nReturns:\n    List of global ranks ordered by group rank.",
+   "uses": 1
+  },
+  "torch.distributed.get_rank": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/distributed/distributed_c10d.py:L2552",
+   "sig": "get_rank(group=None) -> int",
+   "code": "def get_rank(group: ProcessGroup | None = None) -> int:\n    if _rank_not_in_group(group):\n        return -1\n\n    default_pg = _get_default_group()\n    if group is None or group is GroupMember.WORLD:\n        return default_pg.rank()\n\n    return get_group_rank(group, default_pg.rank())",
+   "doc": "Return the rank of the current process in the provided ``group``, default otherwise.\n\nRank is a unique identifier assigned to each process within a distributed\nprocess group. They are always consecutive integers ranging from 0 to\n``world_size``.\n\nArgs:\n    group (ProcessGroup, optional): The process group to work on. If None,\n        the default process group will be used.\n\nReturns:\n    The rank of the process group\n    -1, if not part of the group",
+   "uses": 8
+  },
+  "torch.distributed.get_world_size": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/distributed/distributed_c10d.py:L2579",
+   "sig": "get_world_size(group=None) -> int",
+   "code": "def get_world_size(group: ProcessGroup | None = None) -> int:\n    if _rank_not_in_group(group):\n        return -1\n\n    return _get_group_size(group)",
+   "doc": "Return the number of processes in the current process group.\n\nArgs:\n    group (ProcessGroup, optional): The process group to work on. If None,\n        the default process group will be used.\n\nReturns:\n    The world size of the process group\n    -1, if not part of the group",
+   "uses": 10
+  },
+  "torch.dtype": {
+   "kind": "class",
+   "src": "torch 2.13.0+cpu · torch/_C/__init__.pyi:L197",
+   "sig": "class dtype",
+   "uses": 3
+  },
+  "torch.empty": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/_C/_VariableFunctions.pyi:L11602",
+   "sig": "empty(*size, memory_format=None, out=None, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "empty(*size, *, out=None, dtype=None, layout=torch.strided, device=None, requires_grad=False, pin_memory=False, memory_format=torch.contiguous_format) -> Tensor\n\nReturns a tensor filled with uninitialized data. The shape of the tensor is\ndefined by the variable argument :attr:`size`.\n\n.. note::\n    If :func:`torch.use_deterministic_algorithms()` and\n    :attr:`torch.utils.deterministic.fill_uninitialized_memory` are both set to\n    ``True``, the output tensor is initialized to prevent any possible\n    nondeterministic behavior from using the data as an input to an operation.\n    Floating point and complex tensors are filled with NaN, and integer tensors\n    are filled with the maximum value.\n\nArgs:\n    size (int...): a sequence of integers defining the shape of the output tensor.\n        Can be a variable number of arguments or a collection like a list or tuple. …",
+   "uses": 22
+  },
+  "torch.empty_like": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/_C/_VariableFunctions.pyi:L11654",
+   "sig": "empty_like(input, *, memory_format=None, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "empty_like(input, *, dtype=None, layout=None, device=None, requires_grad=False, memory_format=torch.preserve_format) -> Tensor\n\nReturns an uninitialized tensor with the same size as :attr:`input`.\n``torch.empty_like(input)`` is equivalent to\n``torch.empty(input.size(), dtype=input.dtype, layout=input.layout, device=input.device)``.\n\n.. note::\n    If :func:`torch.use_deterministic_algorithms()` and\n    :attr:`torch.utils.deterministic.fill_uninitialized_memory` are both set to\n    ``True``, the output tensor is initialized to prevent any possible\n    nondeterministic behavior from using the data as an input to an operation.\n    Floating point and complex tensors are filled with NaN, and integer tensors\n    are filled with the maximum value.\n\n    When ``torch.preserve_format`` is used:\n    If the input tensor is dense (i.e., non-overlapping strided),\n    its memory format (including strides) is retained.\n    Otherwise (e.g., a non-dense view like a stepped slice),\n    the output is converted to the dense format.\n\nArgs:\n    input (Tensor): the size of :attr:`input` will determine size of the output tensor. …",
+   "uses": 16
+  },
+  "torch.empty_strided": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/_C/_VariableFunctions.pyi:L11786",
+   "sig": "empty_strided(size, stride, *, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "empty_strided(size, stride, *, dtype=None, layout=None, device=None, requires_grad=False, pin_memory=False) -> Tensor\n\nCreates a tensor with the specified :attr:`size` and :attr:`stride` and filled with undefined data.\n\n.. warning::\n    If the constructed tensor is \"overlapped\" (with multiple indices referring to the same element\n    in memory) its behavior is undefined.\n\n.. note::\n    If :func:`torch.use_deterministic_algorithms()` and\n    :attr:`torch.utils.deterministic.fill_uninitialized_memory` are both set to\n    ``True``, the output tensor is initialized to prevent any possible\n    nondeterministic behavior from using the data as an input to an operation.\n    Floating point and complex tensors are filled with NaN, and integer tensors\n    are filled with the maximum value.\n\nArgs:\n    size (tuple of int): the shape of the output tensor\n    stride (tuple of int): the strides of the output tensor …",
+   "uses": 1
+  },
+  "torch.float16": {
+   "kind": "var",
+   "src": "torch 2.13.0+cpu · torch/_C/__init__.pyi:L235",
+   "code": "float16: dtype = ...",
+   "uses": 7
+  },
+  "torch.float32": {
+   "kind": "var",
+   "src": "torch 2.13.0+cpu · torch/_C/__init__.pyi:L231",
+   "code": "float32: dtype = ...",
+   "uses": 8
+  },
+  "torch.float8_e4m3fn": {
+   "kind": "var",
+   "src": "torch 2.13.0+cpu · torch/_C/__init__.pyi:L237",
+   "code": "float8_e4m3fn: dtype = ...",
+   "uses": 6
+  },
+  "torch.float8_e8m0fnu": {
+   "kind": "var",
+   "src": "torch 2.13.0+cpu · torch/_C/__init__.pyi:L241",
+   "code": "float8_e8m0fnu: dtype = ...",
+   "uses": 3
+  },
+  "torch.full": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/_C/_VariableFunctions.pyi:L13145",
+   "sig": "full(size, fill_value, *, out=None, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "full(size, fill_value, *, out=None, dtype=None, layout=torch.strided, device=None, requires_grad=False) -> Tensor\n\nCreates a tensor of size :attr:`size` filled with :attr:`fill_value`. The\ntensor's dtype is inferred from :attr:`fill_value`.\n\nArgs:\n    size (int...): a list, tuple, or :class:`torch.Size` of integers defining the\n        shape of the output tensor.\n    fill_value (Scalar): the value to fill the output tensor with. …",
+   "uses": 2
+  },
+  "torch.int32": {
+   "kind": "var",
+   "src": "torch 2.13.0+cpu · torch/_C/__init__.pyi:L251",
+   "code": "int32: dtype = ...",
+   "uses": 17
+  },
+  "torch.int64": {
+   "kind": "var",
+   "src": "torch 2.13.0+cpu · torch/_C/__init__.pyi:L253",
+   "code": "int64: dtype = ...",
+   "uses": 18
+  },
+  "torch.library": {
+   "kind": "module",
+   "src": "torch 2.13.0+cpu · torch/library.py",
+   "uses": 2
+  },
+  "torch.library.custom_op": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/_library/custom_ops.py:L67",
+   "sig": "custom_op(name, fn=None, /, *, mutates_args, device_types=None, schema=None, tags=None) -> Union[Callable[[Callable[..., object]],…",
+   "doc": "Wraps a function into custom operator.\n\nReasons why you may want to create a custom op include:\n- Wrapping a third-party library or custom kernel to work with PyTorch\nsubsystems like Autograd.\n- Preventing torch.compile/export/FX tracing from peeking inside your function.\n\nThis API is used as a decorator around a function (please see examples).\nThe provided function must have type hints; these are needed to interface\nwith PyTorch's various subsystems. …",
+   "uses": 2
+  },
+  "torch.nn": {
+   "kind": "module",
+   "src": "torch 2.13.0+cpu · torch/nn/__init__.py",
+   "uses": 11
+  },
+  "torch.nn.Module": {
+   "kind": "class",
+   "src": "torch 2.13.0+cpu · torch/nn/modules/module.py:L407",
+   "sig": "class Module\nModule(*args, **kwargs) -> None",
+   "doc": "Base class for all neural network modules.\n\nYour models should also subclass this class.\n\nModules can also contain other Modules, allowing them to be nested in\na tree structure. You can assign the submodules as regular attributes::\n\n    import torch.nn as nn\n    import torch.nn.functional as F\n\n\n    class Model(nn.Module):\n        def __init__(self) -> None:\n            super().__init__()\n            self.conv1 = nn.Conv2d(1, 20, 5)\n            self.conv2 = nn.Conv2d(20, 20, 5)\n\n        def forward(self, x):\n            x = F.relu(self.conv1(x))\n            return F.relu(self.conv2(x))\n\nSubmodules assigned in this way will be registered, and will also have their\nparameters converted when you call :meth:`to`, etc.\n\n.. note::\n    As per the example above, an ``__init__()`` call to the parent class\n    must be made before assignment on the child.\n\n:ivar training: Boolean represents whether this module is in training or\n                evaluation mode.\n:vartype training: bool",
+   "uses": 3
+  },
+  "torch.nn.Parameter": {
+   "kind": "class",
+   "src": "torch 2.13.0+cpu · torch/nn/parameter.py:L30",
+   "sig": "class Parameter(torch.Tensor, metaclass=_ParameterMeta)",
+   "doc": "A kind of Tensor that is to be considered a module parameter.\n\nParameters are :class:`~torch.Tensor` subclasses, that have a\nvery special property when used with :class:`Module` s - when they're\nassigned as Module attributes they are automatically added to the list of\nits parameters, and will appear e.g. in :meth:`~Module.parameters` iterator.\nAssigning a Tensor doesn't have such effect. This is because one might\nwant to cache some temporary state, like last hidden state of the RNN, in\nthe model. If there was no such class as :class:`Parameter`, these\ntemporaries would get registered too.\n\nArgs:\n    data (Tensor): parameter tensor.\n    requires_grad (bool, optional): if the parameter requires gradient. Note that\n        the torch.no_grad() context does NOT affect the default behavior of\n        Parameter creation--the Parameter will still have `requires_grad=True` in\n        :class:`~no_grad` mode. See :ref:`locally-disable-grad-doc` for more\n        details. Default: `True`",
+   "uses": 6
+  },
+  "torch.ones": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/_C/_VariableFunctions.pyi:L21786",
+   "sig": "ones(*size, out=None, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "ones(*size, *, out=None, dtype=None, layout=torch.strided, device=None, requires_grad=False) -> Tensor\n\nReturns a tensor filled with the scalar value `1`, with the shape defined\nby the variable argument :attr:`size`.\n\nArgs:\n    size (int...): a sequence of integers defining the shape of the output tensor.\n        Can be a variable number of arguments or a collection like a list or tuple.\n\nKeyword arguments:\n    out (Tensor, optional): the output tensor.\n    dtype (:class:`torch.dtype`, optional): the desired data type of returned tensor.\n        Default: if ``None``, uses a global default (see :func:`torch.set_default_dtype`).\n    layout (:class:`torch.layout`, optional): the desired layout of returned Tensor.\n        Default: ``torch.strided``.\n    device (:class:`torch.device`, optional): the desired device of returned tensor.\n        Default: if ``None``, uses the current device for the default tensor type\n        (see :func:`torch.set_default_device`). :attr:`device` will be the CPU\n        for CPU tensor types and the current CUDA device for CUDA tensor types.\n    requires_grad (bool, optional): If autograd should record operations on the\n        returned tensor. Default: ``Fa …",
+   "uses": 5
+  },
+  "torch.randn": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/_C/_VariableFunctions.pyi:L24278",
+   "sig": "randn(*size, out=None, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "randn(*size, *, generator=None, out=None, dtype=None, layout=torch.strided, device=None, requires_grad=False, pin_memory=False) -> Tensor\n\n\nReturns a tensor filled with random numbers from a normal distribution\nwith mean `0` and variance `1` (also called the standard normal\ndistribution).\n\n.. math::\n    \\text{out}_{i} \\sim \\mathcal{N}(0, 1)\n\nFor complex dtypes, the tensor is i.i.d. sampled from a `complex normal distribution`_ with zero mean and\nunit variance as\n\n.. math::\n    \\text{out}_{i} \\sim \\mathcal{CN}(0, 1)\n\nThis is equivalent to separately sampling the real :math:`(\\operatorname{Re})` and imaginary\n:math:`(\\operatorname{Im})` part of :math:`\\text{out}_i` as\n\n.. math::\n    \\operatorname{Re}(\\text{out}_{i}) \\sim \\mathcal{N}(0, \\frac{1}{2}),\\quad\n    \\operatorname{Im}(\\text{out}_{i}) \\sim \\mathcal{N}(0, \\frac{1}{2})\n\nThe shape of the tensor is defined by the variable argument :attr:`size`.\n\n\nArgs:\n    size (int...): a sequence of integers defining the shape of the output tensor.\n        Can be a variable number of arguments or a collection like a list or tuple. …",
+   "uses": 2
+  },
+  "torch.tensor": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/_C/_VariableFunctions.pyi:L28391",
+   "sig": "tensor(data, dtype=None, device=None, requires_grad=False, pin_memory=False) -> Tensor",
+   "doc": "tensor(data, *, dtype=None, device=None, requires_grad=False, pin_memory=False) -> Tensor\n\nConstructs a tensor with no autograd history (also known as a \"leaf tensor\", see :doc:`/notes/autograd`) by copying :attr:`data`.\n\n.. warning::\n\n    When working with tensors prefer using :func:`torch.Tensor.clone`,\n    :func:`torch.Tensor.detach`, and :func:`torch.Tensor.requires_grad_` for\n    readability. Letting `t` be a tensor, ``torch.tensor(t)`` is equivalent to\n    ``t.detach().clone()``, and ``torch.tensor(t, requires_grad=True)``\n    is equivalent to ``t.detach().clone().requires_grad_(True)``.\n\n.. seealso::\n\n    :func:`torch.as_tensor` preserves autograd history and avoids copies where possible.\n    :func:`torch.from_numpy` creates a tensor that shares storage with a NumPy array.\n\nArgs:\n    data (array_like): Initial data for the tensor. Can be a list, tuple,\n        NumPy ``ndarray``, scalar, and other types. …",
+   "uses": 2
+  },
+  "torch.uint8": {
+   "kind": "var",
+   "src": "torch 2.13.0+cpu · torch/_C/__init__.pyi:L244",
+   "code": "uint8: dtype = ...",
+   "uses": 16
+  },
+  "torch.zeros": {
+   "kind": "def",
+   "src": "torch 2.13.0+cpu · torch/_C/_VariableFunctions.pyi:L30814",
+   "sig": "zeros(*size, out=None, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "zeros(*size, *, out=None, dtype=None, layout=torch.strided, device=None, requires_grad=False) -> Tensor\n\nReturns a tensor filled with the scalar value `0`, with the shape defined\nby the variable argument :attr:`size`.\n\nArgs:\n    size (int...): a sequence of integers defining the shape of the output tensor.\n        Can be a variable number of arguments or a collection like a list or tuple.\n\nKeyword args:\n    out (Tensor, optional): the output tensor.\n    dtype (:class:`torch.dtype`, optional): the desired data type of returned tensor.\n        Default: if ``None``, uses a global default (see :func:`torch.set_default_dtype`).\n    layout (:class:`torch.layout`, optional): the desired layout of returned Tensor.\n        Default: ``torch.strided``.\n    device (:class:`torch.device`, optional): the desired device of returned tensor.\n        Default: if ``None``, uses the current device for the default tensor type\n        (see :func:`torch.set_default_device`). :attr:`device` will be the CPU\n        for CPU tensor types and the current CUDA device for CUDA tensor types.\n    requires_grad (bool, optional): If autograd should record operations on the\n        returned tensor. Default: ``False` …",
+   "uses": 2
+  },
+  "transformers": {
+   "kind": "module",
+   "src": "transformers 5.27.1 · transformers/__init__.py",
+   "uses": 1
+  },
+  "transformers.AutoTokenizer": {
+   "kind": "class",
+   "src": "transformers 5.27.1 · transformers/models/auto/tokenization_auto.py:L666",
+   "sig": "class AutoTokenizer\nAutoTokenizer()",
+   "doc": "This is a generic tokenizer class that will be instantiated as one of the tokenizer classes of the library when\ncreated with the [`AutoTokenizer.from_pretrained`] class method.\n\nThis class cannot be instantiated directly using `__init__()` (throws an error).",
+   "uses": 2
+  },
+  "transformers.AutoTokenizer.from_pretrained": {
+   "kind": "method",
+   "src": "transformers 5.27.1 · transformers/models/auto/tokenization_auto.py:L682",
+   "sig": "from_pretrained(pretrained_model_name_or_path, *inputs, **kwargs) -> TokenizersBackend | SentencePieceBackend",
+   "doc": "Instantiate one of the tokenizer classes of the library from a pretrained model vocabulary.\n\nThe tokenizer class to instantiate is selected based on the `model_type` property of the config object (either\npassed as an argument or loaded from `pretrained_model_name_or_path` if possible), or when it's missing, by\nfalling back to using pattern matching on `pretrained_model_name_or_path`:\n\nList options\n\nParams:\n    pretrained_model_name_or_path (`str` or `os.PathLike`):\n        Can be either: …",
+   "uses": 1
+  },
+  "triton": {
+   "kind": "module",
+   "src": "triton 3.7.1 · triton/__init__.py",
+   "doc": "isort:skip_file",
+   "uses": 5
+  },
+  "triton.jit": {
+   "kind": "def",
+   "src": "triton 3.7.1 · triton/runtime/jit.py:L921",
+   "sig": "jit(fn=None, *, version=None, repr=None, launch_metadata=None, do_not_specialize=None, do_not_specialize_on_alignment=None, debug=None, noinline=None) -> KernelInterface[T]",
+   "doc": "Decorator for JIT-compiling a function using the Triton compiler.\n\n:note: When a jit'd function is called, arguments are\n    implicitly converted to pointers if they have a :code:`.data_ptr()` method\n    and a `.dtype` attribute.\n\n:note: This function will be compiled and run on the GPU. It will only have access to:\n\n       * python primitives,\n       * builtins within the triton package,\n       * arguments to this function,\n       * other jit'd functions\n\n:param fn: the function to be jit-compiled\n:type fn: Callable",
+   "uses": 3
+  },
+  "triton.language": {
+   "kind": "module",
+   "src": "triton 3.7.1 · triton/language/__init__.py",
+   "doc": "isort:skip_file",
+   "uses": 57
+  },
+  "triton.language.arange": {
+   "kind": "def",
+   "src": "triton 3.7.1 · triton/language/core.py:L1654",
+   "sig": "arange(start, end, _semantic=None)",
+   "code": "@builtin\ndef arange(start, end, _semantic=None):\n    start = _unwrap_if_constexpr(start)\n    end = _unwrap_if_constexpr(end)\n    return _semantic.arange(start, end)",
+   "uses": 1
+  },
+  "triton.language.bfloat16": {
+   "kind": "var",
+   "src": "triton 3.7.1 · triton/language/core.py:L816",
+   "code": "bfloat16 = dtype('bf16')",
+   "uses": 1
+  },
+  "triton.language.float32": {
+   "kind": "var",
+   "src": "triton 3.7.1 · triton/language/core.py:L817",
+   "code": "float32 = dtype('fp32')",
+   "uses": 2
+  },
+  "triton.language.full": {
+   "kind": "def",
+   "src": "triton 3.7.1 · triton/language/core.py:L1685",
+   "sig": "full(shape, value, dtype, _semantic=None)",
+   "code": "@builtin\ndef full(shape, value, dtype, _semantic=None):\n    shape = _shape_check_impl(shape)\n    value = _unwrap_if_constexpr(value)\n    dtype = _unwrap_if_constexpr(dtype)\n    return _semantic.full(shape, value, dtype)",
+   "doc": "Returns a tensor filled with the scalar value for the given :code:`shape` and :code:`dtype`.\n\n:param shape: Shape of the new array, e.g., (8, 16) or (8, )\n:type shape: tuple of ints\n:param value: A scalar value to fill the array with\n:type value: scalar\n:param dtype: Data type of the new array, e.g., :code:`tl.float16`\n:type dtype: tl.dtype",
+   "uses": 4
+  },
+  "triton.language.int1": {
+   "kind": "var",
+   "src": "triton 3.7.1 · triton/language/core.py:L801",
+   "code": "int1 = dtype('int1')",
+   "uses": 1
+  },
+  "triton.language.int64": {
+   "kind": "var",
+   "src": "triton 3.7.1 · triton/language/core.py:L805",
+   "code": "int64 = dtype('int64')",
+   "uses": 12
+  },
+  "triton.language.load": {
+   "kind": "def",
+   "src": "triton 3.7.1 · triton/language/core.py:L2147",
+   "sig": "load(pointer, mask=None, other=None, boundary_check=(), padding_option='', cache_modifier='', eviction_policy='', volatile=False, _semantic=None)",
+   "code": "@builtin\ndef load(pointer, mask=None, other=None, boundary_check=(), padding_option=\"\", cache_modifier=\"\", eviction_policy=\"\",\n         volatile=False, _semantic=None):\n    # `mask` and `other` can be constexpr\n    mask = _unwrap_if_constexpr(mask)\n    other = _unwrap_if_constexpr(other)\n    if mask is not None:\n        mask = _semantic.to_tensor(mask)\n    if other is not None:\n        other = _semantic.to_tensor(other)\n    padding_option = _unwrap_if_constexpr(padding_option)\n    cache_modifier = _unwrap_if_constexpr(cache_modifier)\n    eviction_policy = _unwrap_if_constexpr(eviction_policy)\n    volatile = _unwrap_if_constexpr(volatile)\n    return _semantic.load(pointer, mask, other, boundary_check, padding_option, cache_modifier, eviction_policy,\n                          volatile)",
+   "doc": "Return a tensor of data whose values are loaded from memory at location defined by `pointer`:\n\n    (1) If `pointer` is a single element pointer, a scalar is be loaded.  In\n        this case:\n\n        - `mask` and `other` must also be scalars,\n        - `other` is implicitly typecast to `pointer.dtype.element_ty`, and\n        - `boundary_check` and `padding_option` must be empty.\n\n    (2) If `pointer` is an N-dimensional tensor of pointers, an\n        N-dimensional tensor is loaded.  In this case:\n\n        - `mask` and `other` are implicitly broadcast to `pointer.shape`,\n        - `other` is implicitly typecast to `pointer.dtype.element_ty`, and\n        - `boundary_check` and `padding_option` must be empty.\n\n    (3) If `pointer` is a block pointer defined by `make_block_ptr`, a\n        tensor is loaded.  In this case:\n\n        - `mask` and `other` must be `None`, and\n        - `boundary_check` and `padding_option` can be specified to control the behavior of out-of-bound access. …",
+   "uses": 15
+  },
+  "triton.language.program_id": {
+   "kind": "def",
+   "src": "triton 3.7.1 · triton/language/core.py:L1618",
+   "sig": "program_id(axis, _semantic=None)",
+   "code": "@builtin\ndef program_id(axis, _semantic=None):\n    # if axis == -1:\n    #     pid0 = _semantic.program_id(0)\n    #     pid1 = _semantic.program_id(1)\n    #     pid2 = _semantic.program_id(2)\n    #     npg0 = _semantic.num_programs(0)\n    #     npg1 = _semantic.num_programs(1)\n    #     return pid0 + pid1*npg0 + pid2*npg0*npg1\n    axis = _unwrap_if_constexpr(axis)\n    return _semantic.program_id(axis)",
+   "doc": "Returns the id of the current program instance along the given :code:`axis`.\n\n:param axis: The axis of the 3D launch grid. Must be 0, 1 or 2.\n:type axis: int",
+   "uses": 5
+  },
+  "triton.language.static_range": {
+   "kind": "class",
+   "src": "triton 3.7.1 · triton/language/core.py:L3239",
+   "sig": "class static_range(base_value)\nstatic_range(arg1, arg2=None, step=None)",
+   "doc": "Iterator that counts upward forever.\n\n.. highlight:: python\n.. code-block:: python\n\n    @triton.jit\n    def kernel(...):\n        for i in tl.static_range(10):\n            ...\n:note: This is a special iterator used to implement similar semantics to Python's :code:`range` in the context of\n    :code:`triton.jit` functions. In addition, it also guides the compiler to unroll the loop aggressively.\n:param arg1: the start value.\n:param arg2: the end value.\n:param step: the step value.",
+   "uses": 1
+  },
+  "triton.language.store": {
+   "kind": "def",
+   "src": "triton 3.7.1 · triton/language/core.py:L2223",
+   "sig": "store(pointer, value, mask=None, boundary_check=(), cache_modifier='', eviction_policy='', _semantic=None)",
+   "code": "@_tensor_member_fn\n@builtin\ndef store(pointer, value, mask=None, boundary_check=(), cache_modifier=\"\", eviction_policy=\"\", _semantic=None):\n    # `value` can be constexpr\n    value = _semantic.to_tensor(value)\n    mask = _unwrap_if_constexpr(mask)\n    if mask is not None:\n        mask = _semantic.to_tensor(mask)\n    cache_modifier = _unwrap_if_constexpr(cache_modifier)\n    eviction_policy = _unwrap_if_constexpr(eviction_policy)\n    return _semantic.store(pointer, value, mask, boundary_check, cache_modifier, eviction_policy)",
+   "doc": "Store a tensor of data into memory locations defined by `pointer`.\n\n    (1) If `pointer` is a single element pointer, a scalar is stored.  In\n        this case:\n\n        - `mask` must also be scalar, and\n        - `boundary_check` and `padding_option` must be empty.\n\n    (2) If `pointer` is an N-dimensional tensor of pointers, an\n        N-dimensional block is stored.  In this case:\n\n        - `mask` is implicitly broadcast to `pointer.shape`, and\n        - `boundary_check` must be empty.\n\n    (3) If `pointer` is a block pointer defined by `make_block_ptr`, a block\n        of data is stored.  In this case:\n\n        - `mask` must be None, and\n        - `boundary_check` can be specified to control the behavior of out-of-bound access.\n\n`value` is implicitly broadcast to `pointer.shape` and typecast to `pointer.dtype.element_ty`. …",
+   "uses": 3
+  },
+  "triton.language.uint32": {
+   "kind": "var",
+   "src": "triton 3.7.1 · triton/language/core.py:L808",
+   "code": "uint32 = dtype('uint32')",
+   "uses": 1
+  },
+  "triton.language.where": {
+   "kind": "def",
+   "src": "triton 3.7.1 · triton/language/core.py:L2494",
+   "sig": "where(condition, x, y, _semantic=None)",
+   "code": "@builtin\ndef where(condition, x, y, _semantic=None):\n    condition = _semantic.to_tensor(condition)\n    x = _unwrap_if_constexpr(x)\n    y = _unwrap_if_constexpr(y)\n    return _semantic.where(condition, x, y)",
+   "doc": "Returns a tensor of elements from either :code:`x` or :code:`y`, depending on :code:`condition`.\n\nNote that :code:`x` and :code:`y` are always evaluated regardless of the value of :code:`condition`.\n\nIf you want to avoid unintended memory operations, use the :code:`mask` arguments in `triton.load` and `triton.store` instead.\n\nThe shape of :code:`x` and :code:`y` are both broadcast to the shape of :code:`condition`.\n:code:`x` and :code:`y` must have the same data type.\n\n:param condition: When True (nonzero), yield x, otherwise yield y.\n:type condition: Block of triton.bool\n:param x: values selected at indices where condition is True.\n:param y: values selected at indices where condition is False.",
+   "uses": 9
+  },
+  "types": {
+   "kind": "module",
+   "src": "python3.11 · types.py",
+   "doc": "Define names for built-in types that aren't directly accessible as a builtin.",
+   "uses": 1
+  },
+  "types.MappingProxyType": {
+   "kind": "var",
+   "src": "python3.11 · types.py:L15",
+   "code": "MappingProxyType = type(type.__dict__)",
+   "uses": 2
+  },
+  "typing": {
+   "kind": "module",
+   "src": "python3.11 · typing.py",
+   "doc": "The typing module: Support for gradual typing as defined by PEP 484 and subsequent PEPs.\n\nAmong other things, the module includes the following:\n* Generic, Protocol, and internal machinery to support generic aliases.\n  All subscripted types like X[int], Union[int, str] are generic aliases.\n* Various \"special forms\" that have unique meanings in type annotations:\n  NoReturn, Never, ClassVar, Self, Concatenate, Unpack, and others.\n* Classes whose instances can be type arguments to generic classes and functions:\n  TypeVar, ParamSpec, TypeVarTuple.\n* Public helper functions: get_type_hints, overload, cast, final, and others.\n* Several protocols to support duck-typing:\n  SupportsFloat, SupportsIndex, SupportsAbs, and others.\n* Special types: NewType, NamedTuple, TypedDict.\n* Deprecated wrapper submodules for re and io related types.\n* Deprecated aliases for builtin types and collections.abc ABCs.\n\nAny name not present in __all__ is an implementation detail\nthat may be changed without notice. Use at your own risk!",
+   "uses": 8
+  },
+  "typing.Any": {
+   "kind": "class",
+   "src": "python3.11 · typing.py:L524",
+   "sig": "class Any(metaclass=_AnyMeta)",
+   "doc": "Special type indicating an unconstrained type.\n\n- Any is compatible with every type.\n- Any assumed to have all methods.\n- All values assumed to be instances of Any.\n\nNote that all the above statements are true from the point of view of\nstatic type checkers. At runtime, Any should not be used with instance\nchecks.",
+   "uses": 17
+  },
+  "typing.Callable": {
+   "kind": "var",
+   "src": "python3.11 · typing.py:L2734",
+   "code": "Callable = _CallableType(collections.abc.Callable, 2)",
+   "doc": "(_NotIterable) Mixin to prevent iteration, without being compatible with Iterable.\n\nThat is, we could do::\n\n    def __iter__(self): raise TypeError()\n\nBut this would make users of this mixin duck type-compatible with\ncollections.abc.Iterable - isinstance(foo, Iterable) would be True.\n\nLuckily, we can instead prevent iteration by setting __iter__ to None, which\nis treated specially.",
+   "uses": 2
+  },
+  "typing.Dict": {
+   "kind": "var",
+   "src": "python3.11 · typing.py:L2780",
+   "code": "Dict = _alias(dict, 2, inst=False, name='Dict')",
+   "doc": "(_NotIterable) Mixin to prevent iteration, without being compatible with Iterable.\n\nThat is, we could do::\n\n    def __iter__(self): raise TypeError()\n\nBut this would make users of this mixin duck type-compatible with\ncollections.abc.Iterable - isinstance(foo, Iterable) would be True.\n\nLuckily, we can instead prevent iteration by setting __iter__ to None, which\nis treated specially.",
+   "uses": 5
+  },
+  "typing.Iterable": {
+   "kind": "var",
+   "src": "python3.11 · typing.py:L2728",
+   "code": "Iterable = _alias(collections.abc.Iterable, 1)",
+   "doc": "(_NotIterable) Mixin to prevent iteration, without being compatible with Iterable.\n\nThat is, we could do::\n\n    def __iter__(self): raise TypeError()\n\nBut this would make users of this mixin duck type-compatible with\ncollections.abc.Iterable - isinstance(foo, Iterable) would be True.\n\nLuckily, we can instead prevent iteration by setting __iter__ to None, which\nis treated specially.",
+   "uses": 1
+  },
+  "typing.Iterator": {
+   "kind": "var",
+   "src": "python3.11 · typing.py:L2729",
+   "code": "Iterator = _alias(collections.abc.Iterator, 1)",
+   "doc": "(_NotIterable) Mixin to prevent iteration, without being compatible with Iterable.\n\nThat is, we could do::\n\n    def __iter__(self): raise TypeError()\n\nBut this would make users of this mixin duck type-compatible with\ncollections.abc.Iterable - isinstance(foo, Iterable) would be True.\n\nLuckily, we can instead prevent iteration by setting __iter__ to None, which\nis treated specially.",
+   "uses": 1
+  },
+  "typing.Literal": {
+   "kind": "def",
+   "src": "python3.11 · typing.py:L731",
+   "sig": "Literal(self, *parameters)",
+   "code": "@_LiteralSpecialForm\n@_tp_cache(typed=True)\ndef Literal(self, *parameters):\n    # There is no '_type_check' call because arguments to Literal[...] are\n    # values, not types.\n    parameters = _flatten_literal_params(parameters)\n\n    try:\n        parameters = tuple(p for p, _ in _deduplicate(list(_value_and_type_iter(parameters))))\n    except TypeError:  # unhashable parameters\n        pass\n\n    return _LiteralGenericAlias(self, parameters)",
+   "doc": "Special typing form to define literal types (a.k.a. value types).\n\nThis form can be used to indicate to type checkers that the corresponding\nvariable or function parameter has a value equivalent to the provided\nliteral (or one of several literals)::\n\n    def validate_simple(data: Any) -> Literal[True]:  # always returns True\n        ...\n\n    MODE = Literal['r', 'rb', 'w', 'wb']\n    def open_helper(file: str, mode: MODE) -> str:\n        ...\n\n    open_helper('/some/path', 'r')  # Passes type check\n    open_helper('/other/path', 'typo')  # Error in type checker\n\nLiteral[...] cannot be subclassed. At runtime, an arbitrary value\nis allowed as type argument to Literal[...], but type checkers may\nimpose restrictions.",
+   "uses": 4
+  },
+  "typing.Mapping": {
+   "kind": "var",
+   "src": "python3.11 · typing.py:L2752",
+   "code": "Mapping = _alias(collections.abc.Mapping, 2)",
+   "doc": "NOTE: Mapping is only covariant in the value type.",
+   "uses": 2
+  },
+  "typing.Optional": {
+   "kind": "def",
+   "src": "python3.11 · typing.py:L724",
+   "sig": "Optional(self, parameters)",
+   "code": "@_SpecialForm\ndef Optional(self, parameters):\n    arg = _type_check(parameters, f\"{self} requires a single type.\")\n    return Union[arg, type(None)]",
+   "doc": "Optional[X] is equivalent to Union[X, None].",
+   "uses": 14
+  },
+  "typing.Sequence": {
+   "kind": "var",
+   "src": "python3.11 · typing.py:L2754",
+   "code": "Sequence = _alias(collections.abc.Sequence, 1)",
+   "doc": "(_NotIterable) Mixin to prevent iteration, without being compatible with Iterable.\n\nThat is, we could do::\n\n    def __iter__(self): raise TypeError()\n\nBut this would make users of this mixin duck type-compatible with\ncollections.abc.Iterable - isinstance(foo, Iterable) would be True.\n\nLuckily, we can instead prevent iteration by setting __iter__ to None, which\nis treated specially.",
+   "uses": 2
+  },
+  "typing.TYPE_CHECKING": {
+   "kind": "var",
+   "src": "python3.11 · typing.py:L3249",
+   "code": "TYPE_CHECKING = False",
+   "doc": "Constant that's True when type checking, but False here.",
+   "uses": 4
+  },
+  "typing.Tuple": {
+   "kind": "var",
+   "src": "python3.11 · typing.py:L2758",
+   "code": "Tuple = _TupleType(tuple, -1, inst=False, name='Tuple')",
+   "doc": "Tuple accepts variable number of parameters.",
+   "uses": 1
+  },
+  "typing.TypeVar": {
+   "kind": "class",
+   "src": "python3.11 · typing.py:L995",
+   "sig": "class TypeVar(_Final, _Immutable, _BoundVarianceMixin, _PickleUsingNameMixin, _root=True)\nTypeVar(name, *constraints, bound=None, covariant=False, contravariant=False)",
+   "doc": "Type variable.\n\nUsage::\n\n  T = TypeVar('T')  # Can be anything\n  A = TypeVar('A', str, bytes)  # Must be str or bytes\n\nType variables exist primarily for the benefit of static type\ncheckers.  They serve as the parameters for generic types as well\nas for generic function definitions.  See class Generic for more\ninformation on generic types.  Generic functions work as follows:\n\n  def repeat(x: T, n: int) -> List[T]:\n      '''Return a list containing n references to x.'''\n      return [x]*n\n\n  def longest(x: A, y: A) -> A:\n      '''Return the longest of two strings.'''\n      return x if len(x) >= len(y) else y\n\nThe latter example's signature is essentially the overloading\nof (str, str) -> str and (bytes, bytes) -> bytes.  Also note\nthat if the arguments are instances of some subclass of str,\nthe return type is still plain str.\n\nAt runtime, isinstance(x, T) and issubclass(C, T) will raise TypeError.\n\nType variables defined with covariant=True or contravariant=True\ncan be used to declare covariant or contravariant generic types.\nSee PEP 484 for more details. By default generic types are invariant\nin all type variables.\n\nType variables can be introspected. e.g.: …",
+   "uses": 2
+  },
+  "typing_extensions": {
+   "kind": "module",
+   "src": "typing_extensions 4.16.0 · typing_extensions.py",
+   "uses": 1
+  },
+  "typing_extensions.Self": {
+   "kind": "def",
+   "src": "typing_extensions 4.16.0 · typing_extensions.py:L2433",
+   "sig": "Self(self, params)",
+   "code": "@_SpecialForm\ndef Self(self, params):\n\n    raise TypeError(f\"{self} is not subscriptable\")",
+   "doc": "Used to spell the type of \"self\" in classes.\n\nExample::\n\n  from typing import Self\n\n  class ReturnsSelf:\n      def parse(self, data: bytes) -> Self:\n          ...\n          return self",
+   "uses": 1
+  },
+  "vllm": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/__init__.py",
+   "doc": "vLLM: a high-throughput and memory-efficient inference engine for LLMs",
+   "uses": 30
+  },
+  "vllm.config": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/config/__init__.py",
+   "uses": 7
+  },
+  "vllm.config.CUDAGraphMode": {
+   "kind": "class",
+   "src": "vllm@8244d1c · vllm/config/compilation.py:L53",
+   "sig": "class CUDAGraphMode(enum.Enum)",
+   "doc": "Constants for the cudagraph mode in CompilationConfig.\nMeanwhile, the subset enum `NONE`, `PIECEWISE` and `FULL` are also\ntreated as concrete runtime mode for cudagraph runtime dispatching.",
+   "uses": 2
+  },
+  "vllm.config.CUDAGraphMode.PIECEWISE": {
+   "kind": "attr",
+   "src": "vllm@8244d1c · vllm/config/compilation.py:L60",
+   "code": "PIECEWISE = 1",
+   "uses": 1
+  },
+  "vllm.config.get_current_vllm_config": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/config/vllm.py:L3670",
+   "sig": "get_current_vllm_config() -> VllmConfig",
+   "code": "def get_current_vllm_config() -> VllmConfig:\n    if _current_vllm_config is None:\n        raise AssertionError(\n            \"Current vLLM config is not set. This typically means \"\n            \"get_current_vllm_config() was called outside of a \"\n            \"set_current_vllm_config() context, or a CustomOp was instantiated \"\n            \"at module import time or model forward time when config is not set. \"\n            \"For tests that directly test custom ops/modules, use the \"\n            \"'default_vllm_config' pytest fixture from tests/conftest.py.\"\n        )\n    return _current_vllm_config",
+   "uses": 2
+  },
+  "vllm.config.get_current_vllm_config_or_none": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/config/vllm.py:L3683",
+   "sig": "get_current_vllm_config_or_none() -> VllmConfig | None",
+   "code": "def get_current_vllm_config_or_none() -> VllmConfig | None:\n    return _current_vllm_config",
+   "uses": 2
+  },
+  "vllm.config.load": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/config/load.py",
+   "uses": 1
+  },
+  "vllm.config.load.LoadConfig": {
+   "kind": "class",
+   "src": "vllm@8244d1c · vllm/config/load.py:L27",
+   "sig": "class LoadConfig",
+   "doc": "Configuration for loading the model weights.",
+   "uses": 1
+  },
+  "vllm.config.model": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/config/model.py",
+   "uses": 1
+  },
+  "vllm.config.model.ModelConfig": {
+   "kind": "class",
+   "src": "vllm@8244d1c · vllm/config/model.py:L125",
+   "sig": "class ModelConfig",
+   "doc": "Configuration for the model.",
+   "uses": 1
+  },
+  "vllm.config.parallel": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/config/parallel.py",
+   "uses": 1
+  },
+  "vllm.config.parallel.ParallelConfig": {
+   "kind": "class",
+   "src": "vllm@8244d1c · vllm/config/parallel.py:L120",
+   "sig": "class ParallelConfig",
+   "doc": "Configuration for the distributed execution.",
+   "uses": 1
+  },
+  "vllm.config.utils": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/config/utils.py",
+   "doc": "Utility functions for vLLM config dataclasses.",
+   "uses": 1
+  },
+  "vllm.config.utils.config": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/config/utils.py:L52",
+   "sig": "config(cls=None, *, config=None, **kwargs) -> type[ConfigT] | Callable[[type[ConfigT]…",
+   "doc": "Decorator to create a pydantic dataclass with default config. The default config\nfor the dataclass forbids extra fields.\n\nAll config classes in vLLM should use this decorator.\n\nArgs:\n    cls: The class to decorate\n    config: The pydantic ConfigDict to use. If provided, it will be merged with\n        the default config.\n    **kwargs: Additional arguments to pass to pydantic.dataclass.",
+   "uses": 2
+  },
+  "vllm.config.utils.get_hash_factors": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/config/utils.py:L360",
+   "sig": "get_hash_factors(config, ignored_factors) -> dict[str, object]",
+   "code": "def get_hash_factors(config: ConfigT, ignored_factors: set[str]) -> dict[str, object]:\n    factors: dict[str, object] = {}\n    for dc_field in fields(config):\n        factor = dc_field.name\n        if factor in ignored_factors:\n            continue\n        value = getattr(config, factor, None)\n        try:\n            factors[factor] = normalize_value(value)\n        except TypeError as e:\n            raise TypeError(\n                f\"get_hash_factors: unsupported type for key '{factor}' \"\n                f\"({type(value).__name__})\"\n            ) from e\n    return factors",
+   "doc": "Gets the factors used for hashing a config class.\n- Includes all dataclass fields not in `ignored_factors`.\n- Errors on non-normalizable values.",
+   "uses": 2
+  },
+  "vllm.config.utils.hash_factors": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/config/utils.py:L381",
+   "sig": "hash_factors(items) -> str",
+   "code": "def hash_factors(items: dict[str, object]) -> str:\n    return hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()",
+   "doc": "Return a SHA-256 hex digest of the canonical items structure.",
+   "uses": 2
+  },
+  "vllm.distributed": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/distributed/__init__.py",
+   "uses": 4
+  },
+  "vllm.distributed.get_tensor_model_parallel_rank": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/distributed/parallel_state.py:L2441",
+   "sig": "get_tensor_model_parallel_rank() -> int",
+   "code": "def get_tensor_model_parallel_rank() -> int:\n    return get_tp_group().rank_in_group",
+   "doc": "Return my rank for the tensor model parallel group.",
+   "uses": 2
+  },
+  "vllm.distributed.get_tensor_model_parallel_world_size": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/distributed/parallel_state.py:L2436",
+   "sig": "get_tensor_model_parallel_world_size() -> int",
+   "code": "def get_tensor_model_parallel_world_size() -> int:\n    return get_tp_group().world_size",
+   "doc": "Return world size for the tensor model parallel group.",
+   "uses": 2
+  },
+  "vllm.distributed.parallel_state": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/distributed/parallel_state.py",
+   "doc": "vLLM distributed state.\nIt takes over the control of the distributed environment from PyTorch.\nThe typical workflow is:\n\n- call `init_distributed_environment` to initialize the distributed environment.\n- call `initialize_model_parallel` or `ensure_model_parallel_initialized` to\n initialize the model parallel groups.\n\n- any code dealing with the distributed stuff\n\n- call `destroy_model_parallel` to destroy the model parallel groups.\n- call `destroy_distributed_environment` to destroy the distributed environment.\n\nIf you only need to use the distributed environment without model/pipeline\n parallelism, you can skip the model parallel initialization and destruction\n steps.",
+   "uses": 2
+  },
+  "vllm.distributed.parallel_state.get_tp_group": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/distributed/parallel_state.py:L1630",
+   "sig": "get_tp_group() -> GroupCoordinator",
+   "code": "def get_tp_group() -> GroupCoordinator:\n    assert _TP is not None, \"tensor model parallel group is not initialized\"\n    return _TP",
+   "uses": 2
+  },
+  "vllm.distributed.parallel_state.in_the_same_node_as": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/distributed/parallel_state.py:L2558",
+   "sig": "in_the_same_node_as(pg, source_rank=0) -> list[bool]",
+   "doc": "This is a collective operation that returns if each rank is in the same node\nas the source rank. It tests if processes are attached to the same\nmemory system (shared access to shared memory).",
+   "uses": 2
+  },
+  "vllm.distributed.tensor_model_parallel_all_reduce": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/distributed/communication_op.py:L12",
+   "sig": "tensor_model_parallel_all_reduce(input_) -> torch.Tensor",
+   "code": "def tensor_model_parallel_all_reduce(input_: torch.Tensor) -> torch.Tensor:\n    return get_tp_group().all_reduce(input_)",
+   "doc": "All-reduce the input tensor across model parallel group.",
+   "uses": 2
+  },
+  "vllm.distributed.utils": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/distributed/utils.py",
+   "uses": 1
+  },
+  "vllm.distributed.utils.is_weak_contiguous": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/distributed/utils.py:L85",
+   "sig": "is_weak_contiguous(inp) -> bool",
+   "code": "def is_weak_contiguous(inp: torch.Tensor) -> bool:\n    return inp.is_contiguous() or (\n        inp.storage().nbytes() - inp.storage_offset() * inp.element_size()\n        == inp.numel() * inp.element_size()\n    )",
+   "doc": "Check that *inp* occupies a single contiguous block of memory.\n\nUnlike ``torch.Tensor.is_contiguous()``, this also accepts tensors\nwhose strides are not strictly C-contiguous (e.g. column-major) as\nlong as the underlying storage from the tensor's offset onward is\nexactly ``numel * element_size`` bytes.",
+   "uses": 2
+  },
+  "vllm.envs": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/envs.py",
+   "uses": 10
+  },
+  "vllm.envs.VLLM_PCIE_DMA_FP8": {
+   "kind": "var",
+   "src": "vllm@8244d1c · vllm/envs.py:L291",
+   "code": "VLLM_PCIE_DMA_FP8: str | None = None",
+   "uses": 1
+  },
+  "vllm.envs.VLLM_PCIE_DMA_MIN_BYTES": {
+   "kind": "var",
+   "src": "vllm@8244d1c · vllm/envs.py:L290",
+   "code": "VLLM_PCIE_DMA_MIN_BYTES: str = \"6MB\"",
+   "uses": 1
+  },
+  "vllm.envs.VLLM_PCIE_DMA_MIN_BYTES.strip": {},
+  "vllm.envs.VLLM_PCIE_ONESHOT_ALLREDUCE_MAX_SIZE": {
+   "kind": "var",
+   "src": "vllm@8244d1c · vllm/envs.py:L284",
+   "code": "VLLM_PCIE_ONESHOT_ALLREDUCE_MAX_SIZE: str = \"84KB\"",
+   "uses": 1
+  },
+  "vllm.envs.VLLM_PCIE_ONESHOT_FUSED_ADD_RMS_NORM_MAX_SIZE": {
+   "kind": "var",
+   "src": "vllm@8244d1c · vllm/envs.py:L288",
+   "code": "VLLM_PCIE_ONESHOT_FUSED_ADD_RMS_NORM_MAX_SIZE: str = \"84KB\"",
+   "uses": 1
+  },
+  "vllm.envs.VLLM_PCIE_TWOSHOT_ALLREDUCE_MAX_SIZE": {
+   "kind": "var",
+   "src": "vllm@8244d1c · vllm/envs.py:L289",
+   "code": "VLLM_PCIE_TWOSHOT_ALLREDUCE_MAX_SIZE: str = \"off\"",
+   "uses": 1
+  },
+  "vllm.envs.VLLM_PCIE_TWOSHOT_ALLREDUCE_MAX_SIZE.strip": {},
+  "vllm.envs.VLLM_PLE_CPU_OFFLOAD": {
+   "kind": "var",
+   "src": "vllm@8244d1c · vllm/envs.py:L169",
+   "code": "VLLM_PLE_CPU_OFFLOAD: bool = True",
+   "uses": 1
+  },
+  "vllm.forward_context": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/forward_context.py",
+   "uses": 1
+  },
+  "vllm.forward_context.get_forward_context": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/forward_context.py:L209",
+   "sig": "get_forward_context() -> ForwardContext",
+   "code": "def get_forward_context() -> ForwardContext:\n    assert _forward_context is not None, (\n        \"Forward context is not set. \"\n        \"Please use `set_forward_context` to set the forward context.\"\n    )\n    return _forward_context",
+   "doc": "Get the current forward context.",
+   "uses": 2
+  },
+  "vllm.forward_context.is_forward_context_available": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/forward_context.py:L218",
+   "sig": "is_forward_context_available() -> bool",
+   "code": "def is_forward_context_available() -> bool:\n    return _forward_context is not None",
+   "uses": 2
+  },
+  "vllm.logger": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/logger.py",
+   "doc": "Logging configuration for vLLM.",
+   "uses": 3
+  },
+  "vllm.logger.init_logger": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/logger.py:L220",
+   "sig": "init_logger(name) -> _VllmLogger",
+   "code": "def init_logger(name: str) -> _VllmLogger:\n\n    logger = logging.getLogger(name)\n\n    for method_name, method in _METHODS_TO_PATCH.items():\n        setattr(logger, method_name, MethodType(method, logger))\n\n    return cast(_VllmLogger, logger)",
+   "doc": "The main purpose of this function is to ensure that loggers are\nretrieved in such a way that we can be sure the root vllm logger has\nalready been configured.",
+   "uses": 6
+  },
+  "vllm.model_executor": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/model_executor/__init__.py",
+   "uses": 4
+  },
+  "vllm.model_executor.layers": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/model_executor/layers/__init__.py",
+   "uses": 1
+  },
+  "vllm.model_executor.layers.linear": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/model_executor/layers/linear.py",
+   "uses": 1
+  },
+  "vllm.model_executor.layers.linear.ColumnParallelLinear": {
+   "kind": "class",
+   "src": "vllm@8244d1c · vllm/model_executor/layers/linear.py:L481",
+   "sig": "class ColumnParallelLinear(LinearBase)\nColumnParallelLinear(input_size, output_size, bias=True, gather_output=False, skip_bias_add=False, params_dtype=None, quant_config=None, prefix='', *, return_bias=True, disable_tp=False, tp_rank=None, tp_size=None)",
+   "doc": "Linear layer with column parallelism.\n\nThe linear layer is defined as Y = XA + b. A is parallelized along\nits second dimension as A = [A_1, ..., A_p].\n\nArgs:\n    input_size: first dimension of matrix A.\n    output_size: second dimension of matrix A.\n    bias: If true, add bias.\n    gather_output: If true, call all-gather on output and make Y available\n                   to all GPUs, otherwise, every GPU will have its output\n                   which is Y_i = XA_i\n    skip_bias_add: This was added to enable performance optimizations where\n                   bias can be fused with other element-wise operations. we\n                   skip adding bias but instead return it.\n    params_dtype: Data type for the parameters.\n    quant_config: Quantization configure.\n    prefix: The name of the layer in the state dict, including all parents\n                    (e.g. model.layers.0.qkv_proj)\n    return_bias: If true, return bias together with outputs in forward pass.\n    disable_tp: If true, weights matrix won't be sharded through tp rank.\n    tp_rank: Override the tensor-parallel rank used for sharding. Defaults to\n        the global TP rank. Used to shard at a coarser granularity than one …",
+   "uses": 2
+  },
+  "vllm.model_executor.layers.linear.ReplicatedLinear": {
+   "kind": "class",
+   "src": "vllm@8244d1c · vllm/model_executor/layers/linear.py:L375",
+   "sig": "class ReplicatedLinear(LinearBase)\nReplicatedLinear(input_size, output_size, bias=True, skip_bias_add=False, params_dtype=None, quant_config=None, prefix='', *, return_bias=True, disable_tp=False)",
+   "doc": "Replicated linear layer.\n\nArgs:\n    input_size: input dimension of the linear layer.\n    output_size: output dimension of the linear layer.\n    bias: If true, add bias.\n    skip_bias_add: If true, skip adding bias but instead return it.\n    params_dtype: Data type for the parameters.\n    quant_config: Quantization configure.\n    prefix: The name of the layer in the state dict, including all parents\n                    (e.g. model.layers.0.qkv_proj)\n    return_bias: If true, return bias together with outputs in forward pass.\n    disable_tp: Take no effect for replicated linear layers.",
+   "uses": 2
+  },
+  "vllm.model_executor.model_loader": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/model_executor/model_loader/__init__.py",
+   "uses": 1
+  },
+  "vllm.model_executor.model_loader.weight_utils": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/model_executor/model_loader/weight_utils.py",
+   "doc": "Utilities for downloading and initializing model weights.",
+   "uses": 1
+  },
+  "vllm.model_executor.model_loader.weight_utils._get_available_ram_bytes": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/model_executor/model_loader/weight_utils.py:L798",
+   "sig": "_get_available_ram_bytes() -> int",
+   "doc": "Return available RAM, honoring cgroup limits.",
+   "uses": 2
+  },
+  "vllm.model_executor.utils": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/model_executor/utils.py",
+   "doc": "Utils for model executor.",
+   "uses": 1
+  },
+  "vllm.model_executor.utils.set_weight_attrs": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/model_executor/utils.py:L36",
+   "sig": "set_weight_attrs(weight, weight_attrs)",
+   "doc": "Set attributes on a weight tensor.\n\nThis method is used to set attributes on a weight tensor. This method\nwill not overwrite existing attributes.\n\nArgs:\n    weight: The weight tensor.\n    weight_attrs: A dictionary of attributes to set on the weight tensor.",
+   "uses": 4
+  },
+  "vllm.model_executor.weight_transfer": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/model_executor/weight_transfer.py",
+   "doc": "Scoped transport for checkpoint copies into model parameter views.",
+   "uses": 1
+  },
+  "vllm.model_executor.weight_transfer.copy_weight": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/model_executor/weight_transfer.py:L48",
+   "sig": "copy_weight(destination, source) -> torch.Tensor",
+   "code": "def copy_weight(destination: torch.Tensor, source: torch.Tensor) -> torch.Tensor:\n    writer = _writer.get()\n    if destination.is_meta or writer is None or not writer(destination, source):\n        destination.copy_(source)\n    return destination",
+   "uses": 2
+  },
+  "vllm.model_executor.weight_transfer.get_file_tensor_source": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/model_executor/weight_transfer.py:L26",
+   "sig": "get_file_tensor_source(tensor) -> FileTensorSource | None",
+   "code": "def get_file_tensor_source(tensor: torch.Tensor) -> FileTensorSource | None:\n    return getattr(tensor, \"_vllm_file_tensor_source\", None)",
+   "doc": "Return the backing range carried by an opted-in checkpoint tensor.",
+   "uses": 3
+  },
+  "vllm.platforms": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/platforms/__init__.py",
+   "uses": 1
+  },
+  "vllm.platforms.current_platform": {
+   "kind": "var",
+   "src": "vllm@8244d1c · vllm/platforms/__init__.py:L293",
+   "code": "current_platform: Platform",
+   "uses": 2
+  },
+  "vllm.platforms.current_platform.is_cuda": {},
+  "vllm.triton_utils": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/triton_utils/__init__.py",
+   "uses": 1
+  },
+  "vllm.triton_utils.tl": {
+   "kind": "var",
+   "src": "vllm@8244d1c · vllm/triton_utils/__init__.py:L20",
+   "code": "tl = TritonLanguagePlaceholder()",
+   "uses": 19
+  },
+  "vllm.triton_utils.tl.arange": {},
+  "vllm.triton_utils.tl.int32": {},
+  "vllm.triton_utils.tl.int64": {},
+  "vllm.triton_utils.tl.load": {},
+  "vllm.triton_utils.tl.program_id": {},
+  "vllm.triton_utils.tl.store": {},
+  "vllm.triton_utils.triton": {
+   "kind": "var",
+   "src": "vllm@8244d1c · vllm/triton_utils/__init__.py:L19",
+   "code": "triton = TritonPlaceholder()",
+   "uses": 3
+  },
+  "vllm.triton_utils.triton.cdiv": {},
+  "vllm.triton_utils.triton.jit": {},
+  "vllm.utils": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/utils/__init__.py",
+   "uses": 6
+  },
+  "vllm.utils.b12x": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/utils/b12x.py",
+   "doc": "Accessors and preparation types for the optional ``b12x`` package.\n\nA native kernel family declares its work as a b12x ``Plan`` that the layer\nholds for its lifetime. Preparation fills the plan in place. Custom ops carry\ntensors, primitives, and a layer name; their bodies resolve the layer and run\nthe family's plain-Python path. Nothing here owns memory or graph lifetime.",
+   "uses": 6
+  },
+  "vllm.utils.b12x.B12xPreparationUnit": {
+   "kind": "class",
+   "src": "vllm@8244d1c · vllm/utils/b12x.py:L95",
+   "sig": "class B12xPreparationUnit",
+   "doc": "One layer's preparation requests for one stage.",
+   "uses": 6
+  },
+  "vllm.utils.b12x.B12xWorkload": {
+   "kind": "class",
+   "src": "vllm@8244d1c · vllm/utils/b12x.py:L43",
+   "sig": "class B12xWorkload",
+   "doc": "Serving shapes one preparation pass prepares for.\n\n``stage`` selects the lifecycle point: ``weights`` runs after model load\nand before memory profiling; ``state`` runs after the KV and state pools\nexist. ``eager_only`` marks multimodal-encoder shapes that are executed\neagerly and never captured. ``block_table_widths`` supplies allocated\nkernel-page table widths by layer name for state preparation.",
+   "uses": 2
+  },
+  "vllm.utils.b12x.PreparationResourceUnavailableError": {
+   "kind": "class",
+   "src": "vllm@8244d1c · vllm/utils/b12x.py:L38",
+   "sig": "class PreparationResourceUnavailableError(RuntimeError)",
+   "doc": "A native owner cannot describe or run its prepared work.",
+   "uses": 9
+  },
+  "vllm.utils.b12x.register_b12x_unit_provider": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/utils/b12x.py:L163",
+   "sig": "register_b12x_unit_provider(provider) -> None",
+   "code": "def register_b12x_unit_provider(provider: object) -> None:\n    _B12X_UNIT_PROVIDERS.append(weakref.ref(provider))",
+   "doc": "Register a non-module owner, such as a communicator, for preparation.",
+   "uses": 2
+  },
+  "vllm.utils.b12x.set_b12x_preparation_provider": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/utils/b12x.py:L152",
+   "sig": "set_b12x_preparation_provider(layer, provider) -> None",
+   "code": "def set_b12x_preparation_provider(layer: object, provider: object) -> None:\n    object.__setattr__(layer, \"b12x_preparation_provider\", provider)",
+   "doc": "Attach the preparation provider the driver discovers on ``layer``.\n\nA provider is often the layer itself or another module. Stored through\n``object.__setattr__`` so ``torch.nn.Module`` never registers it as a\nchild, which would make a layer its own submodule and turn every walk\nwith ``remove_duplicate=False`` into infinite recursion.",
+   "uses": 3
+  },
+  "vllm.v1": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/v1/__init__.py",
+   "uses": 1
+  },
+  "vllm.v1.worker": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/v1/worker/__init__.py",
+   "uses": 1
+  },
+  "vllm.v1.worker.workspace": {
+   "kind": "module",
+   "src": "vllm@8244d1c · vllm/v1/worker/workspace.py",
+   "uses": 1
+  },
+  "vllm.v1.worker.workspace.retain_cuda_graph_capture_resource": {
+   "kind": "def",
+   "src": "vllm@8244d1c · vllm/v1/worker/workspace.py:L96",
+   "sig": "retain_cuda_graph_capture_resource(resource) -> bool",
+   "code": "def retain_cuda_graph_capture_resource(resource: Any) -> bool:\n    resources = _cuda_graph_capture_resources.get()\n    if resources is None:\n        return False\n    resources.append(resource)\n    return True",
+   "doc": "Retain an object whose storage is referenced by a CUDA graph.\n\nArgs:\n    resource: Python owner that must remain alive while the graph exists.\n\nReturns:\n    ``True`` when a capture resource collector retained the object.",
+   "uses": 4
+  },
+  "weakref": {
+   "kind": "module",
+   "src": "python3.11 · weakref.py",
+   "doc": "Weak reference support for Python.\n\nThis module is an implementation of PEP 205:\n\nhttps://peps.python.org/pep-0205/",
+   "uses": 3
+  },
+  "weakref.ReferenceType": {},
+  "weakref.ref": {}
+ }
+}

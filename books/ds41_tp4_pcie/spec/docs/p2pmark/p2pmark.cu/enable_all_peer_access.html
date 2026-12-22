@@ -1,0 +1,1 @@
+<p>对每对 (i, j) 先问 <code>cudaDeviceCanAccessPeer</code>，能就开；重复开的错误被忽略。CUDA 每张卡每个进程最多 8 个对端（手册第 05 章），所以 <code>main</code> 把卡数截到 8。</p>

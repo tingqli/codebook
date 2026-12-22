@@ -1,0 +1,390 @@
+{
+ "mod_doc": "kernel 侧的 SDMA 队列：包构造函数、系统域等待，以及多生产者的环形队列协议（预留、写包、按序发布）和 put / putWithSignal 等提交入口。",
+ "func_docs": {
+  "anvil::PublishStores": {
+   "summary": "让本 wave 已发出的存储全部完成：gfx9 上是 s_waitcnt 0，gfx1250 上是 agent 域 release fence。",
+   "helper": "让本 wave 已发出的存储全部完成后再继续：gfx9 用 s_waitcnt 0（vmcnt、expcnt、lgkmcnt 归零），gfx1250 没有这个内建函数，改用 agent 域 release 栅栏（注释说明 gfx1250 的包格式并未移植）。"
+  },
+  "anvil::CreateCopyPacket": {
+   "summary": "填一个 COPY_LINEAR：op、sub_op、count = 字节数 − 1、源与目的地址。",
+   "params": {
+    "dstBuf": "目的缓冲"
+   },
+   "ret": "SDMA_PKT_COPY_LINEAR"
+  },
+  "anvil::CreateCopy2DPacket": {
+   "summary": "填一个 COPY_LARGE_SUB_WINDOW：pitch 与 rect 存减一，x / y / z 为 0（偏移折进基址）；gfx1250 上不定义。",
+   "params": {
+    "dstBuf": "目的缓冲"
+   },
+   "ret": "SDMA_PKT_COPY_LARGE_SUB_WINDOW",
+   "helper": "2D 拷贝包：一个 COPY_LARGE_SUB_WINDOW 拷 height 行、每行 widthBytes 字节，源和目的各有自己的行跨度；pitch 与 rect 存减一，偏移折进基址所以 x / y / z 为 0。子操作 36 只有 SDMA 4.4.x 解码，gfx1250 上整个函数不定义，误用会编译失败。"
+  },
+  "anvil::CreateCopyBroadcastPacket": {
+   "summary": "填一个置 broadcast 位的 COPY_LINEAR：一个源、两个目的。",
+   "params": {
+    "dstBuf1": "第一个目的",
+    "dstBuf2": "第二个目的"
+   },
+   "ret": "SDMA_PKT_COPY_BROADCAST",
+   "helper": "广播拷贝包：COPY_LINEAR 置 broadcast 位，后面一个源地址、两个目的地址——引擎读一次源、写两份，适合同时写本卡与对端。"
+  },
+  "anvil::CreatePollMemPacket": {
+   "summary": "填一个 POLL_REGMEM：让引擎轮询 (*addr & mask) 与 value 比较，直到条件成立。",
+   "params": {
+    "value": "要写入或比较的值",
+    "mask": "比较前与上的掩码",
+    "func": "比较方式：0 恒真、1 <、2 ≤、3 =、4 ≠、5 ≥、6 >",
+    "interval": "两次轮询的间隔",
+    "retryCount": "重试次数；0xFFF 为无限"
+   },
+   "ret": "SDMA_PKT_POLL_REGMEM",
+   "helper": "POLL_REGMEM 包：引擎反复读 (*addr & mask) 与 value 比较（func 选比较方式），间隔 interval，retry_count = 0xFFF 表示一直等；条件成立前整条队列停住。"
+  },
+  "anvil::CreateAtomicIncPacket": {
+   "summary": "填一个 ATOMIC ADD64：*signal += 1。",
+   "params": {
+    "signal": "完成计数（64 位）"
+   },
+   "ret": "SDMA_PKT_ATOMIC"
+  },
+  "anvil::CreateFencePacket": {
+   "summary": "填一个 FENCE：执行到时把 32 位 data 写到 address。",
+   "params": {
+    "address": "FENCE 写入的地址",
+    "data": "FENCE 写入的 32 位值"
+   },
+   "ret": "SDMA_PKT_FENCE",
+   "helper": "FENCE 包：引擎执行到它时把 32 位 data 写到 address。用于一次性的完成标志（sdma_odd_engine 由主机轮询它）。"
+  },
+  "anvil::waitForSignal": {
+   "summary": "系统域自旋直到 *addr 等于期望值；超过 2^34 次 trap。",
+   "params": {
+    "expected": "期望值"
+   },
+   "ret": "bool：总是 true"
+  },
+  "anvil::SdmaQueueDeviceHandle": {
+   "summary": "kernel 侧的队列句柄：环、rptr、wptr、门铃、两个软件指针与私有的 rptr 缓存，加上预留、写包、发布三个方法。"
+  },
+  "anvil::SdmaQueueDeviceHandle::WrapIntoRing": {
+   "summary": "64 位字节下标在环内的位置（mod 256 KiB）。",
+   "params": {
+    "index": "64 位字节下标"
+   },
+   "ret": "uint64_t",
+   "helper": "64 位字节下标在环里的位置：下标 mod 256 KiB。四个指针都只增不减，环内位置只在读写 Q 时才算。"
+  },
+  "anvil::SdmaQueueDeviceHandle::CanWriteUpto": {
+   "summary": "写到 uptoIndex 是否不会追上引擎：先用缓存的 rptr 判断，看似满时才重读真值；留一个空位。",
+   "params": {
+    "uptoIndex": "想写到的下标"
+   },
+   "ret": "bool"
+  },
+  "anvil::SdmaQueueDeviceHandle::ReserveQueueSpace": {
+   "summary": "无锁预留 size_in_bytes 字节：CAS 推进 cachedWptr，放不下整组包时一并预留到环尾的补齐。",
+   "params": {
+    "size_in_bytes": "要预留的字节数（几个包的长度之和）",
+    "offset": "回绕补齐的字节数（Reserve 输出，Place 输入）"
+   },
+   "ret": "uint64_t：起点（补齐之前）"
+  },
+  "anvil::SdmaQueueDeviceHandle::placePacket": {
+   "summary": "先写 offset 字节的 NOP（全 0），再逐 dword 原子写包，推进 pendingWptr。",
+   "params": {
+    "packet": "要写的包",
+    "pendingWptr": "写包游标：输入起点，返回时为终点",
+    "offset": "回绕补齐的字节数（Reserve 输出，Place 输入）"
+   }
+  },
+  "anvil::SdmaQueueDeviceHandle::submitPacket": {
+   "summary": "按预留顺序发布：等 committedWptr 追到 base，再依次写 wptr、门铃、committedWptr，每步之间 s_waitcnt。",
+   "params": {
+    "base": "本次预留的起点",
+    "pendingWptr": "写包游标：输入起点，返回时为终点"
+   }
+  },
+  "anvil::SdmaQueueDeviceHandle::nontemporal_compare_exchange": {
+   "summary": "带 sc0 nt 位的 64 位 flat 原子比较交换（内联汇编）；目前没有调用者。",
+   "params": {
+    "vaddr": "64 位目标地址",
+    "expected": "期望值",
+    "value": "要写入或比较的值"
+   },
+   "ret": "bool：是否交换成功",
+   "helper": "带 sc0 nt（非时序）位的 64 位 flat 原子比较交换的内联汇编版，比较值与新值拼成 128 位寄存器对。目前没有调用者，像是 CAS 预留的另一种实现留下的。"
+  },
+  "anvil::SdmaQueueSingleProducerDeviceHandle": {
+   "summary": "单生产者句柄：与 SdmaQueueDeviceHandle 布局相同的派生类型（目前没有额外行为）。",
+   "helper": "单生产者句柄：从 SdmaQueueDeviceHandle 派生、布局相同（static_assert 保证），目前只是类型上的标记。"
+  },
+  "anvil::put": {
+   "summary": "在一条队列上提交一个 COPY_LINEAR：预留、写包、发布。",
+   "params": {
+    "size": "拷贝字节数"
+   }
+  },
+  "anvil::put2d": {
+   "summary": "提交一个 2D 拷贝（COPY_LARGE_SUB_WINDOW）：height 行、每行 widthBytes 字节。",
+   "helper": "put 的 2D 版：一次预留、写一个 80 B 的 COPY_LARGE_SUB_WINDOW、发布。"
+  },
+  "anvil::putBroadcast": {
+   "summary": "提交一个广播拷贝：读一次源，写两个目的。",
+   "params": {
+    "dst1": "第一个目的",
+    "dst2": "第二个目的",
+    "size": "拷贝字节数"
+   },
+   "helper": "put 的广播版：一次读源、写两个目的。"
+  },
+  "anvil::waitOnMem": {
+   "summary": "提交一个 POLL_REGMEM：让队列等内存条件成立后才执行后面的包。",
+   "params": {
+    "value": "要写入或比较的值",
+    "mask": "比较前与上的掩码",
+    "func": "比较方式：0 恒真、1 <、2 ≤、3 =、4 ≠、5 ≥、6 >"
+   }
+  },
+  "anvil::signal": {
+   "summary": "提交一个 ATOMIC ADD64：引擎执行到它时给计数加 1。",
+   "params": {
+    "signal": "完成计数（64 位）"
+   },
+   "helper": "只提交一个 ATOMIC ADD64：引擎执行到它时给计数加 1，表示这条队列此前的工作都已完成（sdma_bw_kernel 在若干 put 之后调用它）。"
+  },
+  "anvil::putWithSignal": {
+   "summary": "COPY 与 ATOMIC 一次预留、一次发布：拷贝完成后计数加 1。",
+   "params": {
+    "size": "拷贝字节数",
+    "signal": "完成计数（64 位）"
+   }
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 50,
+   "needle": "constexpr uint32_t SDMA_QUEUE_SIZE = 256 * 1024;",
+   "title": "256 KiB 的环",
+   "body": "KFD 的 RB_SIZE = log₂(65536 dword) = 16；约放 9 300 个 COPY。"
+  },
+  {
+   "line": 53,
+   "needle": "constexpr long long MAX_RETRIES = 1LL << 34;",
+   "title": "自旋上限",
+   "body": "约 1.7×10¹⁰ 次（分钟量级），之后 __builtin_trap。"
+  },
+  {
+   "line": 64,
+   "needle": "__builtin_amdgcn_s_waitcnt(0);",
+   "title": "s_waitcnt 0",
+   "body": "vmcnt、expcnt、lgkmcnt 全部归零：本 wave 发出的访存都完成。"
+  },
+  {
+   "line": 76,
+   "needle": "copy_packet.COUNT_UNION.count = (uint32_t)(packetSize - 1);",
+   "title": "没有长度检查",
+   "body": "0 字节会变成 0x3FFFFFFF（1 GiB）；超过 1 GiB 按 2^30 取模。"
+  },
+  {
+   "line": 101,
+   "needle": "packet.src_pitch = srcPitch - 1;",
+   "title": "存减一",
+   "body": "pitch 与 rect 都存“减一”；x / y / z 留 0，偏移折进基址。"
+  },
+  {
+   "line": 118,
+   "needle": "packet.HEADER_UNION.broadcast = 1;",
+   "title": "广播",
+   "body": "读一次源、写两个目的，省一半读带宽。"
+  },
+  {
+   "line": 141,
+   "needle": "packet.HEADER_UNION.mem_poll = 1;",
+   "title": "mem_poll",
+   "body": "轮询内存，而不是寄存器。"
+  },
+  {
+   "line": 158,
+   "needle": "packet.HEADER_UNION.operation = SDMA_ATOMIC_ADD64;",
+   "title": "ADD64",
+   "body": "*signal += src_data（= 1）。"
+  },
+  {
+   "line": 186,
+   "needle": "!= expected) {",
+   "title": "系统域读",
+   "body": "计数由引擎直接写进内存；设备域读可能一直命中二级缓存里的旧值。"
+  },
+  {
+   "line": 198,
+   "needle": "return index % queue_size_in_bytes;",
+   "title": "环内位置",
+   "body": "S 是 2 的幂，取模编译成按位与。"
+  },
+  {
+   "line": 204,
+   "needle": "if ((uptoIndex - cachedHwReadIndex) < queue_size_in_bytes) {",
+   "title": "无符号差",
+   "body": "下标单调，差值就是从 rptr 到想写到的位置之间的字节数。"
+  },
+  {
+   "line": 208,
+   "needle": "cachedHwReadIndex = __hip_atomic_load(rptr,",
+   "title": "读真 rptr",
+   "body": "rptr 在主机内存，这次读要穿过 PCIe，所以只在看似满时做。"
+  },
+  {
+   "line": 221,
+   "needle": "cur_index = __hip_atomic_load(cachedWptr,",
+   "title": "读 W",
+   "body": "W 在未缓存的设备内存，生产者都在本卡，agent 域即可。"
+  },
+  {
+   "line": 226,
+   "needle": "offset = (queue_size_in_bytes - WrapIntoRing(cur_index));",
+   "title": "回绕补齐",
+   "body": "放不下整组包：把到环尾的剩余字节一并预留，填 NOP。"
+  },
+  {
+   "line": 231,
+   "needle": "if (__hip_atomic_compare_exchange_strong(cachedWptr, &cur_index, new_index,",
+   "title": "CAS",
+   "body": "成功即拥有 [cur, new)；失败说明别人抢先，下一轮重读 W。"
+  },
+  {
+   "line": 247,
+   "needle": "static_assert(sizeof(PacketType) / sizeof(uint32_t) <= 64);",
+   "title": "包长上限",
+   "body": "最大的 LARGE_SUB_WINDOW 是 20 dword。"
+  },
+  {
+   "line": 256,
+   "needle": "__hip_atomic_store(queueBuf + base_index_in_dwords + i, 0,",
+   "title": "写 NOP",
+   "body": "全 0 = op 0、count 0 的单 dword NOP；amdgpu 也用 0 填 SDMA 环。"
+  },
+  {
+   "line": 263,
+   "needle": "packetPtr[i], __ATOMIC_RELAXED,",
+   "title": "逐 dword 原子写",
+   "body": "每个 dword 恰好一次 32 位存储；预留保证不跨环尾。"
+  },
+  {
+   "line": 274,
+   "needle": "if (val == base) {",
+   "title": "轮到自己",
+   "body": "C 追到本次预留的起点：前面的包都已发布。"
+  },
+  {
+   "line": 277,
+   "needle": "__builtin_amdgcn_s_sleep(1);",
+   "title": "退避",
+   "body": "睡约 64 个时钟，减轻对 C 的轮询。"
+  },
+  {
+   "line": 286,
+   "needle": "__hip_atomic_store(wptr, pendingWptr,",
+   "title": "wptr 影子",
+   "body": "主机内存里的 wptr 与门铃同值。"
+  },
+  {
+   "line": 292,
+   "needle": "__hip_atomic_store(doorbell, pendingWptr,",
+   "title": "敲门铃",
+   "body": "写的是字节下标（64 位）；system 域写 MMIO。"
+  },
+  {
+   "line": 297,
+   "needle": "__hip_atomic_store(committedWptr, pendingWptr,",
+   "title": "放行",
+   "body": "下一个生产者看到 C = 它的 b，开始发布。"
+  },
+  {
+   "line": 309,
+   "needle": "flat_atomic_cmpswap_x2",
+   "title": "nt CAS",
+   "body": "sc0 nt 的 64 位 CAS 内联汇编；目前没有调用者。"
+  },
+  {
+   "line": 328,
+   "needle": "uint64_t cachedHwReadIndex;",
+   "title": "私有缓存",
+   "body": "句柄按值拷进寄存器后，每份各自缓存 rptr。"
+  },
+  {
+   "line": 333,
+   "needle": "static_assert(sizeof(SdmaQueueSingleProducerDeviceHandle)",
+   "title": "同布局",
+   "body": "单生产者句柄目前只是类型标记。"
+  },
+  {
+   "line": 381,
+   "needle": "uint64_t offset;",
+   "title": "未初始化",
+   "body": "ReserveQueueSpace 一进来就给它赋值，无妨。"
+  },
+  {
+   "line": 393,
+   "needle": "handle.ReserveQueueSpace(sizeof(SDMA_PKT_COPY_LINEAR) + sizeof(SDMA_PKT_ATOMIC), offset);",
+   "title": "一次预留两包",
+   "body": "60 B 一起预留：补齐只会出现在两包之前，二者连续。"
+  },
+  {
+   "line": 398,
+   "needle": "handle.placePacket(signal_packet, pendingWptr, 0);",
+   "title": "补齐为 0",
+   "body": "ATOMIC 紧跟在 COPY 后面。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    57,
+    66
+   ],
+   "title": "PublishStores 的两种实现",
+   "html": "<p>gfx9 上 <code>s_waitcnt 0</code> 等本 wave 的全部访存完成；gfx12 去掉了这个内建函数，改用 agent 域 release 栅栏，只为让头文件在 gfx1250 上能编译（那里的包格式并未移植）。</p>"
+  },
+  {
+   "lines": [
+    131,
+    152
+   ],
+   "title": "POLL_REGMEM 的默认参数",
+   "html": "<p>默认 func = 3（相等）、掩码全 1、间隔 10、重试 0xFFF（无限）：条件不成立，队列就一直停在这个包上。</p>"
+  },
+  {
+   "lines": [
+    216,
+    240
+   ],
+   "title": "CAS 预留循环",
+   "html": "<p>读 W，算回绕补齐，按缓存的 rptr 判断写不写得下，再 CAS；失败就重读 W 再来。成功时 [cur, new) 唯一归本线程，返回 cur 与补齐字节数。</p>"
+  },
+  {
+   "lines": [
+    249,
+    266
+   ],
+   "title": "先补 NOP，再写包",
+   "html": "<p>补齐的 dword 写 0（单 dword NOP），游标前进到环首；包按 dword 原子写入，游标前进包长。返回时 pendingWptr 就是发布的终点。</p>"
+  },
+  {
+   "lines": [
+    270,
+    301
+   ],
+   "title": "等前驱，再三步发布",
+   "html": "<p>自旋到 C 等于自己的起点；然后 wptr、门铃、C 依次写成终点，每次写之前都 <code>s_waitcnt 0</code>，保证引擎看到门铃时包已落地、下一个生产者看到 C 时门铃已敲。</p>"
+  },
+  {
+   "lines": [
+    318,
+    328
+   ],
+   "title": "句柄的字段：共享指针与私有缓存",
+   "html": "<p>前六个是指针，指向所有拷贝共享的对象（环、rptr、wptr、门铃、W、C）；cachedHwReadIndex 是值，每份寄存器拷贝各自缓存 rptr。</p>"
+  }
+ ]
+}

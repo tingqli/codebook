@@ -1,0 +1,10 @@
+<pre class="algo" title="\Call{Drain}{$\v{h}$}：等引擎执行完已发布的包">\State $\v{tau} \gets \v{C} \wedge \neg\v{RB}$ \Comment{去掉所有权位}
+\State $\v{rs} \gets \v{rq}$；$\v{t0} \gets \Call{Steady}{}$
+\While{$\v{rs} &lt; \v{tau}$}
+\State s_sleep 1；$r \gets \v{rq}$；$t \gets \Call{Steady}{}$
+\If{$r \ne \v{rs}$}
+\State $\v{rs} \gets r$；$\v{t0} \gets t$ \Comment{还在前进}
+\ElsIf{$t - \v{t0} &gt; \v{Kt}$}
+\State \Call{Kick}{$\v{h}$}；$\v{t0} \gets t$ \Comment{1 ms 不动：门铃可能丢了}
+\EndIf
+\EndWhile</pre><p>完成的判据是 rptr ≥ 进入时的 C：只看引擎吃到了哪里，和信号无关，所以不管 put 的信号打到哪里（或者不带信号）都能用。目标去掉 RINGING 位：commit 可能正持有门铃，带着这一位的目标接近 2^63，rptr 永远追不上。</p><p>没 commit 的 aggregate 包在 C 之后，drain 看不见它们就返回了；只有 MORI_CCO_SDMA_DEBUG 下会检查 W &gt; τ 并 trap。</p><p>和 anvil 相比，等待不再依赖信号的期望值，也就没有“调用方算错 expected 就永远等”的问题。</p>

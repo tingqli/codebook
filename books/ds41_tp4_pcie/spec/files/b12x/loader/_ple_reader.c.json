@@ -1,0 +1,425 @@
+{
+ "mod_doc": "C 写的 CPython 扩展：io_uring 读者（注册缓冲与文件、READ_FIXED 波次提交、完成后散射），供 disk 模式按行读 checkpoint。",
+ "func_docs": {
+  "ple_reader": {
+   "summary": "一个 io_uring 行读取器的全部状态：计划 plan（源文件、fragment/job 数组、错误消息、计数器）、poisoned 标志、API 互斥锁、slots_count 个 64 KiB 槽缓冲（每槽对应一个在途读）、本次运行的目标 weights/scales 指针，以及 io_uring 实例、固定文件表与固定缓冲 iovec、空闲槽列表。由 py_ple_reader 创建并封进 PyCapsule，capsule 析构时整体释放。",
+   "ret": "—",
+   "helper": true
+  },
+  "ple_error": {
+   "summary": "把「操作名: strerror」写进 plan.failure，只保留第一条错误（锁存首因），后续错误不覆盖。",
+   "params": {
+    "operation": "出错的操作名",
+    "error": "正的 errno"
+   },
+   "ret": "void",
+   "helper": true
+  },
+  "ple_scatter": {
+   "summary": "处理一个完成的读：累计 read_calls 和 read_bytes；结果为负记为 io_uring 错误，字节数不等于 expected 记为短读（源文件被改或截断）；成功时把该 job 覆盖的每个 fragment 从槽缓冲 memcpy 到 weights 或 scales 暂存的目标偏移。一个 4 KiB 块里的多个请求行在这里一次读、多次拷。",
+   "params": {
+    "index": "完成的 job 序号",
+    "buffer": "该 job 所在槽的缓冲，从 job->offset 开始的块对齐数据",
+    "result": "CQE 的 res：读到的字节数或 -errno"
+   },
+   "ret": "bool：是否成功；调用者不看返回值，靠 failure 消息判断",
+   "helper": true
+  },
+  "ple_release": {
+   "summary": "释放读取器的一切：退出 io_uring（内核随之撤销固定缓冲和固定文件）、关闭全部源 fd、释放槽缓冲与计划数组、销毁互斥锁。也用作 py_ple_reader 中途失败时的清理，接受 NULL。",
+   "params": {
+    "reader": "要释放的读取器，可为 NULL"
+   },
+   "ret": "void",
+   "helper": true
+  },
+  "ple_delete": {
+   "summary": "PyCapsule 析构函数：取出读取器，释放 GIL 后调用 ple_release（退出 ring、close 可能阻塞）。",
+   "params": {
+    "capsule": "名为 b12x.ple_reader 的 capsule"
+   },
+   "ret": "void",
+   "helper": true
+  },
+  "py_ple_reader": {
+   "summary": "CPython 入口 ple_reader(shard_rows, padded_rows, tp_start, tp_end, weight_bytes, scale_bytes, max_lookups, depth)：校验几何与容量（depth 在 1..32768，各乘积不溢出），按每行最坏 fragment 数一次分配 fragment/job 数组，posix_memalign 出 depth × 64 KiB、4 KiB 对齐的槽缓冲，io_uring_queue_init(depth) 后把每个槽登记为固定缓冲。所有元数据只在这里分配，之后每批复用。编译时没有 liburing 则直接报错。",
+   "params": {
+    "self": "模块对象（未用）",
+    "args": "参数元组（LLLLLLLi）：shard_rows、padded_rows、tp_start、tp_end、weight_bytes、scale_bytes、max_lookups、depth"
+   },
+   "ret": "PyObject *：capsule（b12x.ple_reader）；失败返回 NULL 并设置异常"
+  },
+  "ple_register_files": {
+   "summary": "ple_add_source 每加入一个新文件后的回调：用 plan.files 的 fd 重建数组，先注销旧的固定文件表，再整表重新注册，让 SQE 能以 IOSQE_FIXED_FILE 按文件序号引用文件，省去每次读的 fd 查找。任何失败都把读取器标为 poisoned。",
+   "params": {
+    "plan": "计划（未用，读取器从 owner 取）",
+    "owner": "实际为 ple_reader_t *"
+   },
+   "ret": "int：0 或负 errno",
+   "helper": true
+  },
+  "py_ple_reader_add": {
+   "summary": "CPython 入口 ple_reader_add(capsule, shard, path, offset, scale)：释放 GIL、持 API 锁调用 ple_add_source（O_DIRECT 打开、校验大小、按 dev/inode 复用、登记固定文件），把 EINVAL / EOVERFLOW / 其他错误分别映射为 ValueError / OverflowError / RuntimeError。",
+   "params": {
+    "self": "模块对象（未用）",
+    "args": "参数元组（OLsLp）：capsule、分片号、路径、平面偏移、是否 scale 平面"
+   },
+   "ret": "PyObject *：None；失败返回 NULL 并设置异常",
+   "helper": true
+  },
+  "ple_submit_wave": {
+   "summary": "取前 free_count 个空闲槽，为接下来的 job 逐个准备 READ_FIXED SQE（固定文件号、槽缓冲、块对齐偏移与长度、buf_index 和 user_data 都是槽号），整波准备好后才 io_uring_submit；部分接收只重试剩余，EINTR 重试。取不到 SQE 或提交失败则记错并标为 poisoned。",
+   "params": {
+    "free_count": "本波可用的槽数（free_slots 前若干项）",
+    "next": "下一个待发 job 序号，就地推进",
+    "outstanding": "在途请求数，就地增加内核已接收的数目"
+   },
+   "ret": "void",
+   "helper": true
+  },
+  "ple_uring_run": {
+   "summary": "一批 job 的 I/O 主循环：先用全部槽发第一波；之后循环 io_uring_wait_cqe 等至少一个完成，收割所有已就绪 CQE（逐个 ple_scatter、回收槽），一次推进 CQ，再用回收的槽补发下一波。出错后不再补发，但把已提交的请求全部收完；若读取器已中毒，最后退出 ring。在途深度上限就是槽数。",
+   "params": {
+    "reader": "已完成规划的读取器"
+   },
+   "ret": "void"
+  },
+  "ple_overlap": {
+   "summary": "判断两个 Py_buffer 的前 a_bytes 与 b_bytes 字节是否重叠（任一长度为 0 视为不重叠），用来拒绝 ID 与 weight/scale 目标互相覆盖的调用。",
+   "params": {
+    "a": "第一个缓冲",
+    "a_bytes": "第一个缓冲参与比较的字节数",
+    "b": "第二个缓冲",
+    "b_bytes": "第二个缓冲参与比较的字节数"
+   },
+   "ret": "bool：重叠为 true",
+   "helper": true
+  },
+  "py_ple_reader_run": {
+   "summary": "CPython 入口 ple_reader_run(capsule, ids, weights, scales, count)：校验 count 不超 max_lookups、缓冲连续且够大、三者互不重叠；然后释放 GIL、持 API 锁：清零计数器，已中毒则报不可用，否则 ple_plan 生成 job（计入 planning_seconds），再 ple_uring_run 同步完成全部读与散射，记录 execution_seconds。返回时暂存已填好。释放 GIL 让多张表的读可在线程池中并行。",
+   "params": {
+    "self": "模块对象（未用）",
+    "args": "参数元组（OOOOL）：capsule、ids（本机序 int64 字节）、weights、scales（无 scale 平面时为 None）、count"
+   },
+   "ret": "PyObject *：None；失败返回 NULL 并设置异常"
+  },
+  "py_ple_reader_stats": {
+   "summary": "CPython 入口 ple_reader_stats(capsule)（METH_O）：持锁读出上一次运行的计数器与耗时，并计算持久分配：staging_bytes = 槽数 × 64 KiB，metadata_bytes = 结构体、fragment/job 数组、源表、文件表、iovec 与 io_uring 环。",
+   "params": {
+    "self": "模块对象（未用）",
+    "capsule": "读取器 capsule"
+   },
+   "ret": "PyObject *：dict（lookups、requested_bytes、read_bytes、read_calls、unique_blocks、coalesced_reads、submit_calls、staging_bytes、metadata_bytes、execution_seconds、planning_seconds）",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 4,
+   "needle": "#ifdef B12X_HAVE_LIBURING",
+   "title": "liburing 可选",
+   "body": "编译时没有 liburing 则 io_uring 部分不编译，ple_reader 调用直接报错；其他加载路径不受影响。"
+  },
+  {
+   "line": 37,
+   "needle": "if (!reader->plan.failure.message[0])",
+   "title": "首错锁存",
+   "body": "只记第一条错误，后来的错误不覆盖首因。"
+  },
+  {
+   "line": 50,
+   "needle": "if ((unsigned)result != job->expected)",
+   "title": "短读即失败",
+   "body": "读回字节数必须等于计划值（文件尾按实际剩余计），否则说明源文件被改或截断。"
+  },
+  {
+   "line": 59,
+   "needle": "memcpy((fragment->scale ? reader->scales : reader->weights)",
+   "title": "散射",
+   "body": "把块内每个请求片段拷到暂存的目标行；同块多行或重复 ID 一次读、多次拷。目标是写合并内存，CPU 写成批送出。"
+  },
+  {
+   "line": 105,
+   "needle": "depth <= 0 || depth > 32768",
+   "title": "深度上限",
+   "body": "queue_depth 须在 1..32768；它同时决定 SQ 大小、槽数和槽缓冲总量 depth × 64 KiB。"
+  },
+  {
+   "line": 133,
+   "needle": "posix_memalign((void **)&reader->buffers, PLE_BLOCK,",
+   "title": "O_DIRECT 对齐",
+   "body": "槽缓冲按 4 KiB 对齐、每槽 64 KiB；O_DIRECT 要求缓冲地址、文件偏移和长度都按块对齐。"
+  },
+  {
+   "line": 142,
+   "needle": "io_uring_queue_init(reader->slots_count, &reader->ring, 0)",
+   "title": "中断模式",
+   "body": "flags 为 0：没有 SQPOLL 和 IOPOLL，提交靠 io_uring_enter 系统调用，完成靠中断。"
+  },
+  {
+   "line": 157,
+   "needle": "io_uring_register_buffers(&reader->ring, reader->iovecs, reader->slots_count)",
+   "title": "固定缓冲",
+   "body": "预先钉住并登记所有槽，READ_FIXED 省去每次 I/O 钉住用户页；占用 memlock 配额。"
+  },
+  {
+   "line": 179,
+   "needle": "io_uring_unregister_files(&reader->ring)",
+   "title": "整表重登记",
+   "body": "每加一个新文件就注销再整表登记；失败则读取器中毒。"
+  },
+  {
+   "line": 238,
+   "needle": "io_uring_prep_read_fixed(sqe, (int)job->file,",
+   "title": "READ_FIXED",
+   "body": "文件号是固定文件表下标，缓冲是该槽，偏移和长度都 4 KiB 对齐，buf_index 为槽号。"
+  },
+  {
+   "line": 242,
+   "needle": "io_uring_sqe_set_data64(sqe, slot);",
+   "title": "user_data=槽号",
+   "body": "完成时凭槽号找回缓冲和 job。"
+  },
+  {
+   "line": 247,
+   "needle": "int result = io_uring_submit(&reader->ring);",
+   "title": "一波一提交",
+   "body": "整波 SQE 准备好才进内核；返回值是内核接收的条数，部分接收只重试剩余。"
+  },
+  {
+   "line": 267,
+   "needle": "int result = io_uring_wait_cqe(&reader->ring, &cqe);",
+   "title": "等至少一个",
+   "body": "阻塞到至少一个读完成，随后一次收割所有已就绪的 CQE。"
+  },
+  {
+   "line": 284,
+   "needle": "io_uring_cq_advance(&reader->ring, free_count);",
+   "title": "批量推进 CQ",
+   "body": "收割完一轮再一次性归还 CQ 槽位。"
+  },
+  {
+   "line": 287,
+   "needle": "if (!reader->plan.failure.message[0] && next < reader->plan.job_count)",
+   "title": "出错不补发",
+   "body": "有错误就不再提交新读，但已在途的仍全部收完，内核不会再写已回收的槽。"
+  },
+  {
+   "line": 290,
+   "needle": "if (reader->poisoned) {",
+   "title": "退出 ring",
+   "body": "中毒的读取器拆掉 ring；之后每次 run 都报不可用。"
+  },
+  {
+   "line": 331,
+   "needle": "\"PLE IDs and destination byte ranges must not overlap\"",
+   "title": "拒绝重叠",
+   "body": "ID、weight、scale 三段字节区间两两不得重叠，否则散射会写坏输入。"
+  },
+  {
+   "line": 338,
+   "needle": "clock_gettime(CLOCK_MONOTONIC, &start);",
+   "title": "无 GIL 区",
+   "body": "此段不持 GIL、只持 api_mutex；多张表的读可在不同线程并行。"
+  },
+  {
+   "line": 345,
+   "needle": "\"PLE io_uring reader is unusable",
+   "title": "中毒不可恢复",
+   "body": "提交、等待或文件登记失败后只能新建读取器；短读和 I/O 错误不中毒。"
+  },
+  {
+   "line": 393,
+   "needle": "staging = (uint64_t)reader->slots_count * PLE_READ_MAX;",
+   "title": "槽缓冲大小",
+   "body": "Engram 的 queue_depth 128 对应 8 MiB 主机内存（每张表每个 rank 一份）。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    109,
+    140
+   ],
+   "title": "按最坏情况预分配",
+   "html": "<p>每个查找行在每个平面最多切出 <code>row_bytes/4096 + 2</code> 个片段（Engram：weight 256 B、scale 8 B 各 2 个，共 4 个）；<code>capacity</code> = <code>max_lookups × per_row</code>，fragment 与 job 数组都按它一次分配。槽缓冲是一整块 <code>depth × 64 KiB</code>、4 KiB 对齐的内存，切成 <code>slots_count</code> 份。此后每批只复用，不再分配。</p>"
+  },
+  {
+   "lines": [
+    142,
+    161
+   ],
+   "title": "io_uring 初始化",
+   "html": "<p>SQ 深度等于槽数，在途读数永远不超过可用槽。每个槽登记为一个 64 KiB 固定缓冲（iovec 下标就是槽号），之后 SQE 用 <code>io_uring_prep_read_fixed</code> 按下标引用。两条失败消息就是部署要点：容器/内核策略须允许 io_uring；memlock 上限须容纳 <code>depth × 64 KiB</code>。</p>"
+  },
+  {
+   "lines": [
+    226,
+    255
+   ],
+   "title": "准备一波、提交一波",
+   "html": "<p>取 <code>free_slots</code> 前 <code>count</code> 个槽，每槽绑定下一个 job，填一个 READ_FIXED SQE（<code>IOSQE_FIXED_FILE</code>，user_data 为槽号）。全部填好后再循环 <code>io_uring_submit</code>：返回值是内核接收的 SQE 数，只把这么多计入 <code>outstanding</code>，其余继续提交。拿不到 SQE 或提交出错就记错、中毒、停止提交。</p>"
+  },
+  {
+   "lines": [
+    263,
+    288
+   ],
+   "title": "完成循环",
+   "html": "<p>第一波占满全部槽。之后每轮：<code>io_uring_wait_cqe</code> 阻塞到至少一个完成；<code>io_uring_for_each_cqe</code> 收割所有就绪的 CQE，逐个 <code>ple_scatter</code> 并回收槽；<code>io_uring_cq_advance</code> 一次推进；无错误且还有 job 时用回收的槽补发一波。于是在途深度保持在接近槽数，NVMe 看到的是队列深度约为 <code>slots_count</code> 的 4 KiB（合并后最多 64 KiB）随机读。</p>"
+  },
+  {
+   "lines": [
+    311,
+    331
+   ],
+   "title": "缓冲校验",
+   "html": "<p>ID 缓冲按只读连续取得，weight/scale 按可写连续取得；没有 scale 平面时 <code>scales</code> 必须是 None。长度至少覆盖 <code>count</code> 行，三段字节区间两两不重叠，否则散射会写坏 ID 或另一平面。</p>"
+  },
+  {
+   "lines": [
+    336,
+    363
+   ],
+   "title": "释放 GIL 的一次运行",
+   "html": "<p>不持 GIL、只持 <code>api_mutex</code>：清零上次计数器；已中毒则直接写「不可用」；否则 <code>ple_plan</code> 把 ID 变成 job（纯 CPU，计入 <code>planning_seconds</code>），记下目标 <code>weights</code>/<code>scales</code>，<code>ple_uring_run</code> 同步完成全部读与散射。<code>execution_seconds</code> 包含规划时间。错误消息拷出后，回到持 GIL 状态才转成 Python 异常。</p>"
+  }
+ ],
+ "vars": {
+  "PLE_CAPSULE": [
+   "宏（字符串）",
+   "—",
+   "PyCapsule 名 b12x.ple_reader，防止把别的 capsule 当读取器"
+  ],
+  "plan": [
+   "ple_plan_t",
+   "—",
+   "共享计划状态：源/文件表、fragment 与 job 数组、错误消息、计数器"
+  ],
+  "poisoned": [
+   "bool",
+   "—",
+   "提交、等待或文件登记失败后置位；此后读取器不可用，须新建"
+  ],
+  "api_mutex": [
+   "pthread_mutex_t",
+   "—",
+   "串行化 add/run/stats（调用时已释放 GIL）"
+  ],
+  "slots_count": [
+   "unsigned",
+   "个",
+   "槽数 = queue_depth = SQ 深度 = 最大在途读数"
+  ],
+  "slots": [
+   "ple_slot_t *",
+   "[slots_count]",
+   "每个槽：64 KiB 缓冲地址和当前承载的 job 序号"
+  ],
+  "buffers": [
+   "char *",
+   "slots_count × 64 KiB",
+   "4 KiB 对齐的槽缓冲区：O_DIRECT 的落点，也是登记的固定缓冲"
+  ],
+  "weights": [
+   "char *",
+   "count × weight_bytes B",
+   "本次运行的 weight 暂存目标（Python 传入的映射主机内存）"
+  ],
+  "scales": [
+   "char *",
+   "count × scale_bytes B",
+   "本次运行的 scale 暂存目标"
+  ],
+  "ring": [
+   "struct io_uring",
+   "—",
+   "io_uring 实例（SQ/CQ 环）"
+  ],
+  "ring_ready": [
+   "bool",
+   "—",
+   "ring 已初始化且尚未退出"
+  ],
+  "files_registered": [
+   "bool",
+   "—",
+   "固定文件表已登记"
+  ],
+  "registered_fds": [
+   "int *",
+   "[file_count]",
+   "登记给 io_uring 的 fd 数组，下标即 SQE 中的文件号"
+  ],
+  "iovecs": [
+   "struct iovec *",
+   "[slots_count]",
+   "登记为固定缓冲的槽描述，每个 64 KiB"
+  ],
+  "free_slots": [
+   "unsigned *",
+   "[slots_count]",
+   "本轮回收的空闲槽号，前 free_count 项有效"
+  ],
+  "per_row": [
+   "size_t",
+   "个",
+   "每个查找行最多产生的 fragment 数：各平面 row_bytes/4096 + 2 之和"
+  ],
+  "depth": [
+   "int",
+   "个",
+   "Python 传入的 queue_depth，限制在 1..32768"
+  ],
+  "outstanding": [
+   "unsigned",
+   "个",
+   "已被内核接收、尚未完成的读请求数"
+  ],
+  "next": [
+   "size_t",
+   "序号",
+   "下一个待提交的 job"
+  ],
+  "free_count": [
+   "unsigned",
+   "个",
+   "本轮收割后可补发的槽数"
+  ],
+  "pending": [
+   "unsigned",
+   "个",
+   "本波已准备、尚未被 io_uring_submit 接收的 SQE 数"
+  ],
+  "status": [
+   "int",
+   "B 或 -errno",
+   "CQE 结果：读到的字节数或负错误码"
+  ],
+  "failure": [
+   "failure_t",
+   "512 B 消息",
+   "锁内拷出的错误消息，回到 GIL 后据此抛异常"
+  ],
+  "id_bytes": [
+   "size_t",
+   "B",
+   "count × 8，ID 缓冲至少要这么长"
+  ],
+  "planned": [
+   "bool",
+   "—",
+   "ple_plan 是否成功（缺源时为 false）"
+  ],
+  "staging": [
+   "uint64_t",
+   "B",
+   "槽缓冲总字节 = slots_count × 64 KiB"
+  ],
+  "metadata": [
+   "uint64_t",
+   "B",
+   "持久元数据字节：结构体、fragment/job 数组、源/文件表、iovec、io_uring 环"
+  ]
+ }
+}

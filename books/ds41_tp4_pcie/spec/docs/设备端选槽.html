@@ -1,0 +1,1 @@
+<p>CUDA graph 把指针表地址冻结在图里，主机没法每次重放时告诉 kernel“这次用槽 1”。B12X 的做法：kernel 开头读本端信号区里的 epoch，<code>slot = (epoch + bias) % 2</code>，用槽 1 时把指针表地址加 16 个条目（两表在 rank_data 里相邻）；所有 CTA 用完 epoch 以后，每个 CTA 的线程 0 原子地给“到达计数”加一，最后到的那个把计数清零、<code>fence.sc.gpu</code>、epoch + 1。非最后的 CTA 不自旋，所以不怕 grid 大于同时驻留数。同一条流上的下一个 kernel 必然看到推进后的 epoch。</p>

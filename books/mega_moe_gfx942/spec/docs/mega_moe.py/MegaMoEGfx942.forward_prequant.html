@@ -1,0 +1,2 @@
+<p>与 <code>forward</code> 相同，但 x 已是 <code>float8_e4m3fnuz</code>：scales 为 per 1×128 的 <code>[T, H/128]</code>，或构造时 <code>x_quant="per_token"</code> 的 <code>[T, 1]</code>。
+只走 main / hybrid（small_M 自己在 Producer 里量化）；跳过 quant 内核里的量化，只清零 out。</p>

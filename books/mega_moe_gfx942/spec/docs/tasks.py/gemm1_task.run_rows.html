@@ -1,0 +1,2 @@
+<p>R 行变体的 GEMM1（由 <code>_dispatch_rows</code> 按有效行数选中）：<code>_x_scales</code> 给出 scale 的 pre / post / hook → <code>pre_a</code> = <code>wait()</code> +
+scale 的 load（此时 W 预取已在途）→ K-loop → <code>after_k()</code>（预取下一张票）→ <code>epilogue</code> → <code>vmcnt(0)</code>（a2 写穿完成）→ barrier → wave 0 <code>done()</code>。</p>

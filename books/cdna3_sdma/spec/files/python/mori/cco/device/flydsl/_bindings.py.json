@@ -1,0 +1,50 @@
+{
+ "mod_doc": "FlyDSL 的 FFI 原型：把 ops.py 的 ABI 表全部包成惰性 extern，并按 family / tag 建成 PUT、SDMA_PUT_PTR 等字典。",
+ "func_docs": {
+  "_make": {
+   "summary": "按 ABI 表的一项生成惰性 extern（_ffi）。",
+   "params": {
+    "meta": "ABI 表的一项（symbol、args、ret、pure）"
+   },
+   "ret": "_LazyExtern",
+   "helper": true
+  },
+  "_binding": {
+   "summary": "按 Python 名取 ALL 里的 binding。",
+   "ret": "_LazyExtern",
+   "helper": true
+  },
+  "_by_tag": {
+   "summary": "取一个 family 的全部 binding，按 tag 建字典（如 SDMA_PUT_PTR['thread']）。",
+   "params": {
+    "family": "family 名（如 sdma_put_ptr）"
+   },
+   "ret": "dict[str, _LazyExtern]",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 69,
+   "needle": "ALL = {name: _make(meta)",
+   "title": "全部惰性",
+   "body": "import 时只建对象，不碰 bitcode；第一次在追踪中调用才链接。"
+  },
+  {
+   "line": 99,
+   "needle": "SDMA_XFER = {",
+   "title": "没人用",
+   "body": "窗口版 put / get 的符号表；FlyDSL 的 put 先算地址再走 SDMA_PUT_PTR。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    97,
+    139
+   ],
+   "title": "SDMA 的 extern 表",
+   "html": "<p>每张表是 CCO_DEVICE_FUNCTIONS 的一个视图，键是 tag。FlyDSL 的句柄只用到其中一部分：SDMA_PUT_PTR / GET_PTR（put、get 及其指针版）、SDMA_XFER2D、SDMA_PUT2D_PTR / GET2D_PTR、QUIET、COMMIT、POST_WAIT_*、PUT_BROADCAST 与几个无轴符号。SDMA_XFER（窗口版 put / get）在 python/ 里没有调用者。</p>"
+  }
+ ]
+}

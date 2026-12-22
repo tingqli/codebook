@@ -1,0 +1,498 @@
+{
+ "mod_doc": "按 world size 分派的 PCIe AllReduce 管理器：TP2/3/4/6/8 用全对端 one-shot 池，更大的 world 用分层岛；计划、运行、捕获、关闭都委托给选中的运行时。",
+ "func_docs": {
+  "_algorithm_override": {
+   "summary": "读 B12X_PCIE_ALLREDUCE_ALGORITHM（默认 auto），只接受 auto、hierarchical、island_rs，其他值报错。它只影响岛式（TP9 以上）拓扑的实现选择，TP4 不受影响。",
+   "ret": "str：auto / hierarchical / island_rs",
+   "helper": true
+  },
+  "recommended_max_bytes": {
+   "summary": "按拓扑推荐默认分派容量：岛式 world 且显式选 island_rs 时至少 160 KiB；TP2 且启用普通推送时至少 512 KiB（64 行 × 4096 × BF16）；TP9/TP10（不完整的岛）压到 32 KiB 以内；其他情况（含 TP4）原样返回 default。",
+   "params": {
+    "default": "调用方默认容量，字节；缺省为 DEFAULT_MAX_SIZE（8 MiB）"
+   },
+   "ret": "int：推荐容量，字节",
+   "helper": true
+  },
+  "_algorithm_for_world_size": {
+   "summary": "world size → 实现：DIRECT_WORLD_SIZES（one-shot 尺寸中 ≤8 的 2、3、4、6、8）为 oneshot，HIERARCHICAL_WORLD_SIZES 为 hierarchical，其余抛 ValueError——宁可失败，也不让一个上下文超过 CUDA 的 peer 连接上限。",
+   "ret": "str：\"oneshot\" 或 \"hierarchical\""
+  },
+  "PCIeAllReduce": {
+   "summary": "b12x 对外的 AllReduce：按 world size 选实现并包装。TP8 及以下用全对端 one-shot 池（每个 rank 映射所有对端，TP4 即此路）；TP9/10/12/16 用最多四卡一岛的层级式实现，可选附带岛内等分 reduce-scatter（island_rs）并按消息大小路由。持有 _runtime 与可选 _island_rs，直到 close()；未定义的属性委托给 _runtime。",
+   "params": {
+    "runtime": [
+     "Any",
+     "主运行时：PCIeOneshotAllReducePool 或 PCIeHierarchicalAllReduce"
+    ],
+    "algorithm": [
+     "str",
+     "\"oneshot\" 或 \"hierarchical\""
+    ],
+    "island_rs": [
+     "Any",
+     "可选的 PCIeIslandRSAllReduce，默认 None"
+    ],
+    "algorithm_override": [
+     "Optional[str]",
+     "auto / hierarchical / island_rs；None 时读环境变量"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "PCIeAllReduce.__init__": {
+   "summary": "保存主运行时、算法名与可选 island_rs，解析并校验 algorithm_override，再从主运行时复制 rank、world_size、device。",
+   "params": {
+    "runtime": "主运行时",
+    "algorithm": "\"oneshot\" 或 \"hierarchical\"",
+    "island_rs": "可选岛内 RS 运行时",
+    "algorithm_override": "算法覆盖；None 时读 B12X_PCIE_ALLREDUCE_ALGORITHM"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeAllReduce.from_exchange_group": {
+   "summary": "集合构造入口（组内每个 rank 都要调用）：按 exchange_group 的 world size 选算法；oneshot 时建 PCIeOneshotAllReducePool，在组内交换 IPC 句柄，eager 暂存缓冲与 max_size 由调用方给（vLLM 给 96 KiB、单通道）；层级式要求并发通道为 1，按 BF16 元素数建 PCIeHierarchicalAllReduce。随后视策略附加 island_rs。",
+   "params": {
+    "exchange_group": "交换 IPC 句柄的进程组",
+    "eager_buffer_bytes": "每个 rank 的 eager 暂存缓冲字节数，默认 8 MiB",
+    "max_size": "单次消息最大字节数，默认 8 MiB",
+    "rank_data_bytes": "rank_data 区字节数，默认 8 MiB",
+    "ext_module": [
+     "—",
+     "可选的原生扩展模块"
+    ],
+    "single_channel": "是否只用一个通道（vLLM 为 True）",
+    "max_concurrent_channels": "并发通道数；层级式必须为 1"
+   },
+   "ret": "PCIeAllReduce"
+  },
+  "PCIeAllReduce._maybe_island_rs": {
+   "summary": "只有 world size 属于 island_rs 支持集合且显式选择 island_rs 时，才构造等分四份的岛内 reduce-scatter 运行时（容量至少 160 KiB，元素数取偶）。它额外占一块 CUDA IPC slab，CUDA graph 输出约束也更严，所以默认不建；构造抛 RuntimeError 时 rank 0 记警告并返回 None，按文档全组退回层级式。",
+   "params": {
+    "exchange_group": "交换 IPC 句柄的进程组",
+    "max_size": "调用方给的最大消息字节数",
+    "algorithm_override": "已解析的算法覆盖"
+   },
+   "ret": "PCIeIslandRSAllReduce | None",
+   "helper": true
+  },
+  "PCIeAllReduce.from_process_group": {
+   "summary": "from_exchange_group 的兼容入口：参数名为 process_group，eager_buffer_bytes 未给时取 max_input_bytes。",
+   "params": {
+    "process_group": "交换 IPC 句柄的进程组",
+    "max_input_bytes": "未给 eager_buffer_bytes 时的 eager 缓冲字节数",
+    "eager_buffer_bytes": "eager 暂存缓冲字节数",
+    "max_size": "单次消息最大字节数",
+    "rank_data_bytes": "rank_data 区字节数",
+    "ext_module": [
+     "—",
+     "可选原生扩展模块"
+    ],
+    "max_concurrent_channels": "并发通道数"
+   },
+   "ret": "PCIeAllReduce",
+   "helper": true
+  },
+  "PCIeAllReduce.supports_all_peer_auxiliary": {
+   "summary": "只有 oneshot（全对端）算法时为 True：此时每个 rank 已映射所有对端，其他辅助运行时（如 DMA）再映射所有 rank 也安全。层级式下为 False，vLLM 据此不建 DMA。",
+   "ret": "bool",
+   "helper": true
+  },
+  "PCIeAllReduce.prepare_channels": {
+   "summary": "在主运行时（及 island_rs）上集体准备给定的语义通道。",
+   "params": {
+    "channel_ids": "各 rank 相同的语义通道名"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeAllReduce.for_stream": {
+   "summary": "为 stream / 语义通道取通道：在 island_rs 上同样绑定，返回主运行时的通道（one-shot 时是一个 PCIeOneshotAllReduce）。",
+   "params": {
+    "stream": "CUDA stream；None 为当前 stream",
+    "channel_id": "语义通道名"
+   },
+   "ret": "主运行时的通道对象",
+   "helper": true
+  },
+  "PCIeAllReduce._use_island_rs": {
+   "summary": "决定一条消息是否走 island_rs：没有 island_rs 或强制 hierarchical 时不走；island_rs 不接受时不走；层级式不接受而 island_rs 接受时走；两者都接受时，只有元素数超过 crossover 且是首选对齐的整倍数才走 island_rs，以免整个大向量都挤过岛主（leader）的 PCIe 链路。",
+   "params": {
+    "inp": "待归约的张量"
+   },
+   "ret": "bool",
+   "helper": true
+  },
+  "PCIeAllReduce.should_allreduce": {
+   "summary": "功能支持检查：主运行时接受，或按 _use_island_rs 由 island_rs 接受。",
+   "params": {
+    "inp": "待归约的张量"
+   },
+   "ret": "bool",
+   "helper": true
+  },
+  "PCIeAllReduce.plan": {
+   "summary": "为一次调用选定已存在的原生通道并声明计划：one-shot 时取当前 stream/语义通道已准备的通道（不新建），surface 为 OneshotAllReduce.操作名；层级式只支持普通 all_reduce，并按 _use_island_rs 选目标运行时。之后 query_from_runtime 生成查询、plan 得到计划；这里不建传输、不注册输入、不分配、不编译。",
+   "params": {
+    "inp": "代表性输入",
+    "operation": "all_reduce 或 all_reduce_fused_add_rms_norm",
+    "channel_id": "语义通道名",
+    "invocation": "调用元数据，交给 plan",
+    "override": "调优配置覆盖",
+    "call": [
+     "—",
+     "其余调用参数（如 out），并入查询"
+    ]
+   },
+   "ret": "Plan：准备好后可执行的计划",
+   "helper": true
+  },
+  "PCIeAllReduce.all_reduce": {
+   "summary": "用已准备的计划执行 all-reduce：先 require_prepared 校验计划；层级式时计划所属的运行时必须是本 manager 的 _runtime 或 _island_rs，且不接受 peer_input_ptrs；one-shot 时不接受 blocks，委托给 one-shot 池（池再按 stream/通道选通道）。",
+   "params": {
+    "inp": "待归约的张量",
+    "plan": "已准备的计划",
+    "out": "输出张量；None 时由运行时决定",
+    "peer_input_ptrs": "调用方提供的对端输入指针（仅 one-shot）",
+    "blocks": "CTA 数（仅层级式）",
+    "channel_id": "语义通道名"
+   },
+   "ret": "torch.Tensor：归约结果"
+  },
+  "PCIeAllReduce.all_reduce_fused_add_rms_norm": {
+   "summary": "融合 all-reduce + 残差加 + RMSNorm：只在 oneshot 算法下可用（否则 ValueError），直接委托给 one-shot 池。",
+   "params": {
+    "inp": "TP 部分和",
+    "weight": "RMSNorm 权重 [hidden]",
+    "epsilon": "RMSNorm epsilon",
+    "plan": "已准备的融合计划",
+    "out": "归一化输出位置",
+    "residual_out": "新残差输出位置",
+    "peer_input_ptrs": "调用方提供的对端输入指针",
+    "channel_id": "语义通道名"
+   },
+   "ret": "tuple[torch.Tensor, torch.Tensor]：(out, residual_out)",
+   "helper": true
+  },
+  "PCIeAllReduce.capture": {
+   "summary": "CUDA graph 捕获上下文：用 ExitStack 同时进入主运行时与 island_rs 的 capture，然后 yield 本 manager 而不是底层运行时，保证捕获期间仍按消息大小分派。",
+   "params": {
+    "stream": "捕获 stream",
+    "channel_id": "语义通道名"
+   },
+   "ret": "上下文管理器，yield self",
+   "helper": true
+  },
+  "PCIeAllReduce.close": {
+   "summary": "先关闭 island_rs 再关闭主运行时。",
+   "ret": "None",
+   "helper": true
+  },
+  "PCIeAllReduce.__getattr__": {
+   "summary": "把本类未定义的属性委托给 _runtime（从 __dict__ 直接取，避免 _runtime 尚未设置时递归）；vLLM 适配器调用的 _prepared_channel_for_stream 就经此到达 one-shot 池。",
+   "params": {
+    "name": "属性名"
+   },
+   "ret": "主运行时的同名属性；无 _runtime 时抛 AttributeError",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 52,
+   "needle": "ISLAND_RS_MAX_BYTES = 160 * 1024",
+   "title": "160 KiB",
+   "body": "TP16 岛式 RS 合格的最大消息；显式选 island_rs 时推荐容量至少这么大。"
+  },
+  {
+   "line": 55,
+   "needle": "PARTIAL_ISLAND_MAX_BYTES = 32 * 1024",
+   "title": "32 KiB",
+   "body": "不完整的岛只走 leader 路径，默认只接 ≤32 KiB 的 decode 向量。"
+  },
+  {
+   "line": 61,
+   "needle": "choice = os.getenv(\"B12X_PCIE_ALLREDUCE_ALGORITHM\", \"auto\").strip().lower()",
+   "title": "算法开关",
+   "body": "默认 auto；只对层级式 world size 有意义，TP4 的 one-shot 不受影响。"
+  },
+  {
+   "line": 82,
+   "needle": "if world_size == 2 and _tp2_plain_remote_push_enabled():",
+   "title": "TP2 推送",
+   "body": "TP2 普通推送默认开启，推荐容量抬到至少 512 KiB；vLLM 显式设了上限时不会调用这里。"
+  },
+  {
+   "line": 84,
+   "needle": "if world_size in (9, 10):",
+   "title": "不完整岛",
+   "body": "TP9/TP10 的推荐值压到 32 KiB 以内。"
+  },
+  {
+   "line": 89,
+   "needle": "MAX_DIRECT_WORLD_SIZE = 8",
+   "title": "直连上限",
+   "body": "world 8 时每个 rank 映射 7 个对端，仍在 CUDA 每上下文 8 个 peer 映射的上限内。"
+  },
+  {
+   "line": 93,
+   "needle": "if world_size <= MAX_DIRECT_WORLD_SIZE",
+   "title": "直连尺寸",
+   "body": "取 one-shot 尺寸中 ≤8 的五个：2、3、4、6、8；TP5、TP7 不在其中。"
+  },
+  {
+   "line": 104,
+   "needle": "f\"unsupported PCIe all-reduce world size {world_size}; \"",
+   "title": "失败即关",
+   "body": "不支持的尺寸直接报错；vLLM 适配器捕获异常后经全组一致流程禁用，交给 NCCL。"
+  },
+  {
+   "line": 163,
+   "needle": "runtime = PCIeOneshotAllReducePool.from_exchange_group(",
+   "title": "TP4 路径",
+   "body": "TP4 走这里：在 exchange_group 上交换 IPC 句柄，每个 rank 映射其余三个 rank 的缓冲。"
+  },
+  {
+   "line": 183,
+   "needle": "max_elements=max_size // torch.bfloat16.itemsize,",
+   "title": "BF16 元素",
+   "body": "层级式容量按 BF16 元素计。"
+  },
+  {
+   "line": 222,
+   "needle": "if algorithm_override != \"island_rs\":",
+   "title": "显式开启",
+   "body": "island_rs 多占一块 CUDA IPC slab，图输出约束也更严，只在显式选择时构造。"
+  },
+  {
+   "line": 272,
+   "needle": "return self.algorithm == \"oneshot\"",
+   "title": "全对端",
+   "body": "vLLM 据此决定能否再建 DMA：层级式下为 False。"
+  },
+  {
+   "line": 315,
+   "needle": "inp.numel() > ISLAND_RS_CROSSOVER_ELEMENTS",
+   "title": "大消息分流",
+   "body": "两种实现都接受时，只有超过 crossover 且对齐的大向量才走 island_rs，避免整向量挤过岛主的 PCIe 链路。"
+  },
+  {
+   "line": 340,
+   "needle": "target = self._runtime._prepared_channel_for_stream(stream, channel_id)",
+   "title": "已有通道",
+   "body": "只选已准备的通道，绝不新建：CUDA graph 回放期间不能分配。"
+  },
+  {
+   "line": 344,
+   "needle": "raise ValueError(\"fused RMSNorm requires an all-peer oneshot runtime\")",
+   "title": "融合限制",
+   "body": "层级式没有融合 RMSNorm，只有全对端 one-shot 才有。"
+  },
+  {
+   "line": 357,
+   "needle": "state = require_prepared(plan, \"comm.pcie\", inp.device)",
+   "title": "校验计划",
+   "body": "计划必须已准备，且属于 comm.pcie 与该设备。"
+  },
+  {
+   "line": 362,
+   "needle": "if target is not self._runtime and target is not self._island_rs:",
+   "title": "防误用",
+   "body": "拒绝属于其他 manager 的计划。"
+  },
+  {
+   "line": 407,
+   "needle": "yield self",
+   "title": "交出 manager",
+   "body": "捕获期间调用方拿到的仍是分派器，按消息大小在层级式与 island_rs 间选择。"
+  },
+  {
+   "line": 416,
+   "needle": "runtime = self.__dict__.get(\"_runtime\")",
+   "title": "防递归",
+   "body": "直接查 __dict__，避免 _runtime 尚未设置时 __getattr__ 自我递归。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    70,
+    86
+   ],
+   "title": "拓扑推荐容量",
+   "html": "<p>推荐值只在调用方没有显式上限时起作用（vLLM 仅在未设置 VLLM_PCIE_ONESHOT_ALLREDUCE_MAX_SIZE 时调用）。三条规则：显式 island_rs 时至少 <code>ISLAND_RS_MAX_BYTES</code>；TP2 推送开启时至少 <code>TP2_PLAIN_REMOTE_PUSH_AUTO_MAX_BYTES</code>（512 KiB）；TP9/TP10 压到 <code>PARTIAL_ISLAND_MAX_BYTES</code>。TP4 原样返回调用方的默认值。</p>"
+  },
+  {
+   "lines": [
+    98,
+    106
+   ],
+   "title": "按 world size 选实现",
+   "html": "<p>≤8 的 one-shot 尺寸走全对端：每个 rank 对其余所有 rank 建 P2P 映射。CUDA 限制一个上下文的 peer 映射数（8），更大的组改用最多四卡一岛的层级式（类文档称单上下文不超过六个对端）。其余尺寸直接报错。本机 TP4 的四卡在同一 PM50100 交换机下（PIX），走 one-shot。</p>"
+  },
+  {
+   "lines": [
+    159,
+    197
+   ],
+   "title": "构造分派",
+   "html": "<p>先按 world size 定算法，再读算法覆盖。oneshot 分支把 vLLM 给的 96 KiB eager 缓冲、单通道等参数原样交给 <code>PCIeOneshotAllReducePool</code>；层级式分支只允许一个并发通道，容量换算为 BF16 元素。最后无论哪种都尝试 <code>_maybe_island_rs</code>，它对非岛式尺寸直接返回 None。</p>"
+  },
+  {
+   "lines": [
+    200,
+    239
+   ],
+   "title": "可选的 island RS",
+   "html": "<p>island_rs 只在 world size 受支持且显式选择时构造：它多占一块 CUDA IPC slab，图输出约束更严，默认不建可以保持原有的对端映射与初始化行为。容量取 <code>max_size</code> 与 160 KiB 的较大者，元素数取偶。构造抛 <code>RuntimeError</code> 时只由 rank 0 记警告，返回 None 退回层级式。</p>"
+  },
+  {
+   "lines": [
+    303,
+    317
+   ],
+   "title": "按大小分流",
+   "html": "<p>小消息留在层级式：非 leader rank 的关键路径更短。只有两种实现都接受时才比较大小，超过 <code>ISLAND_RS_CROSSOVER_ELEMENTS</code> 且整除首选对齐的大向量改走等分四份的 island_rs，不再让整个向量经岛主的 PCIe 链路进出。</p>"
+  },
+  {
+   "lines": [
+    324,
+    348
+   ],
+   "title": "规划只选不建",
+   "html": "<p><code>plan</code> 只挑已存在的执行体：one-shot 取已准备的通道，层级式按 <code>_use_island_rs</code> 选运行时；然后 <code>query_from_runtime</code> 生成查询、<code>plan</code> 得到计划。传输、输入注册、工作区分配与编译都在准备期完成，这里一样不做。</p>"
+  },
+  {
+   "lines": [
+    391,
+    407
+   ],
+   "title": "捕获上下文",
+   "html": "<p>用 <code>ExitStack</code> 同时进入主运行时与 island_rs 的 capture，退出时按相反顺序退出。yield 的是本 manager：若 yield 底层层级式运行时，捕获期间的调用会绕过按消息大小的分派。</p>"
+  }
+ ],
+ "vars": {
+  "ISLAND_RS_MAX_BYTES": [
+   "int",
+   "B",
+   "160 KiB：TP16 岛式运行时合格的最大消息"
+  ],
+  "PARTIAL_ISLAND_MAX_BYTES": [
+   "int",
+   "B",
+   "32 KiB：不完整岛（TP9/10）的默认上限"
+  ],
+  "MAX_DIRECT_WORLD_SIZE": [
+   "int",
+   "rank",
+   "8：全对端直连的最大 world size"
+  ],
+  "DIRECT_WORLD_SIZES": [
+   "tuple[int, ...]",
+   "—",
+   "(2, 3, 4, 6, 8)：走 one-shot 池的 world size"
+  ],
+  "SUPPORTED_WORLD_SIZES": [
+   "tuple[int, ...]",
+   "—",
+   "直连与层级式的全部支持尺寸"
+  ],
+  "HIERARCHICAL_WORLD_SIZES": [
+   "tuple[int, ...]",
+   "—",
+   "层级式支持的 world size（类文档：TP9/10/12/16）"
+  ],
+  "ONESHOT_WORLD_SIZES": [
+   "tuple[int, ...]",
+   "—",
+   "one-shot 实现的尺寸 (2, 3, 4, 6, 8, 10)"
+  ],
+  "ISLAND_RS_WORLD_SIZES": [
+   "tuple[int, ...]",
+   "—",
+   "island_rs 支持的 world size"
+  ],
+  "ISLAND_RS_CROSSOVER_ELEMENTS": [
+   "int",
+   "元素",
+   "两种实现都可行时转向 island_rs 的元素数阈值"
+  ],
+  "ISLAND_RS_PREFERRED_ALIGNMENT_ELEMENTS": [
+   "int",
+   "元素",
+   "走 island_rs 要求的元素数整倍数"
+  ],
+  "DEFAULT_MAX_SIZE": [
+   "int",
+   "B",
+   "8 MiB：默认 eager 缓冲与 max_size"
+  ],
+  "DEFAULT_RANK_DATA_BYTES": [
+   "int",
+   "B",
+   "8 MiB：默认 rank_data 区大小"
+  ],
+  "TP2_PLAIN_REMOTE_PUSH_AUTO_MAX_BYTES": [
+   "int",
+   "B",
+   "512 KiB = 64 行 × 4096 × 2 B：TP2 推送的自动上限"
+  ],
+  "_runtime": [
+   "PCIeOneshotAllReducePool | PCIeHierarchicalAllReduce",
+   "—",
+   "主运行时"
+  ],
+  "_island_rs": [
+   "PCIeIslandRSAllReduce | None",
+   "—",
+   "可选的等分岛内 reduce-scatter 运行时"
+  ],
+  "_algorithm_override": [
+   "str",
+   "—",
+   "auto / hierarchical / island_rs"
+  ],
+  "algorithm": [
+   "str",
+   "—",
+   "\"oneshot\" 或 \"hierarchical\""
+  ],
+  "choice": [
+   "str",
+   "—",
+   "B12X_PCIE_ALLREDUCE_ALGORITHM 的值"
+  ],
+  "capacity": [
+   "int",
+   "B",
+   "island_rs 容量 = max(max_size, 160 KiB)"
+  ],
+  "elements": [
+   "int",
+   "BF16 元素",
+   "capacity ÷ 2，再取偶数"
+  ],
+  "target": [
+   "运行时或通道",
+   "—",
+   "plan / all_reduce 选中的执行体"
+  ],
+  "surface": [
+   "str",
+   "—",
+   "规划的 API 面名，如 OneshotAllReduce.all_reduce"
+  ],
+  "query": [
+   "PcieQuery",
+   "—",
+   "query_from_runtime 生成的规划查询"
+  ],
+  "state": [
+   "已准备状态",
+   "—",
+   "require_prepared 校验后的计划状态，含所属运行时"
+  ]
+ }
+}

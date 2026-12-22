@@ -1,0 +1,1 @@
+<p>每层两次 AllReduce（注意力后、MLP 后），形状 [seq_len, hidden]，取 NCCL 与自定义里快的那个，乘层数。只有 Llama 的形状，最小 1 MB；DS4.1 decode 那种 10–96 KiB 的消息不在其中（见手册第 11 章与第三部分）。</p>

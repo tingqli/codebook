@@ -1,0 +1,10 @@
+<pre class="algo" title="\Call{Dispatch}{}：一个 WG 的 dispatch">\Input{本 rank 的 token 与 topk 路由；$P$ 个 peer 的对称缓冲}
+\State \Call{Resolve}{} \Comment{目的 rank 与去重}
+\State COUNT：保留的路由对 $\v{ep.n}[p]$ 做 LDS 原子加；屏障
+\ForPar{线程 $p &lt; P$} $\v{ep.base}[p] \gets \mathrm{atomic\_add}(\v{ep.off}^{(p)}, \v{ep.n}[p])$ \Comment{RESERVE：每 (WG, peer) 一次系统域远端原子}
+\State 屏障
+\State FINALIZE：$j \gets \mathrm{atomic\_add}(\v{ep.run}[p], 1)$，槽 $= \v{ep.base}[p] + j$；写 \code{tok_map} 与按槽排好的元数据 SoA
+\State 屏障
+\State \Call{ShipMeta}{} \Comment{META}
+\State \Call{ShipPayload}{} \Comment{PAYLOAD：本 wave 的 tile 私有，无屏障}
+\State \Call{GridSignal}{} \Comment{SIGNAL}</pre><p>compact_plan 路径更短：tok_map 由前一个 kernel（compact_plan.py，不在书中）算好，跳过 COUNT 到 FINALIZE；每个 token 的 payload 与 scale 行作为 compact_row_stride 字节的一整行发出，并给对端的 ep_rowmap 写 8 B 的 (packed_meta, 权重)，收到的行已按专家分组，grouped GEMM 原地读。</p>

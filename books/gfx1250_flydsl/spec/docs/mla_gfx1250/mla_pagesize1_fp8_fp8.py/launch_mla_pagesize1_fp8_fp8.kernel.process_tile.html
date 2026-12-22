@@ -1,0 +1,7 @@
+<pre class="algo" title="\Call{MlaTile}{}：一个 64-token tile">\Input{tile $i$ 在槽 $(s_0 + i) \bmod 5$；上一 tile 的 $\v{ml.P}$ 与 V 还在槽 $(s_0 + i - 1) \bmod 5$}
+\State \code{s_barrier_wait(-1)} \Comment{4 个 quarter 都已落地；所有 wave 读完了 tile i−2 的槽}
+\State $\v{ml.S} \gets$ \Call{ComputeQk}{$\v{ml.Q}, \v{ml.K}$} \Comment{n-tile 0 后 \Call{IssueProducer}{$i + 3$}；n-tile 3 时预读上一 tile 的 V}
+\State 有效长度 $= \mathrm{clamp}(\mathrm{end} - \mathrm{start}_i, 0, 64)$ \Comment{只在需要掩码的 tile}
+\State 交替：\Call{AccumulatePv}{$\v{ml.P}$} 每发一条 WMMA，\Call{SoftmaxGroup}{$\v{ml.S}$} 推进一步
+\State \Call{LoadNextFirstK}{}；\code{s_barrier_signal(-1)} \Comment{V 已读完、本 quarter 的下一 tile 已落地}
+\If{有 lane 抬高了最大值} $\v{ml.O} \gets \alpha \cdot \v{ml.O}$ \Comment{ballot 汇总成 wave 一致的分支}</pre><p>QK 读 K：每个 16-token n-tile 18 次 ds_load_b128，wave 读段 (wave ⊕ n_tile)，所以 n-tile 0 是自己的 quarter，屏障之前就能读。PV 的 V 是转置读：每个 16 维块对 4 个 quarter 各一条 <code>ds_load_tr8_b64</code>。P 的 token 顺序与 V 的读顺序一致，乘积不用重排。</p>

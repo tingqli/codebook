@@ -1,0 +1,309 @@
+{
+ "mod_doc": "量化发射器：E8M0 尺度、软件与硬件的 FP4 / FP6 / FP8 转换；gfx1250 专有的 pk8 缩放转换与 amax → E8M0。",
+ "func_docs": {
+  "emit_mx_e8m0_scale": {
+   "summary": "由一个块的 amax 计算 MX 格式的 E8M0 块尺度（偏置指数）：按 mode 选 RoundUp（amax 乘 1/max_pos，尾数非零则指数加 1）、RoundDown、Ceil、Even 四种取整，dtype 只从 _DTYPE_CFG 取 target_max_pow2、1/max_pos 位型和 mbits。全是整数位运算，各架构通用。",
+   "params": {
+    "local_max": "f32 IR 值：一个块（已归约）的 max(|x|)",
+    "mode": "MxScaleRoundMode 取整模式（裸 int 或 pybind 枚举），默认 RoundUp",
+    "dtype": "MxDtype 目标格式（FP4_E2M1 / FP8_E4M3 / FP8_E4M3_FNUZ），默认 FP4_E2M1"
+   },
+   "ret": "i32 IR 值：E8M0 偏置指数（0..255）；调用者用 (254 − e8m0) 左移 23 位得乘性量化尺度，按 uint8 存 e8m0",
+   "helper": true
+  },
+  "emit_mx_e8m0_scale._clamp_u8": {
+   "summary": "把指数字段夹到 E8M0 存储范围 0..0xFF（fx.max 再 fx.min），防止非规格化数、fp32 inf 或尾数进位到 0x100 破坏存储的 uint8。",
+   "params": {
+    "x": "i32 IR 值：待夹取的偏置指数"
+   },
+   "ret": "i32 IR 值",
+   "helper": true
+  },
+  "emit_f32_to_e2m1": {
+   "summary": "软件实现已缩放 f32 → FP4 E2M1 的 RNE 转换：|x| 小于 1 时加 2^22（0x4A800000）让硬件加法舍入到 0.5 的网格；1 ≤ |x| 小于 6 时加 0xC11FFFFF 与尾数奇偶位后右移 22 位；|x| ≥ 6 饱和为码 7。不依赖架构专有指令。",
+   "params": {
+    "qx_f32": "f32 IR 值：已乘量化尺度的值 act × quant_scale"
+   },
+   "ret": "i32 IR 值：低 4 位为 E2M1 码（第 3 位符号，0-2 位幅值）",
+   "helper": true
+  },
+  "_emit_f32_to_fp6": {
+   "summary": "通用 f32 → FP6 软件 RNE 编码：幅值小于最小规格数 cmin 时加 2 的幂常数 cden，直接舍入到非规格化网格；否则加重偏置常数 cnorm 与奇偶位后右移 23−mbits 位；幅值 ≥ max_bits 饱和为 31；符号移到第 5 位。",
+   "params": {
+    "mbits": "目标格式尾数位数",
+    "bias": "目标格式指数偏置",
+    "max_bits": "最大可表示值的 f32 位型，幅值 ≥ 它即饱和"
+   },
+   "ret": "Uint32 IR 值：6 位 FP6 码（第 5 位为符号）",
+   "helper": true
+  },
+  "emit_f32_to_e2m3": {
+   "summary": "OCP FP6 E2M3 的软件 RNE 转换（mbits=3、bias=1、饱和阈值 0x40F00000 即 7.5），转调 _emit_f32_to_fp6。",
+   "ret": "i32 IR 值：6 位码（第 5 位符号，含带符号零）",
+   "helper": true
+  },
+  "emit_f32_to_fp8": {
+   "summary": "用 rocdl.cvt_pk_fp8_f32（v_cvt_pk_fp8_f32，不带尺度）把两个 f32 转成 FP8，放进一个 dword 的低两个字节（old 为 0、word_sel 为 0）。通用路径，不是 gfx1250 专有。",
+   "params": {
+    "first": "f32：放入字节 0 的值",
+    "second": "f32：放入字节 1 的值"
+   },
+   "ret": "fx.Int32：低 16 位为两个 FP8 字节",
+   "helper": true
+  },
+  "emit_fp8_to_f32": {
+   "summary": "用 rocdl.cvt_pk_f32_fp8（v_cvt_pk_f32_fp8）把打包 dword 中的两个 FP8 字节解码成两个 f32；high 选高两字节。",
+   "params": {
+    "word": "i32：含 FP8 字节的 dword",
+    "high": "bool：True 取字节 2-3，否则字节 0-1"
+   },
+   "ret": "Vector[2×f32]",
+   "helper": true
+  },
+  "emit_f32_to_e2m3_native": {
+   "summary": "gfx950 原生 FP6 路径：一条 cvt_scalef32_2xpk16_fp6_f32 把两个 16 元素 f32 向量按 scale 缩放后转成 32 个 FP6，打包进 6 个 dword。不是 gfx1250 的 pk8 指令。",
+   "params": {
+    "first": "Vector[16×f32]：前 16 个值",
+    "second": "Vector[16×f32]：后 16 个值",
+    "scale": "f32 尺度"
+   },
+   "ret": "Vector[6×i32]：32 个 FP6 码",
+   "helper": true
+  },
+  "emit_amax_e8m0_native_scale": {
+   "summary": "gfx1250 pk8 量化的尺度前置：对本 lane 的值取 |x|，用三元一组的 maxnumf 树（后端可合成 v_max3_f32）求 amax，夹到 FLT_MAX，再用 shuffle_xor(16) 与 lane i^16 合并成块 amax，可选乘 amax_gain；按默认取整模式算 E8M0，并给出正向尺度 2^(e8m0−127)（v_cvt_scalef32_pk8_* 在硬件内做除法，不需要倒数）。",
+   "params": {
+    "all_vals": "本 lane 持有的块内 f32 值列表（非空）",
+    "wave_size": "wave 宽度，供 shuffle_xor 使用（gfx1250 为 32）",
+    "dtype": "MxDtype 目标格式，默认 FP8_E4M3",
+    "amax_gain": "可选非负 f32 增益，在 peer 归约后乘到块 amax 上"
+   },
+   "ret": "(scale_f32, e8m0_byte)：f32 正向尺度 IR 值与 i8 E8M0 字节 IR 值"
+  },
+  "emit_cvt_scalef32_pk8_fp8_f32": {
+   "summary": "gfx1250 原生 v_cvt_scalef32_pk8_fp8_f32：8 个 f32 各除以 scale_f32（其指数即 E8M0 块尺度）后 RNE 转成 8 个 FP8 E4M3 字节，打包进 Vector[2×i32]；输入不经 bf16，保留完整 f32 精度。",
+   "params": {
+    "v2i32_ty": "结果类型 vector 2×i32",
+    "rocdl": "提供 cvt_scalef32_pk8_fp8_f32 的 rocdl 方言模块"
+   },
+   "ret": "Vector[2×i32] IR 值：8 个 E4M3 字节",
+   "helper": true
+  },
+  "emit_cvt_scalef32_pk8_fp4_f32": {
+   "summary": "gfx1250 原生 v_cvt_scalef32_pk8_fp4_f32：8 个 f32 按 scale_f32 缩放后转成 8 个 FP4 E2M1，打包进一个 i32；同样不经 bf16，FP4 尾数本就少，不再多损失一次。",
+   "params": {
+    "rocdl": "提供 cvt_scalef32_pk8_fp4_f32 的 rocdl 方言模块"
+   },
+   "ret": "i32 IR 值：8 个 E2M1 半字节",
+   "helper": true
+  },
+  "emit_cvt_scalef32_pk8_fp4_bf16": {
+   "summary": "gfx1250 原生 v_cvt_scalef32_pk8_fp4_bf16：8 个 bf16 按 scale_f32 缩放后转成 8 个 FP4 E2M1，打包进一个 i32；用模块级 rocdl。",
+   "params": {
+    "src_v8bf16": "Vector[8×bf16] IR 值：8 个待转换值"
+   },
+   "ret": "i32 IR 值：8 个 E2M1 半字节",
+   "helper": true
+  },
+  "emit_mxfp8_quant_bf16_words": {
+   "summary": "gfx950 4-wave / bmm GEMM 的融合输出量化尾声：32 个 bf16 一组做 MXFP8（E4M3、RoundUp）量化。每个 dword 拆出两个 bf16 求 amax，可经 reduce_amax 跨 lane 合并，下限 1e-10，E8M0 上限 254，再用 gfx950 的 v_cvt_scalef32_pk_fp8_bf16 每次转一对 bf16，与 per_1x32_mx_quant_hip 逐字节一致。",
+   "params": {
+    "words": "本 lane 在一个 32 值组中的份额：偶数个 fx.Int32，每个含两个 bf16",
+    "reduce_amax": "可选回调 amax → amax，合并组内其他 lane 的 amax"
+   },
+   "ret": "(codes, e8)：codes 为 fx.Int32 列表（每两个 word 得一个含 4 个 E4M3 的 dword），e8 为该组 E8M0（fx.Int32）",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 141,
+   "needle": "inv_max_pos_f32 = fx.Int32",
+   "title": "乘倒数",
+   "body": "RoundUp 用 1/max_pos 的 f32 位型（FP4 为 1/6）乘 amax，再看尾数是否非零决定向上取到 2 的幂。"
+  },
+  {
+   "line": 176,
+   "needle": "amax_rounded = (amax_i32 + val_to_add)",
+   "title": "按精度进位",
+   "body": "Even 模式在尾数第 mbits+1 高位加半步后抹掉尾数：FP4 在 amax ≥ 1.5×2^k 时进位，E4M3 在 1.0625×2^k 时进位。"
+  },
+  {
+   "line": 220,
+   "needle": "0xC11FFFFF",
+   "title": "重偏置",
+   "body": "加 0xC11FFFFF 等于减 0x3EE00001：把 f32 指数重偏置到 E2M1，并带上半步减一，配合 mant_odd 实现 RNE；1.0 恰得码 2。"
+  },
+  {
+   "line": 329,
+   "needle": "shuffle_xor(16, wave_size)",
+   "title": "跨半 wave",
+   "body": "块 amax 与 lane i^16 合并：在 wave32 上一个块跨前后两个 16-lane 半区，各 lane 持块的一部分。"
+  },
+  {
+   "line": 335,
+   "needle": "scale_f32 = (fx.Int32(e8m0) << 23)",
+   "title": "正向尺度",
+   "body": "E8M0 直接左移 23 位当 f32 指数，即 2^(e8m0−127)；pk8 指令内部除以它，不需要倒数。"
+  },
+  {
+   "line": 401,
+   "needle": "fx.Int32(254)",
+   "title": "尺度封顶",
+   "body": "E8M0 上限 254（2^127），组内含 Inf 时仍与独立量化逐字节一致。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    135,
+    178
+   ],
+   "title": "四种 E8M0 取整",
+   "html": "<p>都在 f32 位型上操作：<b>RoundUp</b> 先乘 1/max_pos，尾数非零则偏置指数加 1，得到 ceil_pow2(amax/max_pos)；<b>RoundDown</b> 直接取 amax 的指数再减 <code>target_max_pow2</code>；<b>Ceil</b> 先按尾数非零进位再减；<b>Even</b> 在尾数第 mbits+1 高位加半步、用 <code>0xFF800000</code> 抹尾数后再减。结果都经 <code>_clamp_u8</code> 夹到 0..255。</p>"
+  },
+  {
+   "lines": [
+    207,
+    225
+   ],
+   "title": "E2M1 软件 RNE",
+   "html": "<p>非规格化段（|x| 小于 1）：把 |x| 加上 2^22，f32 加法本身按 RNE 舍入到 0.5 的倍数，再减回位型即得 0..2 的码。规格化段（1 ≤ |x| 小于 6）：加 <code>0xC11FFFFF</code> 与第 22 位奇偶位后右移 22 位，得到指数+1 位尾数的码。≥ 6 饱和为 7；符号位右移 28 位落到第 3 位。</p>"
+  },
+  {
+   "lines": [
+    318,
+    337
+   ],
+   "title": "amax 树与正向尺度",
+   "html": "<p>三元一组的 <code>maxnumf</code> 树（后端合成 <code>v_max3_f32</code>，16 个值 8 条指令、3 层），夹到 FLT_MAX 后与 lane i^16 合并；<code>amax_gain</code> 在合并之后乘一次。E8M0 左移 23 位即 f32 的 2^(e8m0−127)，直接作为 <code>v_cvt_scalef32_pk8_*</code> 的尺度操作数。</p>"
+  }
+ ],
+ "vars": {
+  "_DTYPE_CFG": [
+   "dict",
+   "",
+   "每种 MX 目标格式的 (target_max_pow2, 1/max_pos 的 f32 位型, mbits)"
+  ],
+  "target_max_pow2": [
+   "int",
+   "",
+   "log2(不超过最大规格值的最大 2 的幂)：FP4 为 2，E4M3 为 8，E4M3 FNUZ 为 7"
+  ],
+  "max_pos_inv_bits": [
+   "int",
+   "",
+   "1/max_pos 的 f32 位型，RoundUp 用来乘出 amax/max_pos"
+  ],
+  "mbits": [
+   "int",
+   "",
+   "目标格式尾数位数，Even 模式决定加半步的位置"
+  ],
+  "mode_int": [
+   "int",
+   "",
+   "取整模式的整数值"
+  ],
+  "working": [
+   "fx.Float32",
+   "",
+   "RoundUp 的 amax × 1/max_pos"
+  ],
+  "mantissa": [
+   "fx.Int32",
+   "",
+   "f32 的 23 位尾数字段"
+  ],
+  "biased_exp": [
+   "fx.Int32",
+   "",
+   "f32 的 8 位偏置指数字段"
+  ],
+  "exp_field": [
+   "fx.Int32",
+   "",
+   "RoundUp 结果：尾数非零时指数加 1"
+  ],
+  "val_to_add": [
+   "int",
+   "",
+   "Even 模式加在尾数第 mbits+1 高位上的半步"
+  ],
+  "denorm_bias": [
+   "fx.Int32",
+   "",
+   "0x4A800000（2^22），E2M1 非规格化路径的舍入常数"
+  ],
+  "denormal_mask": [
+   "bool IR",
+   "",
+   "|x| 小于 1.0，走 E2M1 非规格化路径"
+  ],
+  "normal_mask": [
+   "bool IR",
+   "",
+   "1.0 ≤ |x| 小于 6.0，走 E2M1 规格化路径"
+  ],
+  "mant_odd": [
+   "fx.Int32",
+   "",
+   "第 22 位，RNE 的奇偶修正"
+  ],
+  "e2m1": [
+   "fx.Int32",
+   "",
+   "选出的 3 位幅值码（饱和为 7）"
+  ],
+  "cden": [
+   "fx.Uint32",
+   "",
+   "FP6 非规格化舍入常数（2 的幂的位型）"
+  ],
+  "cnorm": [
+   "fx.Uint32",
+   "",
+   "FP6 规格化路径的指数重偏置加半步减一"
+  ],
+  "level": [
+   "list[fx.Float32]",
+   "",
+   "amax 归约树当前层"
+  ],
+  "block_amax": [
+   "fx.Float32",
+   "",
+   "块 amax（夹到 FLT_MAX，合并 lane i^16 后）"
+  ],
+  "peer": [
+   "fx.Float32",
+   "",
+   "shuffle_xor(16) 取到的对侧 lane 的 amax"
+  ],
+  "scale_f32": [
+   "f32 IR",
+   "",
+   "正向尺度 2^(e8m0−127)，即 e8m0 左移 23 位的位型"
+  ],
+  "e8m0_byte": [
+   "i8 IR",
+   "",
+   "要存储的 E8M0 尺度字节"
+  ],
+  "e8": [
+   "fx.Int32",
+   "",
+   "MXFP8 组尺度，上限 254"
+  ],
+  "codes": [
+   "list[fx.Int32]",
+   "",
+   "每个 dword 含 4 个 E4M3 码"
+  ],
+  "pk": [
+   "Vector[2×i16]",
+   "",
+   "v_cvt_scalef32_pk_fp8_bf16 逐半填充的结果"
+  ]
+ }
+}

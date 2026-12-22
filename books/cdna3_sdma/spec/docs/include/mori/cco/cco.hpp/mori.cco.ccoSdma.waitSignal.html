@@ -1,0 +1,1 @@
+<p>waitSignal 轮询的是<b>自己的</b>池：<code>signalBuf[srcRank·n + q]</code>，用系统域 relaxed 读，间隔 s_sleep 2。srcRank 是 LSA 号（不是 world rank）；自己的本地信号用 srcRank = 本 rank 的 LSA 号。q 越界直接返回；srcRank 越界只在调试构建里 trap。signalSlot 给出同一个地址，越界返回 nullptr。</p><p>“计数从不清零”在这里落地：没有任何代码写回 0，expected 是调用方的累计值；一个跨队列共享的计数器（比如把几条队列的信号加在一起等）永远不会到。</p>

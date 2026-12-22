@@ -1,0 +1,483 @@
+{
+ "mod_doc": "FP8（E4M3）输入的 flash attention 前向：per-tensor 尺度并进 softmax 系数与 1/l，K 以打包 dword、V 以 Vᵀ 存 LDS，P 乘 2⁸ 打包成 FP8，输出 bf16。",
+ "func_docs": {
+  "_fmul_scalar": {
+   "summary": "标量 f32 乘法（快速数学策略由编译提示给出）。",
+   "params": {
+    "a": "乘数",
+    "b": "乘数"
+   },
+   "ret": "Float32",
+   "helper": true
+  },
+  "_fadd_scalar": {
+   "summary": "标量 f32 加法。",
+   "params": {
+    "a": "加数",
+    "b": "加数"
+   },
+   "ret": "Float32",
+   "helper": true
+  },
+  "_fsub_scalar": {
+   "summary": "标量 f32 减法。",
+   "params": {
+    "a": "被减数",
+    "b": "减数"
+   },
+   "ret": "Float32",
+   "helper": true
+  },
+  "_fmax": {
+   "summary": "f32 最大值，一边为 NaN 时取另一边（maxnumf）。",
+   "ret": "Float32",
+   "helper": true
+  },
+  "_fmul_vec": {
+   "summary": "两个向量逐元素相乘，返回裸 ir.Value。",
+   "params": {
+    "a": "向量",
+    "b": "向量（通常是广播的标量）"
+   },
+   "ret": "向量",
+   "helper": true
+  },
+  "_wave32_peer": {
+   "summary": "取 lane xor 16 上的同名值（wave32 的另一半）。",
+   "params": {
+    "value": "本 lane 的 f32 值"
+   },
+   "ret": "Float32",
+   "helper": true
+  },
+  "_next_kv_tile_start": {
+   "summary": "下一个 KV tile 的起点；越过上界时回到 0，让最后一次预取读一个合法地址（结果不会被用到）。",
+   "params": {
+    "kv_block_start": "当前 tile 起点",
+    "kv_upper": "KV 循环上界",
+    "block_n": "BLOCK_N",
+    "zero": "常量 0"
+   },
+   "ret": "Uint64：下一 tile 起点或 0",
+   "helper": true
+  },
+  "_pack_probabilities_fp8": {
+   "summary": "8 个概率用 v_cvt_pk_fp8_f32 两两打包成 2 个 dword（E4M3）；同时用 v_dot4_f32_fp8_fp8 与四个 1.0 做点积，把量化后的值加进 quantized_sum。分母 l 因此累加的正是 GEMM2 用到的 FP8 值。",
+   "params": {
+    "probabilities": "8 个已乘 2⁸ 的 f32 概率",
+    "quantized_sum": "本 lane 已累加的量化概率和"
+   },
+   "ret": "([dword0, dword1], 新的 quantized_sum)"
+  },
+  "_update_online_softmax": {
+   "summary": "FP8 版在线 softmax：行最大值（lane 内 + xor-16），校正因子 corr = exp2((m_old − m_new)·c)，概率 p = exp2(s·c − m_new·c + 8)（乘 2⁸ 抬进 E4M3 的有效区间），打包成 FP8 并累加量化后的和；O 累加器乘 corr。",
+   "params": {
+    "scores": "mask 后的分数",
+    "m_running": "旧的行最大值",
+    "l_running": "旧的分母",
+    "o_accs": "O 累加器",
+    "sm_scale_log2e": "q_scale·k_scale·sm_scale·log2e",
+    "probability_log2_scale": "常量 8（乘 2⁸）",
+    "c_zero_f": "常量 0",
+    "num_scores": "分数个数",
+    "d_chunks": "O 累加器个数"
+   },
+   "ret": "(P 的 FP8 片段列表, m_new, l_new, o_accs)"
+  },
+  "get_flash_attn_fp8_lds_bytes": {
+   "summary": "FP8 kernel 的静态 LDS：K tile BLOCK_N × (D + 4) 字节，加 Vᵀ tile D × (BLOCK_N + 4) 字节。",
+   "ret": "int：字节数",
+   "helper": true
+  },
+  "build_flash_attn_func_module": {
+   "summary": "构建 FP8 输入的 Flash Attention：Q/K/V 为 E4M3、各带 per-tensor 尺度，输出 bf16。结构同 BF16 版；K 以打包 dword 存 LDS，V 转置成 Vᵀ[d][kv] 存 LDS 让 GEMM2 连续读；q·k 尺度并进 softmax 系数，v 尺度并进 1/l。",
+   "params": {
+    "num_heads": "head 数 H（Q/K/V 同为 H，不支持 GQA）；烘进 kernel 的寻址常量",
+    "head_dim": "head 维度 D：≥ 64 且是 32 的倍数",
+    "causal": "是否因果 mask（causal 时 Q 与 KV 同长）",
+    "waves_per_eu": "占用率提示（rocdl.waves_per_eu），默认 2",
+    "block_m": "一个 WG 的 Q 行数 BLOCK_M，默认 128（16 的倍数）",
+    "block_n": "每次 KV 迭代的 KV 行数 BLOCK_N，默认 32（32 的倍数）",
+    "tail_mask": "非 causal 且 KV 真实长度不是 BLOCK_N 的倍数时为真：最后一个 tile 的补零列要 mask",
+    "cross_attn": "Q 与 KV 长度不同（cross attention）：K/V 寻址用 seq_len_kv",
+    "daz": "是否给 kernel 加 denormal 清零、no-nans、unsafe-fp-math 属性"
+   },
+   "ret": "Callable：_launch(...)（附 .compile）"
+  },
+  "build_flash_attn_func_module.SharedStorage": {
+   "summary": "LDS 结构：dword 数组，K tile 在前（BLOCK_N × (D + 4) 字节），Vᵀ tile 在后（D × (BLOCK_N + 4) 字节）。",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel": {
+   "summary": "kernel 体：五步同 BF16 版；FP8 WMMA 的每个操作数片段是 2 个 dword；Q 从显存直接读成 B 片段；三个尺度在序言里从设备张量读出，不需要主机同步。"
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.wmma_acc_fp8": {
+   "summary": "执行一条 FP8 16×16×16 WMMA：A、B 各 2 个 i32（8 个 E4M3），C 为 8 个 f32。",
+   "params": {
+    "k_v2i32_raw": "A 片段：2 个 i32（8 个 E4M3）",
+    "q_pk_pair": "B 片段：两个 i32 组成的列表"
+   },
+   "ret": "8×f32：新的累加器",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.lds_i32_view": {
+   "summary": "LDS 的 dword 视图：从第 offset 个 dword 起 width 个。",
+   "params": {
+    "offset": "dword 偏移",
+    "width": "dword 个数"
+   },
+   "ret": "张量视图",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.global_idx": {
+   "summary": "Q / O 的扁平元素下标（BSHD）。",
+   "ret": "元素下标",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.kv_global_idx": {
+   "summary": "K / V 的扁平元素下标（序列长度用 seq_len_kv）。",
+   "ret": "元素下标",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel._store_output_vec": {
+   "summary": "经 V# 视图写 8 个 bf16 输出（16 B）。",
+   "params": {
+    "base_idx": "输出的元素下标",
+    "val": "8 个 bf16"
+   },
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel._load_global_fp8": {
+   "summary": "经 V# 视图读 FP8：字节下标按需除以 4 换成 dword 下标，再做一条宽读。",
+   "params": {
+    "buffer": "V# 视图",
+    "base_idx": "字节（元素）下标",
+    "elem": "视图的元素类型",
+    "unit_elems": "一次读几个元素",
+    "dword_index": "是否把字节下标换成 dword 下标"
+   },
+   "ret": "dword 向量",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.kv_load_coords": {
+   "summary": "协作加载的坐标：线程号 + 批号 × BLOCK_SIZE，用 idx2crd 在静态 layout (BLOCK_N, 每行线程数) 上分解出行与行内线程，再得字节列与 dword 列。",
+   "params": {
+    "batch": "协作加载的批号"
+   },
+   "ret": "(linear_chunk, lds_row, load_col_base, load_col_i32)",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel._store_k_packed": {
+   "summary": "把 16 字节 K 写成 LDS 里 4 个打包的 dword（行跨度 (D + 4) / 4 个 dword）。",
+   "params": {
+    "load_col_i32": "行内的 dword 列",
+    "v4": "16 字节 K（4 个 dword）"
+   },
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.coop_load_k": {
+   "summary": "协作搬一个 K tile：每线程一条 16 B 的 V# 读，写成打包 dword；最后一批不满时加谓词。",
+   "params": {
+    "tile_start": "KV tile 首行"
+   }
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel._store_v_transposed_fp8": {
+   "summary": "把一个线程读到的 16 个 V 字节（同一 KV 行、16 个连续 d）逐字节写到 Vᵀ[d][kv_row]（行跨度 BLOCK_N + 4 字节），完成转置。",
+   "params": {
+    "load_col_base": "16 个 d 的起点",
+    "v_bytes": "16 个 V 字节"
+   }
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel._load_v_transposed": {
+   "summary": "GEMM2 读 Vᵀ 的 A 片段：d = dc × 16 + lane%16 这一行里连续的 8 个 KV 字节（2 个 dword，一条 64 位 LDS 读）。",
+   "params": {
+    "st_kv_base": "KV 子块起始行",
+    "pks": "子块内第几个 16 行",
+    "d_chunk": "D 维第几个 16 段"
+   },
+   "ret": "2×i32",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.coop_load_v_global": {
+   "summary": "发出一个 V tile 的全局读（每线程 16 B），留在寄存器；多出的线程把行号回绕到 tile 内。",
+   "params": {
+    "tile_start": "KV tile 首行"
+   },
+   "ret": "list：每批一个 16×i8 向量",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.coop_store_v_lds": {
+   "summary": "把寄存器里的 V 按转置写进 LDS；最后一批的越界线程跳过。",
+   "params": {
+    "vecs": "寄存器里的 V 向量"
+   },
+   "helper": true
+  },
+  "build_flash_attn_func_module.launch_flash_attn_func": {
+   "summary": "JIT 启动器：同 BF16 版，另把 kernel 符号名改成带形状的描述名（profile 与 ISA 里可辨认）。",
+   "helper": true
+  },
+  "build_flash_attn_func_module._launch": {
+   "summary": "调用入口：取出 stream，经 _run_compiled 发射。",
+   "helper": true
+  },
+  "build_flash_attn_func_module._compile": {
+   "summary": "只编译：尺度以 1 元素 f32 设备张量传入（不是主机浮点数）。",
+   "params": {
+    "q_scale": "Q 的尺度张量（1 元素 f32）",
+    "k_scale": "K 的尺度张量",
+    "v_scale": "V 的尺度张量"
+   },
+   "ret": "CompiledFunction",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 53,
+   "needle": "_FP8_PROBABILITY_LOG2_SCALE = 8.0",
+   "title": "乘 2⁸",
+   "body": "E4M3 最大 448：概率乘 2⁸ 后最大 256，小概率不至于下溢成 0；2 的幂在 P / l 中精确抵消。"
+  },
+  {
+   "line": 103,
+   "needle": "packed_ones = fx.Int32(0x38383838).ir_value()",
+   "title": "四个 1.0",
+   "body": "0x38 是 E4M3 的 1.0：与它做 dot4 就是把 4 个 FP8 值（量化后）加起来。"
+  },
+  {
+   "line": 252,
+   "needle": "K_STRIDE = HEAD_DIM + 4",
+   "title": "K 行填充",
+   "body": "K tile 每行 D + 4 字节（4 字节填充）。"
+  },
+  {
+   "line": 272,
+   "needle": "V_T_STRIDE_BYTES = BLOCK_N + 4",
+   "title": "Vᵀ 的行",
+   "body": "Vᵀ[d][kv]：每个 d 一行，KV 方向连续、多 4 字节填充；GEMM2 读一行里连续 8 个字节。"
+  },
+  {
+   "line": 303,
+   "needle": "q_buf = ptr_buf_tensor(Q, fx.Int32, unit_elems=2, unit_stride=1)",
+   "title": "类型化的 V# 视图",
+   "body": "全局访问走 V# 视图：Q 一次读 2 个 dword（8 个 FP8 = 一个 B 片段），K/V 一次读 16 B。"
+  },
+  {
+   "line": 309,
+   "needle": "q_scale = fx.Float32(ptr_buf_tensor(q_scale_ptr, fx.Float32)[0])",
+   "title": "尺度在设备上读",
+   "body": "尺度是 1 元素设备张量：kernel 序言里读出，主机不必 .item() 同步。"
+  },
+  {
+   "line": 346,
+   "needle": "lds_i8_ptr = fx.recast_iter(",
+   "title": "同一块 LDS 的字节视图",
+   "body": "Vᵀ 的转置写是逐字节的，需要 i8 指针；其余读写用 dword 视图。"
+  },
+  {
+   "line": 571,
+   "needle": "c_sm_scale_log2e_rt = (c_sm_scale_log2e_rt == c_zero_f).select(",
+   "title": "尺度为 0",
+   "body": "q·k 尺度为 0 时换成最小正规数：−inf 仍是 −inf，有限分数都等于 0。"
+  },
+  {
+   "line": 582,
+   "needle": "_v_vecs_init = coop_load_v_global(fx.Uint64(0))",
+   "title": "V 总是跨迭代预取",
+   "body": "FP8 版不分 causal：第一个 V tile 在循环前发出，之后每次迭代末尾发下一个。"
+  },
+  {
+   "line": 609,
+   "needle": "# ==== GEMM1: S = K @ Q^T (fp8 WMMA) ====",
+   "title": "FP8 的 GEMM1",
+   "body": "K 片段从打包 LDS 读 2 个 dword（64 位），Q 片段在寄存器里：每个 K 步两条 FP8 WMMA。"
+  },
+  {
+   "line": 670,
+   "needle": "coop_store_v_lds(_v_vecs_prefetch)",
+   "title": "转置写入",
+   "body": "上一迭代发出的 V 读结果在这里转置写进 LDS（Vᵀ[d][kv]）。"
+  },
+  {
+   "line": 719,
+   "needle": "safe_next_kv_start = _next_kv_tile_start(",
+   "title": "越界就回到 0",
+   "body": "最后一次预取的地址回到 tile 0：读一个合法地址，结果不用。"
+  },
+  {
+   "line": 739,
+   "needle": "inv_l = _fmul_scalar(inv_l, v_scale)",
+   "title": "v_scale 并进 1/l",
+   "body": "O = (Σ p·v_fp8)·v_scale / l：尺度只在最后乘一次；P 与 l 中的 2⁸ 互相抵消。"
+  },
+  {
+   "line": 805,
+   "needle": "\"llvm_options\": {\"enable-post-misched\": False, \"lsr-drop-solution\": True},",
+   "title": "LLVM 选项",
+   "body": "与 BF16 版相同的两项 LLVM 调优。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    598,
+    621
+   ],
+   "title": "FP8 循环的头部与 GEMM1 的地址",
+   "html": "<p>同 BF16 版取出循环携带值、K 进 LDS 并屏障。K 片段的列以 dword 计：K 步 ks 的 16 个 FP8 是 4 个 dword，klane 再偏 2 个 dword。</p>"
+  },
+  {
+   "lines": [
+    682,
+    713
+   ],
+   "title": "FP8 GEMM2",
+   "html": "<p>与 BF16 版相同的“先发下一组 LDS 读、再做 WMMA”的交错；不同在于 Vᵀ 片段是同一 d 行里连续的 8 个字节，一条 64 位 LDS 读。</p>"
+  },
+  {
+   "lines": [
+    732,
+    747
+   ],
+   "title": "尾声：v_scale 并进 1/l",
+   "html": "<p>1/l 先乘 v_scale，再乘到 8 个 d 值上，转 bf16 后经 V# 视图一次写 16 B。</p>"
+  }
+ ],
+ "vars": {
+  "lane16": [
+   "Uint64（VGPR）",
+   "0..15",
+   "lane % 16：B / D 片段的列 = 本 lane 的 Q 行；A 片段的行。"
+  ],
+  "klane": [
+   "Uint64（VGPR）",
+   "0 / 1",
+   "lane // 16：选 K（或 D 片段的行）的前 / 后 8 个。"
+  ],
+  "q_b_packs": [
+   "list[[i32, i32]]（VGPR）",
+   "[D/16]",
+   "本 lane 的 Q 行每 16 个 d 中的 8 个 E4M3 字节（2 个 dword）：GEMM1 的 B 片段。",
+   "rdna4_b"
+  ],
+  "s_accs": [
+   "list[8×f32]（VGPR）",
+   "[NUM_S_ACCS]",
+   "Sᵀ 累加器，布局同 BF16 版。",
+   "rdna4_d"
+  ],
+  "o_accs": [
+   "list[8×f32]（VGPR）",
+   "[D/16]",
+   "Oᵀ 累加器，布局同 BF16 版。",
+   "rdna4_d"
+  ],
+  "p_packs": [
+   "list[[i32, i32]]",
+   "[NUM_S_ACCS]",
+   "每个 Sᵀ 累加器的 8 个概率打包成 2 个 dword 的 E4M3：GEMM2 的 B 片段。",
+   "rdna4_b"
+  ],
+  "K_STRIDE": [
+   "int",
+   "D + 4 字节",
+   "K tile 的行跨度（字节），含 4 字节填充。"
+  ],
+  "K_STRIDE_I32": [
+   "int",
+   "(D + 4) / 4",
+   "K tile 的行跨度（dword）。"
+  ],
+  "V_T_STRIDE_BYTES": [
+   "int",
+   "BLOCK_N + 4",
+   "Vᵀ tile 每个 d 行的字节数（KV 方向连续，含 4 字节填充）。"
+  ],
+  "V_T_STRIDE_I32": [
+   "int",
+   "(BLOCK_N + 4) / 4",
+   "Vᵀ 行跨度（dword）。"
+  ],
+  "q_scale": [
+   "Float32",
+   "",
+   "Q 的 per-tensor 反量化尺度（序言里从设备张量读出）。"
+  ],
+  "k_scale": [
+   "Float32",
+   "",
+   "K 的尺度。"
+  ],
+  "v_scale": [
+   "Float32",
+   "",
+   "V 的尺度，最后乘进 1/l。"
+  ],
+  "c_sm_scale_log2e_rt": [
+   "Float32",
+   "",
+   "q_scale·k_scale·sm_scale·log2e：反量化与 softmax 缩放合成一个系数；为 0 时换成 2⁻¹²⁶。"
+  ],
+  "c_probability_log2_scale": [
+   "Float32 常量",
+   "8",
+   "概率的指数偏移：p·2⁸ 让最大概率 256 落在 E4M3（最大 448）的范围内。"
+  ],
+  "_v_vecs_prefetch": [
+   "list[16×i8]（VGPR）",
+   "[NUM_BATCHES_KV]",
+   "上一迭代末尾发出的 V 全局读结果。"
+  ],
+  "lds_i32_ptr": [
+   "LDS 指针（i32）",
+   "",
+   "LDS 的 dword 视图起点：K 打包读写与 Vᵀ 片段读用它。"
+  ],
+  "lds_i8_ptr": [
+   "LDS 指针（i8）",
+   "",
+   "同一块 LDS 的字节视图：只用于 V 的转置逐字节写。"
+  ],
+  "k_load_layout": [
+   "Layout",
+   "(BLOCK_N, 每行线程数)",
+   "协作加载的线程 → (行, 行内线程) 映射。"
+  ],
+  "k_lds_i32_layout": [
+   "Layout",
+   "(BLOCK_N, D/4)",
+   "K tile 在 LDS 的 dword 坐标 → 偏移，行跨度 K_STRIDE_I32。"
+  ],
+  "VEC_WIDTH": [
+   "int",
+   "16",
+   "协作加载每线程 16 个 FP8 = 一条 16 B 读。"
+  ],
+  "KERNEL_NAME": [
+   "str",
+   "",
+   "带 head 数、D、tile 与开关的 kernel 符号名。"
+  ],
+  "q_buf": [
+   "V# 视图",
+   "",
+   "Q 的 dword 视图，一次读 2 个 dword。"
+  ],
+  "k_buf": [
+   "V# 视图",
+   "",
+   "K 的 dword 视图，一次读 4 个 dword（16 B）。"
+  ],
+  "v_buf": [
+   "V# 视图",
+   "",
+   "V 的 dword 视图，一次读 16 B。"
+  ],
+  "o_buf": [
+   "V# 视图",
+   "",
+   "O 的 bf16 视图，一次写 8 个。"
+  ]
+ }
+}

@@ -1,0 +1,153 @@
+{
+ "mod_doc": "buffer 资源描述符（V#）与 buffer_load / buffer_store 的封装（各架构共用）；RDNA 的差别在 flags 字。",
+ "func_docs": {
+  "_get_buffer_flags": {
+   "summary": "buffer 资源描述符（V#）的 flags 字（第 127..96 位）：DATA_FORMAT = 7、NUM_FORMAT = 4；RDNA 上再置 bit 24（保留位，必须为 1）与 OOB_SELECT = 2（不做越界检查，与 LLVM 的 boundsCheck=false 一致）。CDNA 为 0x20070，RDNA 为 0x21020070。",
+   "params": {
+    "arch": "目标架构（None 时读环境变量 FLYDSL_GPU_ARCH）"
+   },
+   "ret": "int：flags 字"
+  },
+  "_unwrap_value": {
+   "summary": "逐层剥掉 ArithValue / 数值包装，拿到底层 ir.Value。",
+   "params": {
+    "value": "可能被包装的值"
+   },
+   "ret": "ir.Value",
+   "helper": true
+  },
+  "_ptr8_to_v4i32": {
+   "summary": "把 buffer 资源（!llvm.ptr<8>）重解释为 <4 x i32>：标量 s_buffer_load 的资源操作数要这个类型。",
+   "params": {
+    "ptr8_val": "buffer 资源（!llvm.ptr<8>）"
+   },
+   "ret": "ir.Value（v4i32）",
+   "helper": true
+  },
+  "get_element_ptr": {
+   "summary": "由基址加字节偏移（动态与静态两部分）构造 LLVM GEP。",
+   "params": {
+    "base_ptr": "基址指针",
+    "byte_offset": "动态字节偏移（int、index 或整数值）",
+    "static_byte_offset": "静态字节偏移",
+    "elem_type": "GEP 的元素类型（默认 i8）",
+    "no_wrap_flags": "GEP 的 no-wrap 标志"
+   },
+   "ret": "ir.Value：指针",
+   "helper": true
+  },
+  "BufferResourceDescriptor": {
+   "summary": "buffer 资源描述符的薄封装：基址（uniform，放 SGPR）、stride、num_records（字节）与 flags，存成 !llvm.ptr<8>。",
+   "helper": true
+  },
+  "BufferResourceDescriptor.__init__": {
+   "summary": "用一个 ROCDL 资源值构造描述符对象。",
+   "params": {
+    "self": "描述符对象",
+    "rsrc": "ROCDL 资源值"
+   },
+   "helper": true
+  },
+  "BufferResourceDescriptor.from_memref": {
+   "summary": "由 memref 构造描述符：取对齐基址（可加字节偏移），flags 取自 _get_buffer_flags；num_records 优先用调用者给的字节数，否则 max_size 时取 0xFFFFFFFF，或从静态 memref 类型推出。",
+   "params": {
+    "stride": "结构化缓冲的 stride（连续为 0）",
+    "data_format": "数据格式名（保留参数）",
+    "num_records_bytes": "越界检查用的字节数",
+    "base_byte_offset": "加到基址上的字节偏移"
+   },
+   "ret": "BufferResourceDescriptor",
+   "helper": true
+  },
+  "BufferResourceDescriptor.from_memref._num_records_from_memref_type": {
+   "summary": "尽力从静态 memref 类型推出字节数（形状 × 元素字节）；动态形状时返回 None。",
+   "ret": "int 或 None",
+   "helper": true
+  },
+  "create_buffer_resource_from_addr": {
+   "summary": "由 64 位设备地址构造描述符（没有 memref 时用，例如对端地址）；缓冲内偏移从 0 算起。",
+   "params": {
+    "addr_i64": "64 位设备地址",
+    "num_records_bytes": "缓冲字节数（越界检查用）"
+   },
+   "ret": "ir.Value：V#",
+   "helper": true
+  },
+  "create_buffer_resource": {
+   "summary": "from_memref 的简化封装，直接返回资源值。",
+   "params": {
+    "stride": "stride",
+    "num_records_bytes": "缓冲字节数",
+    "base_byte_offset": "基址字节偏移"
+   },
+   "ret": "ir.Value：V#",
+   "helper": true
+  },
+  "buffer_load": {
+   "summary": "buffer_load：元素偏移乘元素字节数变成字节偏移，带掩码时把无效 lane 的偏移换成 0x7FFFFFFF（越界读回 0）；is_scalar 时改发 s_buffer_load，结果落在 SGPR。",
+   "params": {
+    "offset": "元素偏移（i32）",
+    "vec_width": "向量宽度",
+    "dtype": "元素类型（默认 f32）",
+    "mask": "谓词（假则读 0）",
+    "soffset_bytes": "标量字节偏移（soffset）",
+    "is_scalar": "是否发标量 s_buffer_load"
+   },
+   "ret": "标量或向量",
+   "helper": true
+  },
+  "buffer_store": {
+   "summary": "buffer_store：默认把元素偏移换成字节偏移，带掩码时把无效 lane 的偏移换成 0x7FFFFFFF（越界写被丢弃）。",
+   "params": {
+    "data": "要写的值",
+    "offset": "元素偏移（或字节偏移）",
+    "mask": "谓词（假则丢弃）",
+    "soffset_bytes": "标量字节偏移",
+    "offset_is_bytes": "offset 是否已是字节"
+   },
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 82,
+   "needle": "if is_rdna_arch(arch):",
+   "title": "RDNA 的两个位",
+   "body": "RDNA 上 bit 24 必须为 1，另设 OOB_SELECT；CDNA 上这两个字段都是 0。"
+  },
+  {
+   "line": 84,
+   "needle": "flags |= 2 << 28  # OOB_SELECT = 2 (no bounds checking)",
+   "title": "默认不检查",
+   "body": "OOB_SELECT = 2：不做越界检查。BF16 flash attention 自建的 V# 用 3（按偏移检查、越界读 0）。"
+  },
+  {
+   "line": 460,
+   "needle": "offset = fx.Boolean(_unwrap_value(mask)).select(offset, 0x7FFFFFFF)",
+   "title": "掩码 = 越界",
+   "body": "无效 lane 的偏移换成 0x7FFFFFFF：在做越界检查的描述符下读回 0。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    51,
+    87
+   ],
+   "title": "RDNA 与 CDNA 的 V# flags",
+   "html": "<p>flags 字是 V# 的最高 32 位：数据格式与数字格式两个字段必须非零；RDNA 额外要求保留位 bit 24 为 1，并有 OOB_SELECT 字段选择越界检查方式（0 结构化、2 不检查、3 按偏移检查）。</p>"
+  }
+ ],
+ "vars": {
+  "flags": [
+   "int",
+   "32 位",
+   "V# 的 flags 字。"
+  ],
+  "num_records": [
+   "i64 值",
+   "≤ 0xFFFFFFFF",
+   "越界检查用的缓冲字节数。"
+  ]
+ }
+}

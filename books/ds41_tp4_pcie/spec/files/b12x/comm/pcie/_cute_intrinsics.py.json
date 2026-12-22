@@ -1,0 +1,447 @@
+{
+ "mod_doc": "通信协议用到的内联 PTX：带作用域的 relaxed 读写、跨卡屏障、graph epoch 推进、BF16/FP16 打包与运算等。",
+ "func_docs": {
+  "f32_as_u32": {
+   "summary": "把 FP32 的位模式原样当作 u32（mov.b32，不做数值转换）。TP8 owner 路径用它把 FP32 局部和装进 16 B 向量写。",
+   "params": {
+    "value": "要重解释的浮点数",
+    "loc": [
+     "关键字参数",
+     "MLIR 源位置（DSL 内部用）"
+    ],
+    "ip": [
+     "关键字参数",
+     "MLIR 插入点（DSL 内部用）"
+    ]
+   },
+   "ret": "Uint32：同一 32 位位模式",
+   "helper": true
+  },
+  "ld_global_u64": {
+   "summary": "普通（weak）64 位全局读 ld.global.u64，不带作用域，不能用于跨设备同步。本树中没有调用者。",
+   "ret": "Uint64：读到的值",
+   "helper": true
+  },
+  "ld_global_nc_u64": {
+   "summary": "经只读（非一致）缓存路径读 64 位，只适合 kernel 运行期间不变的设备表（如指针表）。本树中没有调用者。",
+   "params": {
+    "addr": "不可变表项的地址"
+   },
+   "ret": "Uint64：表项",
+   "helper": true
+  },
+  "ld_global_u32": {
+   "summary": "普通 32 位全局读（weak）。本树中没有调用者。",
+   "ret": "Uint32：读到的值",
+   "helper": true
+  },
+  "ld_global_f32": {
+   "summary": "普通 FP32 全局读。融合 kernel 在 acquire 等待之后用它读同一 GPU 上本行各 CTA 写在信号区里的平方和部分和。",
+   "ret": "Float32：读到的值",
+   "helper": true
+  },
+  "ld_generic_f32": {
+   "summary": "用通用地址（不带 .global 状态空间）读 FP32，可经 UVA 访问任意空间（例如映射的锁页主机内存）。本树中没有调用者。",
+   "params": {
+    "addr": "通用 / UVA 地址"
+   },
+   "ret": "Float32：读到的值",
+   "helper": true
+  },
+  "st_global_u32": {
+   "summary": "普通 32 位全局写。融合 kernel 中最后到达的 CTA 用它把本行到达计数清零。",
+   "ret": "None",
+   "helper": true
+  },
+  "ld_relaxed_sys_global_v4_u32": {
+   "summary": "以系统作用域 relaxed 语义读一条 16 B LL 行（数据 + 代号）。TP2 推送的接收方用它轮询自己显存里对端写来的行；.sys 加 memory clobber 保证每次都真正访存，且不与前后访存被编译器重排。",
+   "params": {
+    "addr": "16 B 对齐的行地址（本地）"
+   },
+   "ret": "Tuple[Uint32, Uint32, Uint32, Uint32]：行内 4 个字"
+  },
+  "st_relaxed_sys_global_v4_u32": {
+   "summary": "以系统作用域 relaxed 语义写一条 16 B LL 行。TP2 推送用它把 {数据, 代号, 数据, 代号} 直接写进对端显存：一次 16 B 的 posted 写，不需要另外的标志。",
+   "params": {
+    "addr": "16 B 对齐的目标地址（通常在对端 BAR1 窗口内）",
+    "v0": "第 0 字（数据）",
+    "v1": "第 1 字（代号）",
+    "v2": "第 2 字（数据）",
+    "v3": "第 3 字（代号）"
+   },
+   "ret": "None"
+  },
+  "add_f16x2": {
+   "summary": "两个打包的 FP16 对逐通道相加（add.rn.f16x2，round-to-nearest）。TP2 推送的 FP16 路径用它直接相加本地与对端数据。",
+   "params": {
+    "left": "两个 FP16",
+    "right": "两个 FP16"
+   },
+   "ret": "Uint32：两个 FP16 之和",
+   "helper": true
+  },
+  "add_bf16x2": {
+   "summary": "两个打包的 BF16 对逐通道相加（add.rn.bf16x2，舍入一次）。TP2 推送用它把本地与对端数据直接在 BF16 上相加，不经 FP32 累加器。",
+   "params": {
+    "left": "两个 BF16",
+    "right": "两个 BF16"
+   },
+   "ret": "Uint32：两个 BF16 之和",
+   "helper": true
+  },
+  "st_global_f32": {
+   "summary": "普通 FP32 全局写。融合 kernel 用它把本 CTA 的平方和部分和写进本端信号区。",
+   "ret": "None",
+   "helper": true
+  },
+  "unpack_f16x2": {
+   "summary": "把一个 u32 拆成两个 FP16 并转为 FP32（低半字在前），转换是精确的。",
+   "params": {
+    "value": "两个打包的 FP16"
+   },
+   "ret": "Tuple[Float32, Float32]：(低半字, 高半字)",
+   "helper": true
+  },
+  "unpack_bf16x2": {
+   "summary": "把一个 u32 拆成两个 BF16 并转为 FP32（低半字在前），转换是精确的；FP32 累加的入口。",
+   "params": {
+    "value": "两个打包的 BF16"
+   },
+   "ret": "Tuple[Float32, Float32]：(低半字, 高半字)",
+   "helper": true
+  },
+  "pack_f32x2_to_f16x2": {
+   "summary": "两个 FP32 用 round-to-nearest 转成 FP16 并打包，lo 在低 16 位；PTX 指令的第一个源进高半字，所以操作数按先 hi 后 lo 传。",
+   "ret": "Uint32：两个 FP16",
+   "helper": true
+  },
+  "pack_f32x2_to_bf16x2": {
+   "summary": "两个 FP32 各自用 cvt.rn.bf16.f32 转换后打包，lo 在低 16 位；与两次标量 __float2bfloat16 位级一致，不饱和。",
+   "ret": "Uint32：两个 BF16",
+   "helper": true
+  },
+  "pcie_arrive_and_wait": {
+   "summary": "跨 GPU 屏障中一个线程（一条对端连线）的全部动作：系统作用域栅栏 → 本地计数器加一 → 按奇偶选槽 → 用一次 .sys posted 写把计数值写进对端 → 自旋读自己显存中对端写来的槽，直到等于同一计数值。奇偶两个槽保证连续的屏障互不覆盖。",
+   "params": {
+    "self_counter_addr": "本端信号区中（CTA, 对端）计数器地址（本地）",
+    "peer_counter_slot0_addr": "对端信号区中本 rank 那一列在槽 0 的地址（远端）",
+    "wait_counter_slot0_addr": "本端信号区中对端那一列在槽 0 的地址（本地）",
+    "slot_stride_bytes": "两个奇偶槽之间的字节距离"
+   },
+   "ret": "None"
+  },
+  "ld_relaxed_gpu_u32": {
+   "summary": "GPU 作用域 relaxed 读 32 位。kernel 开头用它读本端 graph epoch 和每行 RMS 代号，这两者只需本 GPU 内可见。",
+   "ret": "Uint32：读到的值",
+   "helper": true
+  },
+  "atomic_add_global_u32": {
+   "summary": "全局 32 位原子加 atom.global.add（未写语义与作用域，即 relaxed、GPU 作用域），返回旧值。融合 kernel 用它做每行 CTA 到达计数和代号推进。",
+   "params": {
+    "value": "加数"
+   },
+   "ret": "Uint32：加之前的旧值",
+   "helper": true
+  },
+  "graph_epoch_arrive": {
+   "summary": "每个 CTA 调用一次：原子加到达计数；最后到达者把计数清零、fence.sc.gpu、再把 epoch 原子加一。非最后的 CTA 不自旋，因此对 grid 大小和驻留 CTA 数没有要求；同一 stream 上的下一个 kernel 一定看到完整的推进。pull 与融合 kernel 用它推进双缓冲选槽的 epoch。",
+   "params": {
+    "epoch_addr": "本端信号区中 epoch 字的地址",
+    "arrived_addr": "到达计数的地址"
+   },
+   "ret": "None"
+  },
+  "graph_epoch_arrive_serialized": {
+   "summary": "graph_epoch_arrive 的本地串行化变体：atom.inc 在最后一个 CTA 处自动把到达计数复位，epoch 用普通读改写推进、不加栅栏，靠 kernel 执行次序发布。本树中没有调用者。",
+   "params": {
+    "epoch_addr": "epoch 字地址",
+    "arrived_addr": "到达计数地址",
+    "blocks": "CTA 数"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "plain_graph_epoch_arrive": {
+   "summary": "TP2 推送专用的 epoch 推进：atom.inc 计数，最后到达者把 epoch 加一，到 0xFFFFFFFD 时绕回 0，使线上标签 epoch+2 永远不等于保留的 0 和 1。它与 pull / 融合共用的 epoch 是两个独立计数器。",
+   "params": {
+    "epoch_addr": "本端信号区中推送 epoch 字地址",
+    "arrived_addr": "推送到达计数地址"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "threadfence_gpu": {
+   "summary": "fence.sc.gpu：GPU 作用域的顺序一致栅栏。融合 kernel 用它把部分和写排在到达计数之前，把计数复位排在代号推进之前。",
+   "ret": "None",
+   "helper": true
+  },
+  "spin_until_changed_acquire_gpu": {
+   "summary": "用 ld.acquire.gpu 自旋，直到地址处的值不再等于传入的旧代号。融合 kernel 中非最后到达的 CTA 用它等本行代号推进；acquire 保证之后能读到其他 CTA 已写的部分和。",
+   "params": {
+    "addr": "本行代号地址",
+    "generation": "kernel 开头读到的旧代号"
+   },
+   "ret": "None"
+  },
+  "rsqrt_approx_f32": {
+   "summary": "硬件近似倒数平方根 rsqrt.approx.f32；RMSNorm 用它算 1/sqrt(平方和/hidden + eps)。",
+   "params": {
+    "value": "输入（正数）"
+   },
+   "ret": "Float32：近似的 1/sqrt(value)",
+   "helper": true
+  },
+  "float_order_key": {
+   "summary": "把 FP32 映射成无符号整数，使整数大小次序与浮点次序一致（负数翻转全部位，正数只翻符号位），据 docstring 用于把（分数, 专家号）拼成一个整数键做 max。本树中没有调用者。",
+   "params": {
+    "value": "要编码的浮点数"
+   },
+   "ret": "Uint32：保序键",
+   "helper": true
+  },
+  "redux_max_u32": {
+   "summary": "warp 级无符号最大值，一条 redux.sync.max.u32；cute.arch.warp_redux_sync 只提供浮点版本，而 sm_120a 上 libNVVM 不接受它。本树中没有调用者。",
+   "params": {
+    "value": "本线程的值"
+   },
+   "ret": "Uint32：全 warp 最大值（每个 lane 都得到）",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 4,
+   "needle": "CUDA's default global-memory operations",
+   "title": "为何手写 PTX",
+   "body": "普通 CUDA 全局访存没有跨设备可见性约定；协议记录的每次访问都在这里显式写出作用域（.sys / .gpu）和次序。"
+  },
+  {
+   "line": 63,
+   "needle": "ld.global.nc.u64 $0, [$1];",
+   "title": "只读缓存",
+   "body": ".nc 走非一致的只读缓存路径，只能用于 kernel 期间不变的数据；本树中没有调用者。"
+  },
+  {
+   "line": 154,
+   "needle": "ld.relaxed.sys.global.v4.u32 {$0",
+   "title": "系统作用域读",
+   "body": "relaxed + .sys：每次真正访存、可与其他 GPU 的 .sys 写通信；memory clobber 阻止编译器跨它重排或缓存。"
+  },
+  {
+   "line": 190,
+   "needle": "st.relaxed.sys.global.v4.u32 [$0]",
+   "title": "系统作用域写",
+   "body": "一条 16 B 向量写，目标在对端显存时就是一次 posted 写；每 8 B 自带代号，接收方不依赖整行原子可见。"
+  },
+  {
+   "line": 233,
+   "needle": "add.rn.bf16x2 $0, $1, $2;",
+   "title": "打包相加",
+   "body": "两对 BF16 一条指令相加，结果只舍入一次（RN）；TP2 推送直接用它求两数之和。"
+  },
+  {
+   "line": 323,
+   "needle": "cvt.rn.f16x2.f32 $0, $2, $1;",
+   "title": "操作数顺序",
+   "body": "cvt.f16x2 的第一个源放高半字，所以先传 hi 再传 lo，lo 落在低 16 位。"
+  },
+  {
+   "line": 347,
+   "needle": "cvt.rn.bf16.f32 blo, $1;",
+   "title": "两次标量转换",
+   "body": "逐个 cvt.rn.bf16.f32 再拼接，与 CUDA 的 __float2bfloat16 位级一致，不饱和。"
+  },
+  {
+   "line": 386,
+   "needle": "fence.sc.sys;",
+   "title": "先发布",
+   "body": "系统作用域 SC 栅栏：本线程此前的写（经调用方的 sync_threads 累积到整个 CTA 的暂存写）先于后面写到对端的标志对全系统可见。"
+  },
+  {
+   "line": 390,
+   "needle": "and.b32 parity, val, 1;",
+   "title": "奇偶选槽",
+   "body": "第 n 次屏障用槽 n mod 2；对端最多领先一次，它写下一次同槽的值之前必须等本端先过下一次屏障。"
+  },
+  {
+   "line": 395,
+   "needle": "st.relaxed.sys.global.u32 [peer_addr], val;",
+   "title": "一次 posted 写",
+   "body": "把序号写进对端信号区中属于本 rank 的槽：一个 4 B 的 MWr 经交换机转发，不需要回复。"
+  },
+  {
+   "line": 397,
+   "needle": "ld.relaxed.sys.global.u32 seen, [wait_addr];",
+   "title": "本地自旋",
+   "body": "只轮询自己显存里的槽（本地读，不走 PCIe），直到对端写来的值等于本端序号。"
+  },
+  {
+   "line": 478,
+   "needle": "atom.global.add.u32 prior, [$1], 1;",
+   "title": "到达计数",
+   "body": "每个 CTA 原子加一；只有拿到 blocks-1 的最后一个 CTA 继续往下，其余直接返回，不自旋。"
+  },
+  {
+   "line": 482,
+   "needle": "fence.sc.gpu;",
+   "title": "先复位后推进",
+   "body": "把到达计数清零排在 epoch 加一之前：下一次调用看到新 epoch 时，计数器一定已经复位。"
+  },
+  {
+   "line": 525,
+   "needle": "atom.relaxed.gpu.global.inc.u32 prior, [$1], last;",
+   "title": "inc 自带复位",
+   "body": "atom.inc 在旧值达到 last 时写回 0、否则加一，最后到达者不必再单独清零。"
+  },
+  {
+   "line": 574,
+   "needle": "setp.eq.u32 rollover, generation, 0xfffffffd;",
+   "title": "绕回",
+   "body": "epoch 到 0xfffffffd 后回到 0，标签 epoch+2 不越过 0xFFFFFFFF，0 和 1 永不作为有效标签。"
+  },
+  {
+   "line": 619,
+   "needle": "ld.acquire.gpu.global.u32 seen, [$0];",
+   "title": "acquire 自旋",
+   "body": "GPU 作用域 acquire：看到代号变化后，再读到的部分和一定是最后到达者栅栏之前写好的。"
+  },
+  {
+   "line": 667,
+   "needle": "mul.lo.u32 mask, mask, 0x7fffffff;",
+   "title": "符号翻转",
+   "body": "负数时掩码为全 1（翻转全部位），正数时只翻符号位；无符号比较从而与浮点比较一致。"
+  },
+  {
+   "line": 686,
+   "needle": "which libNVVM",
+   "title": "为何手写",
+   "body": "cute.arch.warp_redux_sync 只暴露浮点版本，sm_120a 上 libNVVM 不接受，所以直接写整数 redux.sync。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    381,
+    400
+   ],
+   "title": "pcie_arrive_and_wait 逐步",
+   "html": "<p>① <code>fence.sc.sys</code>：本线程此前的写（经调用方的 sync_threads 累积到整个 CTA 的暂存写）先对全系统可见。② 读本端计数器、加一、写回，得到本次序号 <code>val</code>；只有这个线程读写它，普通访存即可。③ <code>parity</code> = val &amp; 1 选两个槽之一，地址加 parity × <code>slot_stride_bytes</code>。④ <code>st.relaxed.sys</code> 把 val 写进对端信号区中本 rank 的槽：一个 4 B 的 posted 写。⑤ 用 <code>ld.relaxed.sys</code> 反复读本端信号区中对端的槽，直到等于 val。</p><p>判断用“等于”而不是“大于等于”，所以必须防止对端在本端看到 val 之前改写同一槽。奇偶双槽保证了这一点：对端要写 val+2，必须先过第 val+1 次屏障，而那需要本端先写出 val+1，即本端已经看到了 val。</p>"
+  },
+  {
+   "lines": [
+    473,
+    485
+   ],
+   "title": "graph_epoch_arrive 的汇编",
+   "html": "<p>非最后的 CTA 只做一次原子加就返回，不自旋，因此不要求 grid 全部驻留，grid 大小也可以每次不同。拿到旧值 blocks-1 的最后到达者先把计数写 0，<code>fence.sc.gpu</code> 排序，再把 epoch 原子加一。调用约定：每个 CTA 恰好一次，且本 CTA 用到 epoch 的线程都已读过它；新 epoch 只给同一 stream 上的下一个 kernel 读。</p>"
+  },
+  {
+   "lines": [
+    565,
+    579
+   ],
+   "title": "plain_graph_epoch_arrive 的汇编",
+   "html": "<p><code>atom.inc</code> 在旧值达到 <code>last</code> 时写回 0，自动复位到达计数。最后到达者读 epoch：等于 0xfffffffd 则下一代为 0，否则加一，用普通写写回。TP2 推送的标签是 epoch+2，范围 2 到 0xFFFFFFFF，清零后的 0 和保留的 1 永不当作有效标签；0xfffffffd 是奇数，绕回 0 后选槽仍然交替。最后一代的 kernel 负责排空并清零两个槽。</p>"
+  },
+  {
+   "lines": [
+    662,
+    671
+   ],
+   "title": "float_order_key 的汇编",
+   "html": "<p>符号位为 1（负数）时 <code>mask</code> = 0xFFFFFFFF，翻转全部位，使越负的数越小；正数时 mask = 0x80000000，只翻符号位，使全部正数排在负数之上。于是无符号整数比较与浮点比较一致，可把分数和编号拼成一个键做整数 max。</p>"
+  }
+ ],
+ "vars": {
+  "self_counter_addr": [
+   "Int64",
+   "地址",
+   "本端（CTA, 对端）计数器，只由负责该对端的线程读写"
+  ],
+  "peer_counter_slot0_addr": [
+   "Int64",
+   "地址（远端）",
+   "对端信号区中本 rank 那一列在槽 0 的位置"
+  ],
+  "wait_counter_slot0_addr": [
+   "Int64",
+   "地址（本地）",
+   "本端信号区中对端那一列在槽 0 的位置"
+  ],
+  "slot_stride_bytes": [
+   "Int64",
+   "B（73,728）",
+   "两个奇偶槽的间距"
+  ],
+  "val": [
+   "PTX .b32",
+   "次",
+   "本次屏障序号 = 计数器加一后的值"
+  ],
+  "parity": [
+   "PTX .b32",
+   "0/1",
+   "val 的最低位，选奇偶槽"
+  ],
+  "seen": [
+   "PTX .b32",
+   "—",
+   "自旋时读到的槽值 / 代号"
+  ],
+  "slot_off": [
+   "PTX .b64",
+   "B",
+   "parity × slot_stride_bytes"
+  ],
+  "peer_addr": [
+   "PTX .b64",
+   "地址（远端）",
+   "本次写入的对端槽"
+  ],
+  "wait_addr": [
+   "PTX .b64",
+   "地址（本地）",
+   "本次轮询的本端槽"
+  ],
+  "epoch_addr": [
+   "Int64",
+   "地址",
+   "本端信号区中的 epoch 字"
+  ],
+  "arrived_addr": [
+   "Int64",
+   "地址",
+   "本端信号区中的 CTA 到达计数"
+  ],
+  "blocks": [
+   "Uint32",
+   "CTA",
+   "本次 grid 的 CTA 数"
+  ],
+  "prior": [
+   "PTX .b32",
+   "—",
+   "原子操作返回的旧到达计数"
+  ],
+  "last": [
+   "PTX .b32",
+   "—",
+   "blocks - 1，旧值等于它的 CTA 是最后到达者"
+  ],
+  "next_generation": [
+   "PTX .b32",
+   "代",
+   "TP2 推送的下一代 epoch（含绕回）"
+  ],
+  "rollover": [
+   "PTX .pred",
+   "—",
+   "当前 epoch 是否为 0xfffffffd"
+  ],
+  "mask": [
+   "PTX .u32",
+   "位掩码",
+   "float_order_key 中按符号决定的翻转掩码"
+  ]
+ }
+}

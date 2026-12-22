@@ -1,0 +1,50 @@
+{
+ "mod_doc": "SDMA 带宽测试 kernel：多个 workgroup 共用一条队列的多生产者提交。",
+ "func_docs": {
+  "multiQueueSDMATransferQueueMapWG": {
+   "summary": "带宽测试 kernel：多个 workgroup 共用一条队列，每个 wave 的 lane 0 连续 put，再 signal 一次并等自己的计数，记录起止时间。",
+   "params": {
+    "dstBufs": "每个目的一块缓冲的指针数组",
+    "numOfDestinations": "目的个数",
+    "numOfQueues": "每个目的的队列数",
+    "numOfWGPerQueue": "共用一条队列的 workgroup 数"
+   }
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 47,
+   "needle": "const int queueSelector =",
+   "title": "共用队列",
+   "body": "相邻 numOfWGPerQueue 个 workgroup 共用一条队列：多生产者。"
+  },
+  {
+   "line": 54,
+   "needle": "const size_t offset = blockIdWithInDst * total_size;",
+   "title": "不含 wave 号",
+   "body": "同一 workgroup 的各 wave 拷同一段。"
+  },
+  {
+   "line": 71,
+   "needle": "anvil::put(handle, dstPtr, srcPtr, copy_size);",
+   "title": "put",
+   "body": "CAS 预留、按序发布。"
+  },
+  {
+   "line": 78,
+   "needle": "anvil::signal(handle, signal);",
+   "title": "单独的 ATOMIC",
+   "body": "计数到达即本 wave 的拷贝都完成。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    42,
+    59
+   ],
+   "title": "workgroup → 目的与队列",
+   "html": "<p>每个目的组有 numOfWGPerQueue × numOfQueues 个 workgroup，相邻 numOfWGPerQueue 个共用一条队列；目的号 = blockIdx mod numOfDestinations。offset 只含组内序号，不含 wave 号。</p>"
+  }
+ ]
+}

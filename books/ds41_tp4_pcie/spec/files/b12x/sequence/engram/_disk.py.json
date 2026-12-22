@@ -1,0 +1,414 @@
+{
+ "mod_doc": "disk 模式 Engram 表：在 DiskRowCache 上登记 checkpoint 的权重/标度来源，可选把标度常驻映射主机内存，同步查表。",
+ "func_docs": {
+  "_require_disk_eager": {
+   "summary": "磁盘查表的准备（读盘）必须 eager 执行：torch.compile 追踪中或当前流正在 CUDA graph 捕获时抛错，因为主机 I/O 不能被记进图里。",
+   "params": {
+    "device": "表所在 CUDA 设备"
+   },
+   "ret": "None；违反时抛 RuntimeError",
+   "helper": true
+  },
+  "DiskTable": {
+   "summary": "磁盘模式的一张 Engram 表：调用方注册不可变的 checkpoint 权重/scale 文件（偏移可指向容器文件内部），内部 DiskRowCache 只保留一个批次的映射暂存（max_tokens×24 行，每行 256 B 权重，非常驻时另加 8 B scale），不持有整表。可选 resident_scales 把本分片的 E8M0 scale 一次读进映射的锁页主机内存（ceil(rows/TP)×8 B），省掉 scale 平面的读盘。查表是同步的，prefetch 相关方法只为兼容旧调用方而保留。",
+   "params": {
+    "state": [
+     "_State",
+     "查表准备态（compact_rows=True）"
+    ],
+    "shard_rows": [
+     "int | None",
+     "每个源文件分片的行数；None=整表一个源"
+    ],
+    "queue_depth": [
+     "int",
+     "io_uring 队列深度，默认 128"
+    ],
+    "resident_scales": [
+     "bool",
+     "scale 是否常驻映射主机内存"
+    ],
+    "prefetch": [
+     "bool",
+     "只接受，不起作用"
+    ]
+   },
+   "ret": "—"
+  },
+  "DiskTable.__init__": {
+   "summary": "校验 state 是 CUDA 上的紧凑行查表准备态、resident_scales 与准备时一致，并要求 eager；创建 DiskRowCache（本 rank 分片范围钳到表尾、权重行 256 B、非常驻时 scale 行 8 B），把它的映射暂存作为 weight（视为 float8_e4m3fn）和 scale_bytes。常驻 scale 时另分配 (shard_rows, 8) 的映射锁页主机内存并清零，scale_bytes 改指向它。",
+   "params": {
+    "state": "查表准备态",
+    "shard_rows": "源分片行数；None=整表一个源",
+    "queue_depth": "io_uring 队列深度",
+    "resident_scales": "scale 常驻映射主机内存",
+    "prefetch": "兼容参数，无作用"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "DiskTable.prefetch_pending": {
+   "summary": "恒为 False：同步查表之间没有挂起的读盘。",
+   "ret": "bool：False",
+   "helper": true
+  },
+  "DiskTable.prefetch": {
+   "summary": "空操作，留给仍会调用 prefetch 的调用方；行由 run_lookup 自己读。",
+   "params": {
+    "binding": "查表绑定（忽略）",
+    "token_count": "token 数（忽略）"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "DiskTable.abort_prefetch": {
+   "summary": "空操作：同步查表在一个事务里完成，没有可中止的预取。",
+   "ret": "None",
+   "helper": true
+  },
+  "DiskTable.close": {
+   "summary": "幂等关闭：关闭行缓存（它先等最后一次 GPU 读暂存结束再释放映射内存，事务进行中则拒绝）和常驻 scale 分配，然后标记已关闭。",
+   "ret": "None",
+   "helper": true
+  },
+  "DiskTable._require_open": {
+   "summary": "已关闭时抛 RuntimeError，防止在释放的映射内存上读盘或查表。",
+   "ret": "None",
+   "helper": true
+  },
+  "DiskTable.freeze": {
+   "summary": "确认源齐全后冻结行缓存的源注册；_bind_lookup_state 绑定时调用，此后 add_shard 被拒绝。",
+   "ret": "None",
+   "helper": true
+  },
+  "DiskTable.__enter__": {
+   "summary": "with 入口：确认未关闭并返回自身。",
+   "ret": "DiskTable",
+   "helper": true
+  },
+  "DiskTable.__exit__": {
+   "summary": "with 出口：关闭表，不吞异常。",
+   "params": {
+    "exc_type": [
+     "type | None",
+     "异常类型"
+    ],
+    "exc": [
+     "BaseException | None",
+     "异常对象"
+    ],
+    "traceback": [
+     "TracebackType | None",
+     "回溯"
+    ]
+   },
+   "ret": "bool：False",
+   "helper": true
+  },
+  "DiskTable.__del__": {
+   "summary": "析构时尽力关闭，忽略一切异常。",
+   "ret": "None",
+   "helper": true
+  },
+  "DiskTable.add_shard": {
+   "summary": "注册一个全局源分片（第 index 个分片从文件 path 的 offset 字节开始）。权重平面和非常驻 scale 直接交给 DiskRowCache；常驻 scale 时在锁内检查未冻结、未重复，求源分片与本 rank 分片的交集，用无缓冲 readinto 按 16 MiB 一块直接读进映射主机内存的对应行，短读即报错。与本分片不相交的源直接忽略。",
+   "params": {
+    "index": "源分片序号",
+    "path": "checkpoint 文件路径",
+    "scale": "True=scale 平面，False=权重平面"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "DiskTable.require_complete": {
+   "summary": "检查覆盖本 rank 分片的所有权重源（以及非常驻 scale 源）都已注册；常驻 scale 时再检查对应的 scale 分片都已读入，缺一个就抛 ValueError。",
+   "ret": "None",
+   "helper": true
+  },
+  "DiskTable.stats": {
+   "summary": "返回 DiskRowCache 的读盘计数与暂存大小，加上常驻 scale 字节，并把它计入 owned_host_bytes。",
+   "ret": "dict[str, int | float]：计数与字节数",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 9,
+   "needle": "torch.compiler.is_compiling()",
+   "title": "禁止编译期",
+   "body": "读盘是主机操作，不能出现在 torch.compile 的图里。"
+  },
+  {
+   "line": 12,
+   "needle": "torch.cuda.is_current_stream_capturing()",
+   "title": "禁止图捕获",
+   "body": "CUDA graph 捕获中做主机 I/O 不会被记录，重放时也不会发生。"
+  },
+  {
+   "line": 55,
+   "needle": "if not state.compact_rows or state.resident_scales != resident_scales",
+   "title": "布局一致",
+   "body": "查表 kernel 编译时已固定 COMPACT 与 RESIDENT_SCALES，磁盘表必须匹配。"
+  },
+  {
+   "line": 62,
+   "needle": "max_lookups=state.caps.max_tokens * 24",
+   "title": "批上限",
+   "body": "一批最多 max_tokens×24 次查找；max_tokens=4096 时 98,304 行。"
+  },
+  {
+   "line": 64,
+   "needle": "shard_start=min(state.shard_start, state.table_rows)",
+   "title": "钳到表尾",
+   "body": "末个 rank 的分片尾可能超过表尾，读盘器只看真实行。"
+  },
+  {
+   "line": 66,
+   "needle": "shard_rows=state.table_rows if shard_rows is None",
+   "title": "整表一个源",
+   "body": "缺省把每个平面当作一个整表源文件。"
+  },
+  {
+   "line": 68,
+   "needle": "scale_row_bytes=0 if resident_scales else 8",
+   "title": "scale 平面",
+   "body": "常驻 scale 时读盘器不读 scale，批缓存也不分配 scale 平面。"
+  },
+  {
+   "line": 71,
+   "needle": "self.weight = self._cache.weight.view(torch.float8_e4m3fn)",
+   "title": "暂存即权重",
+   "body": "io_uring 后端的暂存是映射的锁页主机内存，查表 kernel 隔着 PCIe 零拷贝读它。"
+  },
+  {
+   "line": 76,
+   "needle": "self._scale_owner = MappedHostAllocation(",
+   "title": "常驻 scale",
+   "body": "本分片 shard_rows×8 B；TP4 时第 1 层约 732 MiB，需调用方预算。"
+  },
+  {
+   "line": 79,
+   "needle": "self._scale_owner.host_view.zero_()",
+   "title": "先清零",
+   "body": "末个 rank 超出表尾的行保持 0。"
+  },
+  {
+   "line": 94,
+   "needle": "if getattr(self, \"_closed\", True):",
+   "title": "幂等关闭",
+   "body": "构造中途失败时没有 _closed，也按已关闭处理。"
+  },
+  {
+   "line": 128,
+   "needle": "if not (scale and self.resident_scales):",
+   "title": "转交缓存",
+   "body": "权重平面和非常驻 scale 由 DiskRowCache 登记给读盘器。"
+  },
+  {
+   "line": 141,
+   "needle": "first, last = max(start, self.state.shard_start)",
+   "title": "求交集",
+   "body": "只读源分片中落在本 rank 分片内的 scale 行。"
+  },
+  {
+   "line": 149,
+   "needle": "if offset + (end - start) * 8 > os.fstat",
+   "title": "越界检查",
+   "body": "整个源分片的 scale 平面必须在文件内。"
+  },
+  {
+   "line": 154,
+   "needle": "count = source.readinto(data[done : done + (16 << 20)])",
+   "title": "16 MiB 分块",
+   "body": "无缓冲 readinto 直接写入映射主机内存，不经过中间 Python 缓冲。"
+  },
+  {
+   "line": 163,
+   "needle": "if self.resident_scales:",
+   "title": "核对 scale",
+   "body": "覆盖本分片的每个源分片都必须已读入常驻 scale。"
+  },
+  {
+   "line": 175,
+   "needle": "result[\"owned_host_bytes\"] = result[\"owned_host_bytes\"]",
+   "title": "主机字节",
+   "body": "常驻 scale 计入本表占用的主机内存。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    60,
+    70
+   ],
+   "title": "批大小的行缓存",
+   "html": "<p><code>DiskRowCache</code> 只分配一批的暂存：<code>max_tokens*24</code> 行，每行 256 B 权重加 8 B scale（常驻 scale 时为 0）。分片范围钳到表尾后交给 native 读盘器；<code>queue_depth</code> 是 io_uring 同时在途的请求数。</p>"
+  },
+  {
+   "lines": [
+    73,
+    80
+   ],
+   "title": "常驻 scale",
+   "html": "<p>分配本分片 <code>(shard_rows, 8)</code> 的映射锁页主机内存，保留 checkpoint 原始 E8M0 字节、不重新量化；<code>scale_bytes</code> 改指向它的设备视图，kernel 按 <code>row-START</code> 直接取，每次查表只为权重读盘。</p>"
+  },
+  {
+   "lines": [
+    139,
+    158
+   ],
+   "title": "读常驻 scale 分片",
+   "html": "<p>源分片覆盖全局行 <code>[start, end)</code>，与本 rank 分片求交得 <code>[first, last)</code>，目标是映射主机内存中对应的切片。先检查整个源分片的 scale 平面在文件范围内，再 seek 到交集首行，以无缓冲 <code>readinto</code> 每次最多 16 MiB 读满；读到 0 字节即视为短读报错。</p>"
+  },
+  {
+   "lines": [
+    160,
+    168
+   ],
+   "title": "完整性检查",
+   "html": "<p>行缓存检查覆盖本分片的每个源分片都已登记权重（及非常驻 scale）；常驻 scale 时再按同样的分片区间检查 <code>_scale_sources</code>。绑定（<code>freeze</code>）前必须通过。</p>"
+  }
+ ],
+ "vars": {
+  "state": [
+   "_State",
+   "—",
+   "所属查表准备态"
+  ],
+  "_closed": [
+   "bool",
+   "—",
+   "是否已关闭"
+  ],
+  "resident_scales": [
+   "bool",
+   "—",
+   "scale 是否常驻映射主机内存"
+  ],
+  "_scale_sources": [
+   "set[int]",
+   "—",
+   "已读入的常驻 scale 源分片序号"
+  ],
+  "_scale_owner": [
+   "MappedHostAllocation | None",
+   "[shard_rows, 8] B",
+   "常驻 scale 的映射锁页主机内存"
+  ],
+  "_cache": [
+   "DiskRowCache",
+   "—",
+   "批大小的行暂存与 io_uring 读盘器"
+  ],
+  "weight": [
+   "torch.Tensor float8_e4m3fn",
+   "[max_tokens*24, 256]",
+   "暂存行的设备视图（映射主机内存）"
+  ],
+  "scale_bytes": [
+   "torch.Tensor uint8",
+   "[max_tokens*24, 8] 或 [shard_rows, 8]",
+   "暂存或常驻的 scale"
+  ],
+  "shard_rows": [
+   "int | None",
+   "行",
+   "每个源文件分片的行数"
+  ],
+  "queue_depth": [
+   "int",
+   "个",
+   "io_uring 队列深度"
+  ],
+  "prefetch": [
+   "bool",
+   "—",
+   "兼容参数，无作用"
+  ],
+  "max_lookups": [
+   "int",
+   "行",
+   "一批最多查找数 max_tokens*24"
+  ],
+  "table_rows": [
+   "int",
+   "行",
+   "本层全表行数"
+  ],
+  "weight_row_bytes": [
+   "int",
+   "B",
+   "权重行 256 字节"
+  ],
+  "scale_row_bytes": [
+   "int",
+   "B",
+   "scale 行 8 字节；常驻时 0"
+  ],
+  "index": [
+   "int",
+   "—",
+   "源分片序号"
+  ],
+  "path": [
+   "str",
+   "—",
+   "checkpoint 文件"
+  ],
+  "offset": [
+   "int",
+   "B",
+   "平面首字节在文件中的偏移"
+  ],
+  "scale": [
+   "bool",
+   "—",
+   "注册的是否为 scale 平面"
+  ],
+  "start": [
+   "int",
+   "行",
+   "源分片首行（全局）"
+  ],
+  "end": [
+   "int",
+   "行",
+   "源分片尾后一行（全局）"
+  ],
+  "first": [
+   "int",
+   "行 / 分片",
+   "交集首行；require_complete 中为首个分片号"
+  ],
+  "last": [
+   "int",
+   "行 / 分片",
+   "交集尾后一行；require_complete 中为尾后分片号"
+  ],
+  "view": [
+   "torch.Tensor uint8",
+   "[last-first, 8]",
+   "常驻 scale 的主机视图切片"
+  ],
+  "data": [
+   "memoryview",
+   "B",
+   "view 的字节视图，readinto 的目标"
+  ],
+  "done": [
+   "int",
+   "B",
+   "已读字节"
+  ],
+  "count": [
+   "int",
+   "B",
+   "一次 readinto 读到的字节"
+  ],
+  "result": [
+   "dict",
+   "—",
+   "统计结果"
+  ]
+ }
+}

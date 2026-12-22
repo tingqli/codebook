@@ -1,0 +1,2 @@
+<p>epilogue 钩子：任务的 K-loop 结束后不再等待任何信号，此时 wave 0 对本 XCD 队列 <code>lane0_add</code> 抢下一张票，结果放进 <code>holder</code>，
+由任务返回给主循环、在下一次 take_ticket 里直接使用。原子的往返延迟藏在 epilogue 的访存之下（不预取时 holder 是 -1，take_ticket 不会丢票）。</p>

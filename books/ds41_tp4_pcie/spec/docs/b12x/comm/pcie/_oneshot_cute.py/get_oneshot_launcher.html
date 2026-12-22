@@ -1,0 +1,1 @@
+<p>按 (dtype, world, rank, 是否暂存, 是否设备选槽, 偏置, 传输, 线程, 设备) 缓存编译好的 launcher；rank 与 world 是编译期常量，所以每张卡编自己的那一份。成功构造后把键记进 <code>_PREPARED_ONESHOT_LAUNCHERS</code>，捕获期间主机侧先查这个集合，没准备过就拒绝。</p>

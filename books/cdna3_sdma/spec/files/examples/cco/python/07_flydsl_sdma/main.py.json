@@ -1,0 +1,105 @@
+{
+ "mod_doc": "例 07：用 cco 的 SDMA 做 all-reduce。主机侧建 Communicator、窗口与带 8 条 SDMA 队列的 DevComm；散发 kernel 由线程 0 对每个对端 put、quiet，主机 barrier 后归约 kernel 把本地的几份加起来。需要 MORI_ENABLE_SDMA=1、两个 rank。",
+ "func_docs": {
+  "_make_scatter_kernel": {
+   "summary": "按 rank 生成散发 kernel 的启动器：my_rank 与本 rank 在对端 gather 区的偏移都是追踪时常数。",
+   "ret": "run：@flyc.jit 启动器",
+   "helper": true
+  },
+  "_make_scatter_kernel.scatter_kernel": {
+   "summary": "散发 kernel：线程 0 对每个对端 put 一次（本 rank 输入 → 对端 gather 区第 my_rank 格，队列 0），再逐个 quiet。",
+   "params": {
+    "dev_comm": "DevComm 句柄（ccoDevComm 设备地址）"
+   }
+  },
+  "_make_scatter_kernel.run": {
+   "summary": "散发 kernel 的 @flyc.jit 启动器：一个 block、256 线程。",
+   "params": {
+    "dev_comm": "DevComm 句柄（ccoDevComm 设备地址）"
+   },
+   "helper": true
+  },
+  "_make_reduce_kernel": {
+   "summary": "按 rank 生成归约 kernel 的启动器：来源偏移（自己的 input 与各对端写来的 gather 格）是追踪时常数。",
+   "ret": "run：@flyc.jit 启动器",
+   "helper": true
+  },
+  "_make_reduce_kernel.reduce_kernel": {
+   "summary": "归约 kernel：每线程每次读 16 B，把自己的输入与 gather 区各格相加写到 output（全是本地读）。"
+  },
+  "_make_reduce_kernel.run": {
+   "summary": "归约 kernel 的 @flyc.jit 启动器。",
+   "helper": true
+  },
+  "main": {
+   "summary": "例 07 主程序：检查 world size 与 MORI_ENABLE_SDMA，建 Communicator、窗口和带 8 条 SDMA 队列的 DevComm，依次跑散发与归约并核对结果。",
+   "ret": "int：0 成功，1 失败"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 88,
+   "needle": "dst_off = GATHER_OFF + my_rank * NBYTES",
+   "title": "目的偏移是常数",
+   "body": "kernel 按 rank 特化：每个对端 gather 区里属于我的那一格，偏移在追踪时就定了。"
+  },
+  {
+   "line": 92,
+   "needle": "sdma = cco.DevComm(dev_comm).sdma()",
+   "title": "拿句柄",
+   "body": "只是把 Int64 包一层，不产生指令；在 if 之外建，分支里照样能用（单字段结构）。"
+  },
+  {
+   "line": 93,
+   "needle": "if fx.thread_idx.x == 0:",
+   "title": "只有线程 0",
+   "body": "线程级 put 只有一个活动 lane，走 postSolo：一次预留、一个门铃。"
+  },
+  {
+   "line": 105,
+   "needle": "coop=cco.CoopScope.THREAD,",
+   "title": "没写信号关键字",
+   "body": "保留旧默认：带本地信号，COPY 后面多一个 ATOMIC 给自己的 signalBuf[r·n+0]；这里没人等它。"
+  },
+  {
+   "line": 109,
+   "needle": "sdma.quiet(p, coop=cco.CoopScope.THREAD)",
+   "title": "drain 全部 8 条",
+   "body": "quiet 逐条 drain 发往 p 的全部 n 条队列；只用了队列 0，quiet_queue(p, 0) 更省。"
+  },
+  {
+   "line": 164,
+   "needle": "if os.environ.get(\"MORI_ENABLE_SDMA\")",
+   "title": "主机侧检查",
+   "body": "没有 SDMA 队列时 put 什么也不做、也不报错，所以只能在主机侧挡住；也可以建完 DevComm 后读 sdma_num_queue。"
+  },
+  {
+   "line": 197,
+   "needle": "reqs.sdma_queue_count = SDMA_QUEUES",
+   "title": "每个对端 8 条",
+   "body": "第一个要队列的 DevComm 定下 n，所有 rank 要一样；n ≥ 2 时第二条落到奇数号引擎（小包更快）。"
+  },
+  {
+   "line": 201,
+   "needle": "scatter(dc.ptr, win.handle)",
+   "title": "Int64 实参",
+   "body": "启动器参数标成 Int64，64 位地址才不会被截断。"
+  },
+  {
+   "line": 203,
+   "needle": "comm.barrier()  # every peer",
+   "title": "第二次 barrier",
+   "body": "quiet 只说明我的拷贝执行完了；别人写给我的是否到了，要靠这次 barrier（或者 remote_signal + wait_signal）。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    69,
+    83
+   ],
+   "title": "常数与窗口布局",
+   "html": "<p>两个 rank、每个 1 MiB 的 f32。窗口 <code>[input | gather（WS 格）| output]</code>：gather 的第 p 格收 rank p 的输入，自己那格不用。SDMA_QUEUES = 8 是每个对端要的队列数，例子只用队列 0。</p>"
+  }
+ ]
+}

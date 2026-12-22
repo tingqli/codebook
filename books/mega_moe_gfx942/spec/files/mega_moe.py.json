@@ -1,0 +1,357 @@
+{
+ "mod_doc": "MegaMoEGfx942：面向 gfx942（MI300X / MI325X / MI308X）的 EP4/EP8 a8w4 MegaMoE 层，接口对齐 MegaMoEV2。Main（`main.py`）与 Hybrid（`hybrid.py`：main 任务 + `large_m/` 256-row 任务）每次调用在共享行缓冲上依次运行 quant、prep、plan、持久化 mega kernel 与 finish；Small_M（`small_m.py`）针对 decode 小 batch 单次 launch 全包（需独占整张 GPU）。`forward(..., counts=)` 按 `route_policy` 选路；各 rank 必须以相同顺序构造并调用。显存占用：EP8 top-6 下 `max_tok_per_rank` 2K/4K/8K/16K 分别占 MORI 堆 0.42/0.82/1.63/3.24 GiB + Device 显存 0.21/0.41/0.81/1.62 GiB，Hybrid 额外加 0.02~0.15 GiB 转置 scale。数值约定：x 支持 `per_1x128` 或 `per_token` FP8 量化；`per_1x128` 下累加器按相邻 128-K 组 scale 比值动态重缩放；GEMM1 输出按 `per_1x128` 量化，所有量化器 scale 均为 `max(amax, 2^-117) / 240`。",
+ "func_docs": {
+  "device_cus": {
+   "summary": "获取当前设备的真实 CU 数（用于设置 grid，区别于仅用于选配置表的 `CU_NUM`）。",
+   "ret": "",
+   "helper": "当前设备的真实 CU 数（grid 按它定；不是用来选调优配置的 CU_NUM）。"
+  },
+  "eligible": {
+   "summary": "判断当前构建与硬件是否支持该层：gfx942（304 或 80 CU）、EP4/EP8、a8w4 SiLU、属于 DeepSeek-V4-Flash / MiMo-V2.6-Flash / DeepSeek-V4.1-Flash 维度（允许最多 +50% 冗余 expert），且单卡 `w1` 小于 2 GiB。",
+   "ret": ""
+  },
+  "_mtype_local": {
+   "summary": "读取 amdgpu 本地显存 MTYPE 参数（0 表示默认 RW），不可读时返回 `None`。",
+   "ret": "",
+   "helper": "读 amdgpu 的 <code>mtype_local</code>（0 = RW，默认）：跨 XCD 的等待只失效 L1，依赖它。"
+  },
+  "_on": {
+   "summary": "将 `None`、torch stream、`fx.Stream` 或裸句柄统一包装为 CUDA stream 上下文管理器。",
+   "ret": ""
+  },
+  "_bound": {
+   "summary": "兼容 MegaMoEV2 的只读绑定权重属性：直接赋值会报错，必须通过 `bind_weights` 重绑。",
+   "params": {
+    "key": [
+     "str",
+     "_W 中的键"
+    ]
+   },
+   "ret": ""
+  },
+  "_bound.refuse": {
+   "summary": "只读属性 setter：拒绝直接赋值 _s1_w1/w2 等权重属性，提示必须使用 bind_weights。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": "raises AttributeError"
+  },
+  "MegaMoEGfx942": {
+   "summary": "单卡 EP4/EP8 a8w4 MoE 层实例（构造为集体操作）。同一实例的所有调用必须在单条 stream 上串行有序执行（依赖跨卡 `epoch`）。Main/Hybrid 因 BF16 原子加顺序不固定而不具位级可复现性；Small_M 按 slot 顺序求和可位级复现。内部持有 Main、Hybrid（除非 `large_m_enabled=False`）及可选 Small_M。`check_route=True` 时每次调用会跨卡比对所选路径。跨 XCD 等待仅失效 L1，要求本地显存为默认的 `MTYPE_RW`。",
+   "ret": ""
+  },
+  "MegaMoEGfx942.__init__": {
+   "summary": "初始化单卡 MegaMoEGfx942：校验准入与 MTYPE_RW、确定 RoutePolicy、集体分配共享 RowBuffers 与各路径 Runtime。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ],
+    "max_tok_per_rank": [
+     "int",
+     "每卡一次调用的最大 token 数（决定缓冲大小）"
+    ],
+    "small_m_mtprs": [
+     "Iterable[int]",
+     "small_M 要支持的每卡 token 数（取最大值；空：不建 small_M）"
+    ],
+    "large_m_enabled": [
+     "bool | None",
+     "是否建 hybrid 路径（None：建）"
+    ],
+    "route_policy": [
+     "RoutePolicy | None",
+     "路径分流阈值策略"
+    ],
+    "check_route": [
+     "bool",
+     "调试：每次调用先跨卡比对所选路径"
+    ],
+    "x_quant": [
+     "str",
+     "x 的 FP8 量化：per_1x128 或 per_token"
+    ]
+   },
+   "ret": "None"
+  },
+  "MegaMoEGfx942._check_capacities": {
+   "summary": "在首次集体分配前校验容量是否超出内核可寻址范围，并返回 Extend 路径所需的接收行数。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ],
+    "small_mtpr": [
+     "int",
+     "small_M 每卡 token 上限（0：不建）"
+    ]
+   },
+   "ret": ""
+  },
+  "MegaMoEGfx942.prepare_weights": {
+   "summary": "静态方法：将单层本地 expert 的标准 aiter a16w4 preshuffle 权重（`w1` 满足 `gate_up=False`）离线转换为内核所需的 fd2 格式（每层仅需一次）。",
+   "ret": ""
+  },
+  "MegaMoEGfx942._weight_dict": {
+   "summary": "构建内核权重参数字典：首次绑定时按 `(id, data_ptr)` 校验并缓存 `tail_exp`，仅持有弱引用以避免阻止旧权重释放。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": ""
+  },
+  "MegaMoEGfx942._check_weights": {
+   "summary": "校验四份权重是否为本卡设备上连续的 `prepare_weights` 输出字节张量。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": ""
+  },
+  "MegaMoEGfx942.bind_weights": {
+   "summary": "绑定（或切换）一层已转换好的 fd2 权重，首次绑定时自动校验形状并缓存 tail_exp。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": "None"
+  },
+  "MegaMoEGfx942.bind_layer": {
+   "summary": "兼容 MegaMoEV2 的按层槽绑定接口，直接转发到 bind_weights。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": "None"
+  },
+  "MegaMoEGfx942.select_layer_state": {
+   "summary": "空实现：gfx942 无需按层切换协议状态。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": ""
+  },
+  "MegaMoEGfx942.preload_aot_bundles": {
+   "summary": "空实现：暂未内置 AOT bundle，内核在首次调用时 JIT 编译。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": ""
+  },
+  "MegaMoEGfx942.small_m_mtpr": {
+   "summary": "`forward_small_m` 支持的最大单卡 token 数（0 表示未启用）。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": ""
+  },
+  "MegaMoEGfx942.large_m_available": {
+   "summary": "是否已构建运行 `large_M` 任务的 Hybrid 路径（对齐 MegaMoEV2 的 `large_m_available`）。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": ""
+  },
+  "MegaMoEGfx942.route": {
+   "summary": "返回本次调用将选用的路径（`SMALL_M` / `MAIN` / `HYBRID`）：依据全卡行数列表 `counts` 或统一 `max_tokens` 由 `route_policy` 决定；二者皆不传时永不选 `small_M` 或 `main_only`。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": ""
+  },
+  "MegaMoEGfx942._counts": {
+   "summary": "校验 counts 长度等于 world_size 且每项在 [0, max_tok_per_rank] 内，返回 int 列表。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": "list[int]"
+  },
+  "MegaMoEGfx942._pick": {
+   "summary": "确定本次调用的 `(路径, 最忙卡行数)`，并拒绝本实例未构建的路径。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": ""
+  },
+  "MegaMoEGfx942._check_route": {
+   "summary": "`check_route=True` 调试用：通过 `torch.distributed` 默认组跨卡比对所选路径，不一致时直接报错。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": ""
+  },
+  "MegaMoEGfx942._routes": {
+   "summary": "规范化路由输入：越界 expert id 置为 -1（int32），权重转为 f32。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ],
+    "topk_ids": [
+     "Tensor int32/int64 [T, topk]",
+     "路由的 expert id"
+    ]
+   },
+   "ret": ""
+  },
+  "MegaMoEGfx942.forward": {
+   "summary": "主前向入口：`x bf16 [T, H]`、`wts f32 [T, topk]`、`topk_ids [T, topk]` → 返回 `bf16 [T, H]`（内部缓冲视图，下次调用覆写）。无效 id 始终跳过、输出始终切片。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ],
+    "topk_ids": [
+     "Tensor int32/int64 [T, topk]",
+     "路由 expert id（越界视为不路由）"
+    ],
+    "slice_output": [
+     "bool",
+     "兼容参数，无作用（输出总是切到 T 行）"
+    ],
+    "mask_invalid_slots": [
+     "Any",
+     "兼容参数，无作用（无效 id 总被跳过）"
+    ]
+   },
+   "ret": ""
+  },
+  "MegaMoEGfx942._extend": {
+   "summary": "获取非 `small_M` 路径对应的 `ExtendRuntime` 实例。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": ""
+  },
+  "MegaMoEGfx942._main_only": {
+   "summary": "判断当前调用在 Hybrid 路径下是否应仅运行 main 任务（由 `route_policy.hybrid_main_only` 决定）。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": ""
+  },
+  "MegaMoEGfx942.forward_prequant": {
+   "summary": "接收已量化输入的 `forward`（`x_q float8_e4m3fnuz [T, H]`，`scales f32 [T, H/128]` 或 `per_token` 下 `[T, 1]`），仅支持 Main 或 Hybrid 路径。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ],
+    "x_q": [
+     "Tensor float8_e4m3fnuz [T, H]",
+     "已量化的 x"
+    ],
+    "scales": [
+     "Tensor f32 [T, H/128] 或 [T, 1]",
+     "x 的 scale（per_token 时每行一个）"
+    ],
+    "mask_invalid_slots": [
+     "Any",
+     "兼容参数，无作用"
+    ]
+   },
+   "ret": ""
+  },
+  "MegaMoEGfx942.forward_small_m": {
+   "summary": "兼容 MegaMoEV2 的小 batch 入口；`max_tokens` 为所有 rank 中最大行数（MI308X 上同时用于选 kernel 变体）。要求整张 GPU 的所有 CU 同时常驻其 grid，执行期间不可有其他 stream 占用 CU。",
+   "params": {
+    "self": [
+     "Self",
+     "当前类实例"
+    ]
+   },
+   "ret": ""
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 39,
+   "needle": "_XCDS = {304: 8, 80: 4}",
+   "title": "硬件规格映射",
+   "body": "支持 MI300X/MI325X (304 CU, 8 XCD) 与 MI308X (80 CU, 4 XCD)。XCD 数量决定了持久化内核的本地任务队列映射方式。"
+  },
+  {
+   "line": 52,
+   "needle": "def eligible(",
+   "title": "准入条件检查",
+   "body": "校验：EP4/EP8、<code>quant=='a8w4'</code>、<code>act=='silu'</code>、运行时架构为 <code>gfx942</code>、模型维度属于支持列表（DeepSeek-V4/V4.1/MiMo-V2.6，允许最多 +50% 冗余 expert），且单卡 <code>w1</code> 小于 2 GiB（满足 32-bit V# buffer 偏移）。"
+  },
+  {
+   "line": 74,
+   "needle": "def _mtype_local(",
+   "title": "MTYPE_RW 跨 XCD 一致性检查",
+   "body": "读取内核参数 <code>/sys/module/amdgpu/parameters/mtype_local</code>。值为 0 (MTYPE_RW) 时，跨 XCD 的 L2 由硬件 probe 保持一致，因此 <code>spin_ge</code> 只需失效 L1（<code>buffer_inv sc0</code>）而不必全刷 L2。"
+  },
+  {
+   "line": 106,
+   "needle": "class MegaMoEGfx942:",
+   "title": "核心对外类：单 Stream 串行约束",
+   "body": "所有路径共享同一套单调递增 <code>epoch</code>，只有上次调用的最后一个 kernel 才推进它；因此同一实例的多次调用必须在同一 stream 串行执行。多 batch 重叠需创建多个实例。"
+  },
+  {
+   "line": 237,
+   "needle": "shared = RowBuffers(",
+   "title": "共享大缓冲设计",
+   "body": "<code>_main</code> 和 <code>_hybrid</code> 共用同一份 <code>RowBuffers</code>（MORI 对称堆 + 本地 Device 显存），因为单次调用只走其中一条路径，省去一半显存占用。"
+  },
+  {
+   "line": 272,
+   "needle": "def _weight_dict(",
+   "title": "弱引用权重缓存",
+   "body": "按 <code>(id, data_ptr)</code> 缓存权重校验结果与 <code>tail_exp</code> 视图，并用 <code>weakref.ref</code> 避免阻止旧权重被 GC；如果底层显存地址被新 tensor 复用，通过弱引用比对自动失效重建。"
+  },
+  {
+   "line": 346,
+   "needle": "def route(",
+   "title": "全卡一致的路由决策",
+   "body": "根据各卡 token 数列表 <code>counts</code>（或统一的 <code>max_tokens</code>）选择 <code>SMALL_M</code> / <code>MAIN</code> / <code>HYBRID</code>。若不传 <code>counts</code>，永远不走 <code>small_M</code> 或 <code>main_only</code> 规则。"
+  },
+  {
+   "line": 453,
+   "needle": "def forward(",
+   "title": "主推理入口",
+   "body": "校验输入形状与 dtype 后按 <code>_pick</code> 分发：<code>small_M</code> 走单次 launch 的 <code>SmallMRuntime</code>；<code>main</code>/<code>hybrid</code> 走 5-kernel <code>ExtendRuntime</code>。"
+  }
+ ]
+}

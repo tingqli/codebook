@@ -1,0 +1,563 @@
+{
+ "mod_doc": "gfx1201 的 BF16 / F16 flash attention 前向：一个 wave32 管 16 行 Q，K、V 经 VGPR 协作进 LDS，两次 WMMA 都算转置，V 的全局读跨拍预取。",
+ "func_docs": {
+  "get_flash_attn_lds_bytes": {
+   "summary": "BF16/F16 kernel 的静态 LDS 用量：K、V 各一块 BLOCK_N 行的 tile，行跨度 head_dim + 4 个元素（+4 是错开 bank 的填充），每元素 2 字节。主机侧用它判断所选 tile 是否超出 gfx1201 每个 WG 的 64 KiB。",
+   "params": {
+    "block_n": "KV tile 行数 BLOCK_N"
+   },
+   "ret": "int：2 × block_n × (head_dim + 4) × 2 字节"
+  },
+  "build_flash_attn_func_module": {
+   "summary": "构建 gfx1201 的 BF16/F16 Flash Attention 前向：把形状与开关烘进闭包常量，定义 LDS 结构、kernel 体和 JIT 启动器，返回可调用的 _launch（附 .compile）。一个 WG 处理 BLOCK_M 行 Q，每个 wave32 管 16 行；沿 KV 每次推进 BLOCK_N。",
+   "params": {
+    "num_heads": "head 数 H（Q/K/V 同为 H，不支持 GQA）；烘进 kernel 的寻址常量",
+    "head_dim": "head 维度 D：≥ 64 且是 32 的倍数",
+    "causal": "是否因果 mask（causal 时 Q 与 KV 同长）",
+    "waves_per_eu": "占用率提示（rocdl.waves_per_eu），默认 2",
+    "block_m": "一个 WG 的 Q 行数 BLOCK_M，默认 128（16 的倍数）",
+    "block_n": "每次 KV 迭代的 KV 行数 BLOCK_N，默认 32（32 的倍数）",
+    "lds_vec_width": "协作加载每线程一次读的元素数：8 或 16（默认 16，环境变量 FLYDSL_FLASH_ATTN_FUNC_ENABLE_LDS_VEC16=0 时为 8）",
+    "tail_mask": "非 causal 且 KV 真实长度不是 BLOCK_N 的倍数时为真：最后一个 tile 的补零列要 mask",
+    "cross_attn": "Q 与 KV 长度不同（cross attention）：K/V 寻址用 seq_len_kv",
+    "daz": "是否给 kernel 加 denormal 清零、no-nans、unsafe-fp-math 属性"
+   },
+   "ret": "Callable：_launch(Q, K, V, O, batch, seq_len, seq_len_kv_real, seq_len_kv, stream=...)"
+  },
+  "build_flash_attn_func_module.SharedStorage": {
+   "summary": "LDS 结构：一个 16 字节对齐的元素数组 kv，前一段是 K tile，后一段是 V tile，各 BLOCK_N × (D + 4) 个元素。",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel": {
+   "summary": "kernel 体：从 block_idx 拆出 (batch, Q tile, head)，Q 片段常驻寄存器；KV 循环里 K 协作进 LDS、算 Sᵀ = K·Qᵀ、mask 与在线 softmax、预取的 V 写进 LDS、算 Oᵀ += Vᵀ·Pᵀ；最后乘 1/l，每 lane 写出本行 8 个连续元素。"
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel._fmax": {
+   "summary": "两个 f32 取最大值（maximumf：NaN 传播）。",
+   "ret": "Float32",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel._as_elem_ptr": {
+   "summary": "取张量的 64 位基址，重解释成元素类型的全局指针；之后用 add_offset + make_view 做向量读写。",
+   "params": {
+    "tensor": "kernel 参数张量（Q/K/V/O）"
+   },
+   "ret": "全局元素指针",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel._bounds_checked_buf_ptr": {
+   "summary": "手工构造 V 的 buffer 描述符（V#）：flags = DATA_FORMAT 7 | NUM_FORMAT 4 | bit 24（RDNA 必须为 1）| OOB_SELECT 3（按偏移与 num_records 比较，越界读返回 0）。V 的尾 tile 预取因此不需要分支。",
+   "params": {
+    "ptr": "V 本 batch 切片的元素指针",
+    "num_records_bytes": "切片字节数（硬件越界检查的上限）"
+   },
+   "ret": "BufferDesc 地址空间的指针（V#）",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.wmma_acc": {
+   "summary": "执行一条 BF16/F16 的 16×16×16 WMMA：A、B 各 8 个元素、C 为 8 个 f32，装进寄存器片段后由 FlyDSL 的 gfx120x WMMA atom 做 C += A·B。",
+   "params": {
+    "a_v8": "A 片段：8 个 bf16/f16",
+    "b_v8": "B 片段：8 个 bf16/f16"
+   },
+   "ret": "8×f32：新的累加器（lane%16 = 列 N，lane/16 选行的前 / 后 8 个）"
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.lds_view": {
+   "summary": "LDS 上从 offset 起 width 个元素的一维视图。",
+   "params": {
+    "offset": "LDS 元素偏移",
+    "width": "元素个数"
+   },
+   "ret": "张量视图",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.lds_load": {
+   "summary": "从 LDS 读 width 个连续元素。",
+   "params": {
+    "offset": "LDS 元素偏移",
+    "width": "读几个元素（默认 1）"
+   },
+   "ret": "向量",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.lds_store": {
+   "summary": "把一个向量写进 LDS。",
+   "params": {
+    "offset": "LDS 元素偏移",
+    "value": "要写的向量"
+   },
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.global_idx": {
+   "summary": "Q / O 的扁平元素下标：((batch × seq_len + token) × H + head) × D + col（BSHD）。",
+   "ret": "元素下标",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.kv_global_idx": {
+   "summary": "K 的扁平下标：同上，序列长度换成 seq_len_kv（cross attention 时与 Q 不同）。",
+   "ret": "元素下标",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.v_idx": {
+   "summary": "V 在本 batch 切片内的下标：batch 偏移已经折进 V 描述符的基址。",
+   "ret": "元素下标",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel._load_global_half_vec": {
+   "summary": "从全局内存读 width 个连续元素（8 个 bf16 = 一条 16 B 读）。",
+   "params": {
+    "elem_ptr": "元素指针或 V# 指针",
+    "width": "读几个元素"
+   },
+   "ret": "向量",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel._store_global_half": {
+   "summary": "向全局内存写一个向量（这里是一行的 8 个 bf16，16 B）。",
+   "params": {
+    "elem_ptr": "输出的元素指针",
+    "val": "要写的向量"
+   },
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel._bitcast_i32": {
+   "summary": "f32 按位重解释为 i32。",
+   "ret": "Int32",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel._pack_bf16_pair": {
+   "summary": "两个 f32 截断成 bf16 拼进一个 i32：hi 保留高 16 位，lo 右移 16 位放进低半。",
+   "params": {
+    "lo": "放进低 16 位的 f32",
+    "hi": "放进高 16 位的 f32",
+    "shift": "常量 16",
+    "mask": "常量 0xFFFF0000"
+   },
+   "ret": "Int32（两个 bf16）",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.bf16_trunc_pack_v8": {
+   "summary": "8 个 f32 截断（不舍入）成 8 个 bf16：每对用两条位运算拼成一个 dword，比逐个舍入转换省指令；P 落在 [0, 1]，截断误差可以接受。",
+   "params": {
+    "f32_vals": "8 个 f32 概率"
+   },
+   "ret": "8×bf16：GEMM2 的 B 片段"
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.k_buf_base": {
+   "summary": "第 buf_id 个 K 缓冲在 LDS 中的起始元素偏移（本 kernel 只有一个）。",
+   "params": {
+    "buf_id": "缓冲号（Python int 或运行时值）"
+   },
+   "ret": "Int64",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.v_buf_base": {
+   "summary": "V 缓冲的起始偏移（紧接在 K 缓冲之后）。",
+   "params": {
+    "buf_id": "缓冲号"
+   },
+   "ret": "Int64",
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.coop_load_k": {
+   "summary": "全 WG 协作把一个 K tile（BLOCK_N 行 × D）从显存搬进 LDS：线程按行优先编号，每线程一次读 VEC_WIDTH 个元素，写到 LDS 的 row × (D + 4) 处；最后一批不满时加谓词。",
+   "params": {
+    "buf_id": "LDS 缓冲号（只有 0）"
+   }
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel._v_store_row_major": {
+   "summary": "把 8 个 V 元素写进 LDS 的 V tile（行优先，行跨度 D + 4）。",
+   "params": {
+    "v_base": "V 缓冲起点",
+    "load_col_base": "本线程向量的起始列",
+    "col_extra": "向量内的 8 元素段偏移",
+    "vec": "8 个 V 元素"
+   },
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.coop_load_v_global": {
+   "summary": "发出一个 V tile 的全局读，结果留在寄存器里不写 LDS，让读延迟与 GEMM1、softmax 重叠。读走带 OOB 检查的 V#，越界部分读成 0；多出来的线程把行号回绕到 tile 内（其值不会写入）。",
+   "ret": "list：每线程 NUM_V_VECS 个 8 元素向量"
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.coop_store_v_lds": {
+   "summary": "把预取在寄存器里的 V 写进 LDS（softmax 之后、GEMM2 之前）；最后一批的越界线程跳过。",
+   "params": {
+    "vecs": "coop_load_v_global 返回的寄存器向量",
+    "buf_id": "LDS 缓冲号"
+   },
+   "helper": true
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel.reduction_peer": {
+   "summary": "取另一个半 wave（lane xor 16）上的同名值：Sᵀ 中一个 Q 行的分数分在 lane l 与 l + 16，lane 内归约后一次交换即可合并。",
+   "params": {
+    "v_f32": "本 lane 的 f32 值"
+   },
+   "ret": "Float32"
+  },
+  "build_flash_attn_func_module.flash_attn_func_kernel._load_v_rowmajor": {
+   "summary": "为 GEMM2 读一个 Vᵀ 的 A 片段：lane%16 定 D 维的一列，klane 选 KV 的前 / 后 8 行，从行优先的 V tile 里逐个读这一列的 8 个元素（读时转置）。",
+   "params": {
+    "st_kv_base_val": "KV 子块（32 行）的起始行",
+    "pks_val": "子块内第几个 16 行（0 / 1）",
+    "dc_val": "D 维第几个 16 列段",
+    "v_base": "V 缓冲起点（默认参数绑定）"
+   },
+   "ret": "8 元素向量：Vᵀ 的 A 片段"
+  },
+  "build_flash_attn_func_module.launch_flash_attn_func": {
+   "summary": "JIT 启动器：grid = batch × Q tile 数 × head 数，block = BLOCK_SIZE；给 kernel 加 waves_per_eu、flat_work_group_size 与 DAZ 属性。"
+  },
+  "build_flash_attn_func_module._launch": {
+   "summary": "调用入口：取出 stream，经 _run_compiled 发射（首次编译并执行，之后走缓存的快速发射）。",
+   "helper": true
+  },
+  "build_flash_attn_func_module._compile": {
+   "summary": "只编译：flyc.compile 返回编译好的函数，给测试与预热用。",
+   "ret": "CompiledFunction",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 112,
+   "needle": "K_STRIDE = HEAD_DIM + 4",
+   "title": "行填充",
+   "body": "K、V 每行多留 4 个元素（8 字节）：不做 swizzle，靠填充错开各行起始 bank。"
+  },
+  {
+   "line": 131,
+   "needle": "# Buffer loads cap at dwordx4",
+   "title": "16 B 一条",
+   "body": "一条 buffer/global 读最多 dwordx4（16 B = 8 个 bf16），VEC_WIDTH = 16 时一行分两次读。"
+  },
+  {
+   "line": 185,
+   "needle": "flags = (7 << 12) | (4 << 15) | (1 << 24) | (3 << 28)",
+   "title": "RDNA 的 V# flags",
+   "body": "bit 24 在 RDNA 上必须为 1；OOB_SELECT = 3 按偏移检查 num_records，越界读返回 0、越界写丢弃（buffer_ops 的 RDNA 默认是 2：不检查）。"
+  },
+  {
+   "line": 201,
+   "needle": "wmma_atom = fx.make_mma_atom(",
+   "title": "gfx120x WMMA",
+   "body": "fx.rocdl.WMMA 在 gfx120x 上选 MmaOpGFX120X_WMMAType：16×16×16，A/B 每 lane 8 个元素（v8 ABI），没有 RDNA3 的半 wave 复制。"
+  },
+  {
+   "line": 254,
+   "needle": "q_tile_idx = num_q_tiles - fx.Uint64(1) - _q_tile_linear",
+   "title": "长 tile 先发",
+   "body": "causal 时越靠后的 Q tile 要扫的 KV 越多；倒过来编号，让最长的 tile 先上，尾部更整齐。"
+  },
+  {
+   "line": 272,
+   "needle": "v_buf_ptr = _bounds_checked_buf_ptr(",
+   "title": "按 batch 切的 V#",
+   "body": "基址先加上 batch 偏移，num_records = 本 batch 的 V 字节数（主机侧保证 < 2³²）；之后 v_idx 不含 batch 项。"
+  },
+  {
+   "line": 405,
+   "needle": "q_b_packs = []",
+   "title": "Q 常驻寄存器",
+   "body": "每 lane 读自己 Q 行的 D/16 段 × 8 个元素，整个 KV 循环当 GEMM1 的 B 片段用，不进 LDS。"
+  },
+  {
+   "line": 421,
+   "needle": "return fx.Float32(v_f32).shuffle_xor(shuf_16_i32, width_i32)",
+   "title": "xor 16",
+   "body": "一个 Q 行的 KV 分数分在 lane l 与 l + 16 两处：lane 内归约后一次跨半 wave 交换就合并完。"
+  },
+  {
+   "line": 434,
+   "needle": "PREFETCH_V_ACROSS_ITERS = not CAUSAL",
+   "title": "V 预取的两种距离",
+   "body": "非 causal：V 在上一迭代末尾就发出，跨迭代留在寄存器；causal：在本迭代开头发出，少占一份 VGPR。"
+  },
+  {
+   "line": 467,
+   "needle": "wave_needs_kv_tile = fx.Int32(kv_block_start) < wave_kv_limit_i32",
+   "title": "整 wave 跳过",
+   "body": "causal 时 KV tile 的起点已越过本 wave 的最后一行，就不做两个 GEMM；屏障与写 LDS 照常参加。"
+  },
+  {
+   "line": 471,
+   "needle": "# S = K @ Q^T",
+   "title": "算 Sᵀ",
+   "body": "K 作 A（KV × D）、Q 作 B（D × Q）：结果 Sᵀ 的布局（lane%16 = Q 行、8 个 KV 值）正是下一个 WMMA 的 B 片段。"
+  },
+  {
+   "line": 504,
+   "needle": "tile_needs_mask = max_kv_col_i32 > q_start_i32",
+   "title": "只 mask 对角 tile",
+   "body": "KV tile 的最后一列不超过 Q tile 的第一行时整块可见，跳过 mask。"
+  },
+  {
+   "line": 545,
+   "needle": "diff = fx.math.fma(s_raw[r], c_sm_scale_log2e, neg_scaled_max)",
+   "title": "一条 FMA",
+   "body": "exp((s − m)·scale) = exp2(s·c − m·c)，c = scale·log2e：一条 FMA 加一条 exp2。"
+  },
+  {
+   "line": 559,
+   "needle": "coop_store_v_lds(_v_vecs_tile, 0)",
+   "title": "V 这时才写 LDS",
+   "body": "V 的全局读在 GEMM1 之前就发出了，到这里早已到达；写进 LDS 后一次屏障就能开始 GEMM2。"
+  },
+  {
+   "line": 571,
+   "needle": "p_packs_st.append(bf16_trunc_pack_v8(p_slice))",
+   "title": "P 不出寄存器",
+   "body": "Sᵀ 累加器的 8 个值就是 B 片段的 8 个元素：只做 f32 → bf16 打包，没有 lane 间交换。"
+  },
+  {
+   "line": 592,
+   "needle": "v_elems.append(fx.ptr_load(lds_kv + fx.Int32(v_lds_idx)))",
+   "title": "读时转置",
+   "body": "V 在 LDS 里是行优先：Vᵀ 片段的 8 个元素在 8 个不同的 KV 行，逐个读出；FP8 版改为写 LDS 时转置。"
+  },
+  {
+   "line": 612,
+   "needle": "if const_expr(has_next):",
+   "title": "LDS 读提前一步",
+   "body": "下一组 Vᵀ 片段的 LDS 读在本组 WMMA 之前发出，读延迟藏在 WMMA 后面。"
+  },
+  {
+   "line": 637,
+   "needle": "_v_vecs_tile = coop_load_v_global(next_kv_start)",
+   "title": "下一个 tile 的 V",
+   "body": "非 causal：本迭代末尾就发出下一 tile 的 V 读，作为循环携带值进入下一迭代；最后一次读在界外，OOB_SELECT = 3 让它读成 0。"
+  },
+  {
+   "line": 655,
+   "needle": "d_col = fx.Int64(dc * D_CHUNK) + klane * 8",
+   "title": "8 个连续输出",
+   "body": "Oᵀ 累加器里一个 lane 持有 Q 行 lane%16 的 8 个连续 d：转 bf16 后一条 16 B 写出。"
+  },
+  {
+   "line": 678,
+   "needle": "passthrough_entries = (",
+   "title": "DAZ 与快速数学",
+   "body": "denormal 清零、no-nans、unsafe-fp-math：softmax 的 exp2 与 FMA 走最快的形式。"
+  },
+  {
+   "line": 688,
+   "needle": "\"rocdl.waves_per_eu\": waves_per_eu,",
+   "title": "占用率提示",
+   "body": "waves_per_eu 默认 2；flat_work_group_size 固定为 BLOCK_SIZE，编译器按它分配寄存器。"
+  },
+  {
+   "line": 709,
+   "needle": "\"llvm_options\": {\"enable-post-misched\": False, \"lsr-drop-solution\": True},",
+   "title": "LLVM 选项",
+   "body": "关闭 post-RA 机器调度、打开 lsr-drop-solution：这个 kernel 固定的两项 LLVM 调优。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    446,
+    469
+   ],
+   "title": "KV 循环的头部",
+   "html": "<p>取出循环携带的 m、l、O 与预取的 V；全 WG 把本 tile 的 K 搬进 LDS 并屏障；causal 时在这里发出本 tile 的 V 全局读，并判断本 wave 是否整块被 mask。</p>"
+  },
+  {
+   "lines": [
+    474,
+    496
+   ],
+   "title": "GEMM1：每个 K 步两条 WMMA",
+   "html": "<p>D 维每 16 个一个 K 步；每个 32 行的 KV 子块拆成上下两个 16 行，各读一个 K 片段（LDS 16 B），与同一个 Q 片段做 WMMA，得到两个 Sᵀ 累加器。</p>"
+  },
+  {
+   "lines": [
+    528,
+    557
+   ],
+   "title": "在线 softmax",
+   "html": "<p>行最大值：lane 内取 NUM_S_VALS 个分数的最大值，再与 lane xor 16 合并；新的最大值算出校正因子 corr。概率用一条 FMA 加一条 exp2；行和同样 lane 内求和再合并一次。O 累加器整体乘 corr。</p>"
+  },
+  {
+   "lines": [
+    595,
+    630
+   ],
+   "title": "GEMM2：LDS 读与 WMMA 交错",
+   "html": "<p>先读第一组 Vᵀ 片段；之后每一步先发出下一组的 LDS 读，再做本组的 WMMA，最后换组。D 维每 16 一个累加器，KV 子块内的两个 16 行是两个 K 步。</p>"
+  },
+  {
+   "lines": [
+    645,
+    657
+   ],
+   "title": "尾声：乘 1/l 写回",
+   "html": "<p>循环结束后每 lane 有一个 l，与 8 个 d 值相乘后转成 bf16；越界的 Q 行不写。每个累加器写出 8 个连续元素（16 B）。</p>"
+  }
+ ],
+ "vars": {
+  "lane16": [
+   "Uint64（VGPR）",
+   "0..15",
+   "lane % 16：WMMA 片段的行 / 列号。A 片段里是行 M；B 与 D 片段里是列 N，在本 kernel 中就是本 lane 负责的 Q 行。"
+  ],
+  "klane": [
+   "Uint64（VGPR）",
+   "0 / 1",
+   "lane // 16：A/B 片段里选 K 的前 / 后 8 个，D 片段里选行的前 / 后 8 个。"
+  ],
+  "wave_id": [
+   "Uint64",
+   "0..NUM_WAVES−1",
+   "wave 号：wave w 管 Q tile 的第 16w..16w+15 行。"
+  ],
+  "q_b_packs": [
+   "list[8×bf16]（VGPR）",
+   "[D/16]",
+   "本 lane 的 Q 行，每 16 个 d 一段取 8 个（klane 选前 / 后半）：GEMM1 的 B 片段，整个 KV 循环常驻寄存器。",
+   "rdna4_b"
+  ],
+  "s_accs": [
+   "list[8×f32]（VGPR）",
+   "[NUM_S_ACCS]",
+   "Sᵀ 累加器：第 a 个覆盖 KV 位置 16a..16a+15；lane%16 = Q 行，元素 v 是 KV 位置 16a + 8·klane + v。",
+   "rdna4_d"
+  ],
+  "s_raw": [
+   "list[f32]",
+   "[NUM_S_VALS]",
+   "拍平后的分数（mask 过的为 −inf）。"
+  ],
+  "p_vals": [
+   "list[f32]",
+   "[NUM_S_VALS]",
+   "exp2 后的未归一化概率，与 s_raw 一一对应。"
+  ],
+  "o_accs": [
+   "list[8×f32]（VGPR）",
+   "[D/16]",
+   "Oᵀ 累加器：第 dc 个覆盖 d = 16dc..16dc+15；lane%16 = Q 行，元素 v 是 d = 16dc + 8·klane + v。",
+   "rdna4_d"
+  ],
+  "m_running": [
+   "Float32",
+   "每 lane 一个",
+   "本 lane 的 Q 行到目前为止的最大原始分数（未乘 scale）。"
+  ],
+  "l_running": [
+   "Float32",
+   "每 lane 一个",
+   "softmax 分母：按当前最大值归一化的 Σp。"
+  ],
+  "corr": [
+   "Float32",
+   "",
+   "旧最大值到新最大值的校正因子 exp2((m_old − m_new)·scale·log2e)。"
+  ],
+  "c_sm_scale_log2e": [
+   "Float32 常量",
+   "",
+   "sm_scale·log2(e)：exp(x·scale) 写成 exp2(x·scale·log2e)。"
+  ],
+  "K_STRIDE": [
+   "int",
+   "D + 4",
+   "K tile 在 LDS 的行跨度（元素）：+4 的填充错开各行起始 bank。"
+  ],
+  "V_STRIDE": [
+   "int",
+   "D + 4",
+   "V tile 的行跨度（元素）。"
+  ],
+  "BLOCK_M": [
+   "int",
+   "默认 128",
+   "一个 WG 的 Q 行数 = 16 × wave 数。"
+  ],
+  "BLOCK_N": [
+   "int",
+   "默认 32",
+   "每次 KV 迭代的 KV 行数（K_SUB_N = 32 的倍数）。"
+  ],
+  "NUM_S_ACCS": [
+   "int",
+   "BLOCK_N / 16",
+   "Sᵀ 累加器个数（每个 16 个 KV 位置）。"
+  ],
+  "D_CHUNKS": [
+   "int",
+   "D / 16",
+   "Oᵀ 累加器个数。"
+  ],
+  "VEC_WIDTH": [
+   "int",
+   "8 / 16",
+   "协作加载每线程一次读的元素数；16 时一行分两条 16 B 读。"
+  ],
+  "_v_vecs_tile": [
+   "list[8×bf16]（VGPR）",
+   "[NUM_V_VECS]",
+   "预取在寄存器里的 V，softmax 之后才写进 LDS。"
+  ],
+  "wave_needs_kv_tile": [
+   "Boolean",
+   "",
+   "causal 时本 wave 的 16 行用不用得到这个 KV tile；整块被 mask 的 wave 跳过两个 GEMM。"
+  ],
+  "kv_upper": [
+   "Int64",
+   "",
+   "KV 循环上界：causal 取 Q tile 末行（不超过 seq_len），否则取 KV 真实长度。"
+  ],
+  "q_row": [
+   "Uint64",
+   "",
+   "本 lane 负责的 Q 行（序列内）。"
+  ],
+  "q_in_bounds": [
+   "Boolean",
+   "",
+   "Q 行是否在补齐前的长度内；越界行读 0、不写回。"
+  ],
+  "v_buf_ptr": [
+   "V# 指针",
+   "",
+   "本 batch 的 V 切片的 buffer 描述符：OOB_SELECT = 3，num_records = 切片字节数。"
+  ],
+  "k_pack_a": [
+   "8×bf16（VGPR）",
+   "",
+   "GEMM1 的 A 片段：KV 行 = 子块首行 + lane%16，d 从 16·ks + 8·klane 起 8 个。",
+   "rdna4_a"
+  ],
+  "cur_v_packs": [
+   "list[8×bf16]（VGPR）",
+   "[N_SUB_TILES]",
+   "GEMM2 当前要用的 Vᵀ A 片段（下一组的 LDS 读已在 WMMA 前发出）。",
+   "rdna4_a"
+  ],
+  "p_packs_all": [
+   "list[list[8×bf16]]",
+   "[N_SUB_TILES][2]",
+   "P 打包成 bf16 的 B 片段，直接取自 Sᵀ 累加器。",
+   "rdna4_b"
+  ],
+  "NUM_BATCHES_KV": [
+   "int",
+   "",
+   "协作加载一个 tile 要几批（每批每线程读一个向量）。"
+  ],
+  "KV_NEEDS_GUARD": [
+   "bool",
+   "",
+   "最后一批是否不满、需要越界保护。"
+  ],
+  "THREADS_PER_ROW_LOAD": [
+   "int",
+   "D / VEC_WIDTH",
+   "一行 K/V 由几个线程合作读。"
+  ],
+  "PREFETCH_V_ACROSS_ITERS": [
+   "bool",
+   "非 causal 为真",
+   "V 的全局读是否提前一整个迭代发出（跨迭代留在寄存器）。"
+  ]
+ }
+}

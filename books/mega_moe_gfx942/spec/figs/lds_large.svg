@@ -1,0 +1,7 @@
+
+    <svg viewBox="0 0 330 78" width="330" height="78">
+      <text x="6" y="13" font-size="10" font-weight="700" fill="#79c0ff">Large_M 64 KiB LDS 布局 (A 32K + B 32K)</text>
+      <rect x="6" y="22" width="156" height="30" rx="4" fill="#2563eb" fill-opacity="0.30" stroke="#60a5fa"/><text x="84" y="40" text-anchor="middle" font-family="monospace" font-size="9" fill="#e6edf3">A: 4×64r Pkts (32 KiB)</text>
+      <rect x="168" y="22" width="156" height="30" rx="4" fill="#2da44e" fill-opacity="0.30" stroke="#3fb950"/><text x="246" y="40" text-anchor="middle" font-family="monospace" font-size="9" fill="#e6edf3">B_BASE: Held W (32 KiB)</text>
+      <text x="6" y="69" font-family="monospace" font-size="8.8" fill="#9da7b3">全部 16B XOR Swizzle；ab[0..4] 任务间复用为领票区</text>
+    </svg>

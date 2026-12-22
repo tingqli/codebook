@@ -1,0 +1,1 @@
+<p>keep 的 lane 用 LDS 原子 s_run 拿段内序号 j，dest_tok = s_base + j（超过 max_recv 的丢弃）。所有路由 lane 写 tok_map（发往哪个 rank 的哪个槽，丢弃的写哨兵）；再用 ds_bpermute 把每个路由的槽号广播给同一 token 的 lane，填 destTokId 有序的元数据 SoA：专家号、权重、源位置，量化线格式时还有 scale 行。</p>

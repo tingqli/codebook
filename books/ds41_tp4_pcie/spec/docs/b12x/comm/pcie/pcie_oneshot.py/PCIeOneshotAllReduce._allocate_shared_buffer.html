@@ -1,0 +1,1 @@
+<p>四个阶段各有一次集体裁决（<a class="line-jump" data-jump="b12x/comm/pcie/pcie_oneshot.py::_exchange_setup_failures"><code>_exchange_setup_failures</code></a>）。导出成功但交换失败时，本地分配不能立刻释放（对端可能已经打开了它），于是被“保留”进一个可重试的票据里，交给后续的集体重试或进程退出时清理。</p>

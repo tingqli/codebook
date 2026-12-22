@@ -1,0 +1,540 @@
+{
+ "mod_doc": "PLE 与 Engram 共用的磁盘行暂存：映射锁页主机内存（cudaHostAlloc Mapped|WC）与按批读行的 DiskRowCache（io_uring 或 GDS）。",
+ "func_docs": {
+  "_check_cuda": {
+   "summary": "把 cuda-python 运行时调用返回的错误码转成 RuntimeError。cudaHostAlloc、cudaHostGetDevicePointer、cudaFreeHost 的失败都从这里报出，没有任何回退。",
+   "params": {
+    "error": "运行时调用返回的错误码",
+    "operation": "写进异常消息的操作名"
+   },
+   "ret": "None；失败时抛 RuntimeError",
+   "helper": true
+  },
+  "_contiguous_strides": {
+   "summary": "按行主序（C 连续）计算每一维的元素步长，供 _tensor_from_pointer 给裸指针张量设置 strides。",
+   "ret": "tuple[int, ...]：每维步长（以元素计），最后一维为 1",
+   "helper": true
+  },
+  "_tensor_from_pointer": {
+   "summary": "用 torch 私有接口 _construct_storage_from_data_pointer 在一段外部内存上建不拥有内存的 storage，再 set_ 成给定形状和 dtype 的连续张量。同一块映射的锁页主机内存由它分别包成 CPU 张量和 CUDA 张量；张量不持有分配，释放由调用者负责，torch 缺这个接口时直接报错。",
+   "params": {
+    "pointer": "数据首地址（主机指针或 GPU 侧别名）",
+    "dtype": "元素类型",
+    "device": "张量所属设备：cpu 或 cuda:N",
+    "nbytes": "storage 字节数"
+   },
+   "ret": "torch.Tensor：别名该内存的连续张量，不拥有内存",
+   "helper": true
+  },
+  "MappedHostAllocation": {
+   "summary": "拥有一块 cudaHostAlloc(Mapped | WriteCombined) 分配：页锁定、映射进 GPU 地址空间、写合并的主机内存，以及它的两个别名 host_view（CPU 张量）和 device_view（CUDA 张量）。GPU 经 device_view 的每次加载都是跨 PCIe 对主机 DRAM 的 non-posted 读（零拷贝）；写合并让 CPU 写快、CPU 读很慢，所以只用于 CPU 写、GPU 读的数据。RAM 模式的整张 Engram 分片表和磁盘模式的批暂存都用它。",
+   "params": {
+    "shape": [
+     "tuple[int, ...]",
+     "张量形状"
+    ],
+    "dtype": [
+     "torch.dtype",
+     "元素类型"
+    ],
+    "device": [
+     "torch.device",
+     "映射到的 CUDA 设备（必须带编号）"
+    ]
+   },
+   "ret": "—",
+   "helper": true
+  },
+  "MappedHostAllocation.__init__": {
+   "summary": "检查 device 是带编号的 CUDA 设备、字节数为正，在该设备上下文里 cudaHostAlloc(nbytes, Mapped | WriteCombined)，再用 cudaHostGetDevicePointer 取 GPU 侧别名，分别包成 host_view 与 device_view。建视图出错时立即 cudaFreeHost 再抛出；分配失败不回退到任何其他内存。",
+   "params": {
+    "dtype": "元素类型",
+    "device": "映射到的 CUDA 设备（必须带编号）"
+   },
+   "ret": "None"
+  },
+  "MappedHostAllocation.close": {
+   "summary": "先 torch.cuda.synchronize(device) 等该设备上可能还在读这块内存的 kernel 全部结束，再 cudaFreeHost；重复调用无害。之后 host_view 和 device_view 成为悬空别名，调用者不得再用。",
+   "ret": "None",
+   "helper": true
+  },
+  "MappedHostAllocation.__del__": {
+   "summary": "析构时尽力 close；解释器正在退出（sys 已清空或 is_finalizing）时什么也不做，避免在 CUDA 运行时卸载后调用；异常一律吞掉。",
+   "ret": "None",
+   "helper": true
+  },
+  "DiskRowCache": {
+   "summary": "磁盘行的批大小有界缓存：只保存当前一批最多 max_lookups 行（weight 平面和可选的 scale 平面），不保留文件数据，也不分配整表。io_uring 后端（原生 ple_reader）把行读进映射的锁页主机内存 weight/scale，GPU 查表 kernel 再经 PCIe 读它们；B12X_DISK_BACKEND=gds 时由 GdsRows 读进显存。transaction 把「产生 ID、read_rows、GPU 解码」包成一次独占事务。",
+   "params": {
+    "device": [
+     "torch.device | str",
+     "目标 GPU"
+    ],
+    "max_lookups": [
+     "int",
+     "每批最多查找行数"
+    ],
+    "table_rows": [
+     "int",
+     "全局表行数"
+    ],
+    "shard_start": [
+     "int",
+     "本 TP rank 行区间起点（含）"
+    ],
+    "shard_end": [
+     "int",
+     "本 TP rank 行区间终点（不含）"
+    ],
+    "shard_rows": [
+     "int",
+     "每个检查点源分片的行数"
+    ],
+    "weight_row_bytes": [
+     "int",
+     "每行 weight 字节"
+    ],
+    "scale_row_bytes": [
+     "int",
+     "每行 scale 字节，0 表示无 scale 平面"
+    ],
+    "queue_depth": [
+     "int",
+     "io_uring 槽数（在途读上限）"
+    ]
+   },
+   "ret": "—"
+  },
+  "DiskRowCache.__init__": {
+   "summary": "规范化参数并选后端（环境变量 B12X_DISK_BACKEND，默认 io_uring）：io_uring 后端创建原生 reader，分配锁页的 ids_host（int64 [max_lookups]）和 weight/scale 映射暂存（uint8 [max_lookups, row_bytes]）；再建事务状态：RLock、事件 _ids_ready 和 _cache_done。table_rows 是全局行数，shard_rows 是检查点源分片大小，[shard_start, shard_end) 是本 TP rank 负责的全局行区间，区间外的 ID 读成 0。",
+   "params": {
+    "device": "目标 GPU，不带编号时取当前设备",
+    "max_lookups": "每批最多查找行数；Engram 传 max_tokens × 24",
+    "table_rows": "全局表行数",
+    "shard_start": "本 TP rank 行区间起点（含）",
+    "shard_end": "本 TP rank 行区间终点（不含）",
+    "shard_rows": "每个检查点源分片的行数；Engram 默认等于 table_rows，即整表一个源",
+    "weight_row_bytes": "每行 weight 字节；Engram 为 256（FP8 E4M3）",
+    "scale_row_bytes": "每行 scale 字节；Engram 为 8（E8M0），resident_scales 时为 0",
+    "queue_depth": "io_uring 槽数，默认 64；Engram DiskTable 传 128"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "DiskRowCache._require_open": {
+   "summary": "缓存已关闭时抛 RuntimeError，供各公共方法开头调用。",
+   "ret": "None",
+   "helper": true
+  },
+  "DiskRowCache.__del__": {
+   "summary": "尚未关闭时尽力 close，吞掉异常（例如事务进行中 close 会拒绝）。",
+   "ret": "None",
+   "helper": true
+  },
+  "DiskRowCache.close": {
+   "summary": "持锁关闭：事务进行中拒绝；用过缓存则先在主机上同步 _cache_done，确认最后一批 GPU 读者已读完暂存，再关闭 GDS 后端、释放 scale/weight 映射分配、丢弃原生 reader（capsule 析构释放 io_uring、槽缓冲和文件描述符）。重复调用无害。",
+   "ret": "None",
+   "helper": true
+  },
+  "DiskRowCache.add_shard": {
+   "summary": "注册一个检查点源分片的一个平面：文件路径加该平面首字节在文件中的偏移。与本 rank 行区间不相交的分片静默忽略；冻结后、重复注册、索引越界、负偏移或表没有 scale 平面时报错。io_uring 后端交给 ple_reader_add，它以 O_DIRECT 打开文件并登记为 io_uring 固定文件。",
+   "params": {
+    "shard_index": "源分片号，覆盖全局行 [shard_index × shard_rows, …)",
+    "offset": "该平面首字节在文件中的偏移，可以位于检查点容器内部",
+    "scale": "True 表示 scale 平面，False 表示 weight 平面"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "DiskRowCache.require_complete": {
+   "summary": "检查与 [shard_start, shard_end) 相交的每个源分片都已注册 weight 平面（有 scale 平面时也要 scale），缺哪个报哪个。绑定前就发现缺源，而不是等运行时 ple_plan 报 missing source。",
+   "ret": "None",
+   "helper": true
+  },
+  "DiskRowCache.freeze": {
+   "summary": "校验完整后置 _frozen，之后 add_shard 一律拒绝；Engram 在 bind_lookup 时调用。",
+   "ret": "None",
+   "helper": true
+  },
+  "DiskRowCache.transaction": {
+   "summary": "上下文管理器，一批行的事务边界：禁止在 torch.compile 或 CUDA graph 捕获中使用（读盘是主机同步动作，录不进图）；持 RLock，不可嵌套；进入时让当前流等待上一批的 _cache_done，退出（含异常）时在流上记录新的 _cache_done。调用者须在事务内完成 ID 生成、read_rows 和读暂存的 GPU kernel 发射。",
+   "ret": "Iterator[DiskRowCache]：yield 自身",
+   "helper": true
+  },
+  "DiskRowCache.read_rows": {
+   "summary": "把 GPU 上前 count 个行 ID 拷回主机，并同步把这些行读进暂存：_stage_ids 加 _read_staged。必须在本线程的事务内调用；返回时 weight/scale 暂存已含这一批行（非本 rank 的行为 0）。",
+   "params": {
+    "count": "查找行数，不超过 max_lookups"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "DiskRowCache._stage_ids": {
+   "summary": "校验：在本线程的事务内、count 不超容量、ids 是本设备上连续的 int64 且够长；然后在事务流上把前 count 个 ID 非阻塞拷进锁页的 ids_host，并记录 _ids_ready。只排队不等待，run_lookups 借此先为多张表排好拷贝再并发读盘。",
+   "params": {
+    "count": "查找行数"
+   },
+   "ret": "None",
+   "helper": true
+  },
+  "DiskRowCache._read_staged": {
+   "summary": "主机阻塞在 _ids_ready 上：事务流先等过 _cache_done，所以这一次同步同时保证 ID 已到主机、上一批 GPU 读者已读完暂存，之后主机才写暂存。io_uring 后端调用 ple_reader_run（释放 GIL，同步完成规划、全部读和散射），GDS 后端交给 GdsRows.read。",
+   "params": {
+    "count": "已暂存的 ID 数"
+   },
+   "ret": "None"
+  },
+  "DiskRowCache.stats": {
+   "summary": "汇总上一次读的原生计数器（lookups、requested_bytes、read_bytes、read_calls、unique_blocks、coalesced_reads、submit_calls、耗时）和持久分配，再在 Python 侧补上 ids_host、weight/scale 暂存及主机/显存总占用。read_bytes 与 requested_bytes 之比就是读放大。",
+   "ret": "dict[str, int | float]：计数器与字节账本",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 47,
+   "needle": "getattr(torch._C, \"_construct_storage_from_data_pointer\"",
+   "title": "私有接口",
+   "body": "依赖 torch 私有的外部指针 storage 构造；得到的张量不持有内存，释放归 MappedHostAllocation.close。"
+  },
+  {
+   "line": 81,
+   "needle": "cudart.cudaHostAllocMapped | cudart.cudaHostAllocWriteCombined",
+   "title": "映射+写合并",
+   "body": "Mapped：页锁定并映射进 GPU 地址空间；WriteCombined：CPU 不缓存这段内存，写经写合并缓冲成批送出（快），读不经缓存（很慢）。所以它只适合 CPU 写、GPU 读。"
+  },
+  {
+   "line": 87,
+   "needle": "cudart.cudaHostGetDevicePointer(pointer, 0)",
+   "title": "GPU 侧别名",
+   "body": "同一批物理页在 GPU 地址空间中的地址；GPU 经它的每次加载都是跨 PCIe 的 non-posted 读主机 DRAM。"
+  },
+  {
+   "line": 104,
+   "needle": "cudart.cudaFreeHost(pointer)",
+   "title": "失败即归还",
+   "body": "建视图出错时立即归还锁页内存再抛出，不泄漏大块锁页分配。"
+  },
+  {
+   "line": 114,
+   "needle": "torch.cuda.synchronize(self.device)",
+   "title": "先等 GPU",
+   "body": "释放前等该设备所有工作结束，防止仍在运行的 kernel 读到已归还的页。"
+  },
+  {
+   "line": 120,
+   "needle": "sys.is_finalizing()",
+   "title": "退出时跳过",
+   "body": "解释器关闭阶段 CUDA 运行时可能已卸载，析构不再尝试释放。"
+  },
+  {
+   "line": 166,
+   "needle": "os.environ.get(\"B12X_DISK_BACKEND\", \"io_uring\")",
+   "title": "后端选择",
+   "body": "默认 io_uring：行落在映射主机内存，GPU 经 PCIe 读；gds：cuFile 直接读进显存。"
+  },
+  {
+   "line": 174,
+   "needle": "self._reader = self._native.ple_reader(",
+   "title": "原生 reader",
+   "body": "一次性分配全部 I/O 元数据和 queue_depth 个 64 KiB 槽，之后每批不再分配。"
+  },
+  {
+   "line": 186,
+   "needle": "pin_memory=True",
+   "title": "ID 用可缓存锁页",
+   "body": "ids_host 不用写合并：CPU 要逐个读 ID 来规划读请求。"
+  },
+  {
+   "line": 197,
+   "needle": "self._weight_allocation = MappedHostAllocation(",
+   "title": "批大小暂存",
+   "body": "只分配 max_lookups 行而不是整表；GPU 查表 kernel 读的就是这里。"
+  },
+  {
+   "line": 270,
+   "needle": "if end <= self.shard_start or start >= self.shard_end:",
+   "title": "跳过他人分片",
+   "body": "与本 TP rank 行区间不相交的源静默忽略，不打开文件。"
+  },
+  {
+   "line": 300,
+   "needle": "if torch.cuda.is_current_stream_capturing():",
+   "title": "禁止图捕获",
+   "body": "读盘是主机同步动作，录不进图；图只消费查表后的固定输出。"
+  },
+  {
+   "line": 309,
+   "needle": "stream.wait_event(self._cache_done)",
+   "title": "等上一批读者",
+   "body": "GPU 侧等待：上一批查表 kernel 读完暂存之前，本批流上的后续工作不开始。"
+  },
+  {
+   "line": 315,
+   "needle": "self._cache_done.record(stream)",
+   "title": "标记本批完成",
+   "body": "记录在调用者发射的查表 kernel 之后；下一批事务和 close 都等它。"
+  },
+  {
+   "line": 340,
+   "needle": "copy_(ids.view(-1)[:count], non_blocking=True)",
+   "title": "ID 回主机",
+   "body": "在事务流上异步 D2H，只拷 count 个 int64。"
+  },
+  {
+   "line": 346,
+   "needle": "self._ids_ready.synchronize()",
+   "title": "主机阻塞点",
+   "body": "主机在此等 GPU：ID 已到；且因流先等过 _cache_done，上一批读者已读完暂存，之后才允许写暂存。"
+  },
+  {
+   "line": 350,
+   "needle": "self._native.ple_reader_run(",
+   "title": "同步读盘",
+   "body": "释放 GIL 完成规划、全部 io_uring 读和散射；返回时暂存已就绪。"
+  },
+  {
+   "line": 380,
+   "needle": "result[\"device_staging_bytes\"] =",
+   "title": "显存占用",
+   "body": "只有 GDS 后端占显存；io_uring 后端的暂存和槽缓冲都在主机内存。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    79,
+    107
+   ],
+   "title": "一块内存，两个别名",
+   "html": "<p><code>cudaHostAlloc</code> 返回主机指针，包成 <code>host_view</code>（CPU 张量）；<code>cudaHostGetDevicePointer</code> 返回同一批物理页的 GPU 地址，包成 <code>device_view</code>（CUDA 张量）。数据只有一份：CPU 写进去，GPU kernel 直接读，每次读都穿过 PCIe 到主机 DRAM（零拷贝，non-posted 读，吞吐受在途字节与往返延迟限制）。任一步失败都先 <code>cudaFreeHost</code> 再抛出。</p>"
+  },
+  {
+   "lines": [
+    192,
+    213
+   ],
+   "title": "暂存放在哪",
+   "html": "<p>GDS 后端：<code>GdsRows</code> 在显存中分配 <code>weight</code>/<code>scale</code>，cuFile 先读进显存 arena，再由 Triton kernel 散射。io_uring 后端：两个 <code>MappedHostAllocation</code>，形状 <code>[max_lookups, row_bytes]</code>；<code>weight</code> 是 GPU 别名，<code>_weight_buffer</code> 是交给原生 reader 的 CPU 视图。所以 io_uring 模式下 GPU 查表照样经 PCIe 读主机内存，只是读的是批大小的暂存，而不是整张表。</p>"
+  },
+  {
+   "lines": [
+    265,
+    276
+   ],
+   "title": "源分片注册",
+   "html": "<p>源分片 i 覆盖全局行 [i·<code>shard_rows</code>, (i+1)·<code>shard_rows</code>)，与本 rank 区间 [<code>shard_start</code>, <code>shard_end</code>) 不相交就静默返回，也不记入 <code>_sources</code>（<code>require_complete</code> 只检查相交的分片）。相交的交给原生侧：<code>ple_reader_add</code> 以 O_DIRECT 打开文件、确认文件覆盖整片、登记为 io_uring 固定文件。vLLM 的磁盘 Engram 把整张全局表当作分片 0 注册（<code>shard_rows</code> 等于 <code>table_rows</code>）。</p>"
+  },
+  {
+   "lines": [
+    299,
+    318
+   ],
+   "title": "事务协议",
+   "html": "<p>一次事务就是一批行的完整生命周期：① 进入时当前流 <code>wait_event(_cache_done)</code>，上一批查表 kernel 读完暂存之前本批流上的工作不开始；② 调用者在流上产生 ID，调用 <code>read_rows</code>；③ 调用者在同一流上发射读暂存的查表 kernel；④ 退出（含异常）时 <code>_cache_done.record</code>。整个过程持 <code>_lock</code>，不可嵌套；<code>_transaction_thread</code> 把 <code>read_rows</code> 限定在开启事务的线程。① 只是 GPU 侧等待，主机写暂存前真正的阻塞在 <code>_read_staged</code>。</p>"
+  },
+  {
+   "lines": [
+    344,
+    355
+   ],
+   "title": "一次同步为何够",
+   "html": "<p>流上的顺序是：等 <code>_cache_done</code>（上一批读者）→ 产生 ID → D2H 拷贝 → 记录 <code>_ids_ready</code>。所以主机同步 <code>_ids_ready</code> 一次，就同时确认了 ID 已到主机、暂存已空闲。之后 <code>ple_reader_run</code> 在主机上写暂存（越界 ID 置零、读到的行散射进去），返回后调用者才在流上发射读暂存的 kernel。代价：主机先等完流上此前的全部 GPU 工作，读盘期间这条流上没有新工作，NVMe 延迟直接落在关键路径上。</p>"
+  },
+  {
+   "lines": [
+    361,
+    385
+   ],
+   "title": "占用账本",
+   "html": "<p>原生计数器描述上一次 <code>read_rows</code>：<code>requested_bytes</code>（本 rank 区间内行的有效字节）、<code>read_bytes</code>（实际读回字节，按 4 KiB 块计）、<code>read_calls</code>、<code>unique_blocks</code>、<code>coalesced_reads</code>、<code>submit_calls</code>。Python 侧再加 <code>ids_host</code> 与暂存大小：io_uring 后端的暂存与槽缓冲都计入 <code>owned_host_bytes</code>，<code>device_staging_bytes</code> 只对 GDS 非零。</p>"
+  }
+ ],
+ "vars": {
+  "constructor": [
+   "Callable | None",
+   "—",
+   "torch._C._construct_storage_from_data_pointer：在外部指针上建不拥有内存的 storage"
+  ],
+  "_host_pointer": [
+   "int",
+   "地址",
+   "cudaHostAlloc 返回的主机虚拟地址；0 表示未持有"
+  ],
+  "device_pointer": [
+   "int",
+   "地址",
+   "cudaHostGetDevicePointer 给出的 GPU 侧地址，指向同一批锁页物理页"
+  ],
+  "nbytes": [
+   "int",
+   "B",
+   "映射分配总字节数 = prod(shape) × itemsize"
+  ],
+  "host_view": [
+   "torch.Tensor (cpu)",
+   "shape",
+   "CPU 别名：加载数据、原生 reader 写入用（写合并，CPU 读慢）"
+  ],
+  "device_view": [
+   "torch.Tensor (cuda)",
+   "shape",
+   "GPU 别名：kernel 经 PCIe 零拷贝读取"
+  ],
+  "_closed": [
+   "bool",
+   "—",
+   "是否已释放（或从未成功分配/已关闭）"
+  ],
+  "max_lookups": [
+   "int",
+   "行",
+   "每批最多读取的行数；Engram 为 max_tokens × 24"
+  ],
+  "table_rows": [
+   "int",
+   "行",
+   "全局表行数（传给原生侧的 padded_rows）"
+  ],
+  "shard_start": [
+   "int",
+   "行号",
+   "本 TP rank 负责的全局行区间起点（含）"
+  ],
+  "shard_end": [
+   "int",
+   "行号",
+   "本 rank 行区间终点（不含）；区间外的 ID 读成全 0"
+  ],
+  "shard_rows": [
+   "int",
+   "行",
+   "每个检查点源分片的行数；分片 i 覆盖全局行 [i × shard_rows, (i+1) × shard_rows)"
+  ],
+  "weight_row_bytes": [
+   "int",
+   "B",
+   "每行 weight 字节；Engram 为 256（FP8 E4M3）"
+  ],
+  "scale_row_bytes": [
+   "int",
+   "B",
+   "每行 scale 字节；Engram 为 8（E8M0），0 表示无 scale 平面"
+  ],
+  "queue_depth": [
+   "int",
+   "个",
+   "io_uring 槽数 = 最多在途读请求数"
+  ],
+  "_backend": [
+   "str",
+   "—",
+   "io_uring 或 gds，取自环境变量 B12X_DISK_BACKEND"
+  ],
+  "_native": [
+   "module",
+   "—",
+   "b12x.loader 原生扩展，提供 ple_reader* 函数"
+  ],
+  "_reader": [
+   "PyCapsule",
+   "—",
+   "原生 ple_reader 句柄（io_uring 后端）"
+  ],
+  "_gds": [
+   "GdsRows | None",
+   "—",
+   "GDS 后端对象（cuFile 读进显存 arena，再由 Triton kernel 散射）"
+  ],
+  "shard_count": [
+   "int",
+   "个",
+   "全局表的源分片数 = ceil(table_rows / shard_rows)"
+  ],
+  "ids_host": [
+   "torch.Tensor int64 (pinned cpu)",
+   "[max_lookups]",
+   "从 GPU 拷回的行 ID；普通（可缓存）锁页内存，CPU 规划 I/O 时要读"
+  ],
+  "_ids_buffer": [
+   "memoryview",
+   "max_lookups × 8 B",
+   "ids_host 的缓冲协议视图，直接交给原生代码"
+  ],
+  "weight": [
+   "torch.Tensor uint8 (cuda)",
+   "[max_lookups, weight_row_bytes]",
+   "GPU 查表 kernel 读的 weight 暂存：io_uring 后端为映射主机内存的 device_view，GDS 后端在显存"
+  ],
+  "scale": [
+   "torch.Tensor uint8 (cuda) | None",
+   "[max_lookups, scale_row_bytes]",
+   "scale 暂存；无 scale 平面时为 None"
+  ],
+  "weight_host": [
+   "torch.Tensor uint8 (cpu)",
+   "[max_lookups, weight_row_bytes]",
+   "weight 暂存的 CPU 别名（写合并）"
+  ],
+  "_weight_buffer": [
+   "memoryview",
+   "max_lookups × weight_row_bytes B",
+   "原生 reader 散射 weight 行的目标"
+  ],
+  "_scale_buffer": [
+   "memoryview | None",
+   "max_lookups × scale_row_bytes B",
+   "原生 reader 散射 scale 行的目标"
+  ],
+  "_weight_allocation": [
+   "MappedHostAllocation | None",
+   "—",
+   "weight 暂存的拥有者"
+  ],
+  "_sources": [
+   "set[tuple[bool, int]]",
+   "—",
+   "已注册的（是否 scale 平面, 分片号）"
+  ],
+  "_frozen": [
+   "bool",
+   "—",
+   "绑定后为 True，禁止再注册源"
+  ],
+  "_lock": [
+   "threading.RLock",
+   "—",
+   "保护注册、关闭与整个事务；事务期间一直持有"
+  ],
+  "_transaction_thread": [
+   "int | None",
+   "—",
+   "持有事务的线程 id；read_rows 只能在该线程调用"
+  ],
+  "_transaction_stream": [
+   "torch.cuda.Stream | None",
+   "—",
+   "事务开始时的当前流：ID 拷贝和事件都在它上面"
+  ],
+  "_ids_ready": [
+   "torch.cuda.Event",
+   "—",
+   "ID 已拷回主机；因流先等过 _cache_done，也蕴含上一批读者已完成"
+  ],
+  "_cache_done": [
+   "torch.cuda.Event",
+   "—",
+   "本批暂存的 GPU 读者全部完成；下一批覆盖暂存或 close 前要等它"
+  ],
+  "_cache_used": [
+   "bool",
+   "—",
+   "是否记录过 _cache_done；第一批无需等待"
+  ],
+  "descriptors": [
+   "int",
+   "B",
+   "GDS 描述符字节数（io_uring 后端为 0）"
+  ]
+ }
+}

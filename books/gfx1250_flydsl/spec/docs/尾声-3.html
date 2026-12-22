@@ -1,0 +1,1 @@
+<p>s_wait_dscnt(0)、取累加器、pipeline_fence(0, cluster)；累加器写进 LDS（行 lane16，两个 8 列半块；融合 split-K 时行已轮转）。融合 split-K 走 <a class="line-jump" data-jump="splitk_fused_epilogue_gfx1250.py::emit_fused_splitk_epilogue">emit_fused_splitk_epilogue</a>，否则 TDM 存出（split-K 不融合时写第 split_idx 个 FP32 平面）。</p>

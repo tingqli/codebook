@@ -1,0 +1,2 @@
+<p>R 行变体的 GEMM2：a2 scale 的比值表（<code>raw</code> 模式）→ <code>pre_a</code> = <code>before(R)</code>（预读路由数据）+ <code>wait()</code> + 比值表 load → K-loop
+→ <code>after_k()</code> → <code>epilogue(R, acc, data)</code>。</p>

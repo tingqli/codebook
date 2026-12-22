@@ -1,0 +1,21 @@
+{
+ "mod_doc": "gfx942 (MI300X) a8w4 MegaMoE 模块，提供单一延迟导入的公共入口。",
+ "func_docs": {
+  "__getattr__": {
+   "summary": "延迟导入包级公共属性（MegaMoEGfx942 / RoutePolicy / eligible），避免 import 时触发重型依赖初始化。",
+   "ret": "对应导出的类或函数"
+  },
+  "__dir__": {
+   "summary": "返回模块公开属性名列表，支持 dir() 与自动补全。",
+   "ret": "list[str]"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 11,
+   "needle": "def __getattr__",
+   "title": "延迟导入入口",
+   "body": "只对外暴露 <code>MegaMoEGfx942</code>、<code>RoutePolicy</code>、<code>eligible</code> 三个符号，避免仅 import 包时就触发 torch / FlyDSL / MORI 的重型初始化。"
+  }
+ ]
+}

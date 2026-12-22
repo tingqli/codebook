@@ -1,0 +1,426 @@
+{
+ "mod_doc": "io_uring 读者的规划头文件：来源登记与 O_DIRECT 打开、行 → 4 KiB 片段、原地堆排序、相邻块合并成读任务。",
+ "func_docs": {
+  "ple_source_compare": {
+   "summary": "源表的比较函数：先按分片号，同一分片 weight 平面（scale 为 false）排在 scale 前。ple_add_source 用它排序和查重，ple_plan 用它为每个 ID 的每个平面 bsearch 源。",
+   "params": {
+    "left": "左元素（ple_source_t）",
+    "right": "右元素（ple_source_t）"
+   },
+   "ret": "int：负、0 或正",
+   "helper": true
+  },
+  "ple_plan_release": {
+   "summary": "关闭计划持有的全部源 fd，释放 files、sources、fragments、jobs。GDS 读取器释放时调用；io_uring 读取器在 ple_release 里自己释放同样的成员。",
+   "params": {
+    "reader": "计划（参数名叫 reader，实为计划）"
+   },
+   "ret": "void",
+   "helper": true
+  },
+  "ple_plan_init": {
+   "summary": "校验表几何（行区间、行宽、容量乘积不溢出），按最坏情况（每行每平面 row_bytes/4096 + 2 个 fragment）一次分配 fragment 与 job 数组。GDS 读取器用它初始化；io_uring 的 py_ple_reader 内联了同样的检查。",
+   "params": {
+    "reader": "待初始化的计划",
+    "shard_rows": "每个源分片的行数",
+    "padded_rows": "全局表行数（Python 的 table_rows）",
+    "tp_start": "本 TP rank 行区间起点（含）",
+    "tp_end": "本 TP rank 行区间终点（不含）",
+    "weight_bytes": "weight 行宽（字节）",
+    "scale_bytes": "scale 行宽，0 表示无 scale 平面",
+    "max_lookups": "每批最多查找行数"
+   },
+   "ret": "int：0、EINVAL、EOVERFLOW 或 ENOMEM",
+   "helper": true
+  },
+  "ple_add_source": {
+   "summary": "注册一个（分片, 平面）源：校验分片号和偏移，与本 rank 行区间不相交的直接返回 0；否则以 O_DIRECT 只读打开，确认是普通文件且整片字节在文件内，按 (dev, inode) 复用已打开的文件，新文件经 register_files 回调登记到 io_uring 固定文件表，最后插入有序源表。文件大小在注册时快照，之后文件不得改变：读时短读即报错。",
+   "params": {
+    "reader": "计划",
+    "shard": "源分片号",
+    "scale": "是否 scale 平面",
+    "register_files": "新文件登记回调，可为 NULL",
+    "owner": "回调的上下文（io_uring 读取器）"
+   },
+   "ret": "int：0、EINVAL、EOVERFLOW 或 EIO（详细消息在 reader->failure）",
+   "helper": true
+  },
+  "ple_fragment_compare": {
+   "summary": "片段的比较函数：先文件号，再字节偏移。排序后同一 4 KiB 块的片段相邻，块按地址递增，后续才能按块去重、合并相邻块。",
+   "params": {
+    "left": "左元素（ple_fragment_t）",
+    "right": "右元素（ple_fragment_t）"
+   },
+   "ret": "int：负、0 或正",
+   "helper": true
+  },
+  "ple_sift": {
+   "summary": "堆排序的下沉：把 root 处的元素沿较大的子节点下移，直到前 count 个元素在该子树上满足大顶堆。",
+   "params": {
+    "items": "片段数组",
+    "root": "开始下沉的节点",
+    "count": "堆的大小"
+   },
+   "ret": "void",
+   "helper": true
+  },
+  "ple_sort": {
+   "summary": "把本批片段原地按（文件, 偏移）排序：少于 1024 个用堆排序；否则用每趟 8 位的 LSD 基数排序，跳过在这批里不变的字节（单文件表连文件键也跳过），借用 jobs 数组作 scratch。全程不分配内存。",
+   "params": {
+    "reader": "计划，排序 fragments[0..fragment_count)"
+   },
+   "ret": "void",
+   "helper": true
+  },
+  "ple_plan": {
+   "summary": "把一批行 ID 变成读计划：非本 rank 的 ID 把暂存行置零；其余每个平面算出文件偏移，按 4 KiB 边界切成片段；片段排序后同块的并成一个 job，相邻块在 64 KiB 内合并，得到块对齐的读请求及预期长度。只用预分配数组，不做 I/O；缺源时写错误消息并返回 false。",
+   "params": {
+    "reader": "计划",
+    "ids": "count 个本机序 int64 全局行号",
+    "weights": "weight 暂存；GDS 传 NULL（不置零）",
+    "scales": "scale 暂存或 NULL",
+    "count": "查找数"
+   },
+   "ret": "bool：规划成功为 true"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 6,
+   "needle": "#define PLE_BLOCK 4096u",
+   "title": "块大小",
+   "body": "O_DIRECT 对齐与读计费单位：一行 256 B 的 weight 也要读整个 4 KiB 块。"
+  },
+  {
+   "line": 7,
+   "needle": "#define PLE_READ_MAX 65536u",
+   "title": "合并上限",
+   "body": "相邻块最多合并到 64 KiB，正好一个槽缓冲。"
+  },
+  {
+   "line": 101,
+   "needle": "if (first >= reader->tp_end || first + rows <= reader->tp_start) return 0;",
+   "title": "不碰他人分片",
+   "body": "与本 rank 行区间不相交的分片直接成功返回，不打开文件。"
+  },
+  {
+   "line": 109,
+   "needle": "O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_DIRECT",
+   "title": "O_DIRECT 打开",
+   "body": "绕过页缓存直达设备；O_NONBLOCK 只为打开 FIFO 时不阻塞，随后 fstat 拒绝非普通文件。"
+  },
+  {
+   "line": 113,
+   "needle": "offset + rows * (int64_t)row_bytes > status.st_size",
+   "title": "范围校验",
+   "body": "整片字节必须落在文件内；文件大小在此快照，之后读到更短即报错。"
+  },
+  {
+   "line": 118,
+   "needle": "reader->files[file].device != status.st_dev",
+   "title": "按 inode 复用",
+   "body": "weight 与 scale 平面在同一检查点文件里时共享一个 fd 和固定文件号。"
+  },
+  {
+   "line": 142,
+   "needle": "qsort(reader->sources, reader->source_count, sizeof(*sources), ple_source_compare);",
+   "title": "保持有序",
+   "body": "源表始终有序，供重复检查和 ple_plan 的 bsearch。"
+  },
+  {
+   "line": 176,
+   "needle": "if (count < 1024) {",
+   "title": "小批堆排序",
+   "body": "片段少时原地堆排序，不调用可能分配内存的 qsort。"
+  },
+  {
+   "line": 188,
+   "needle": "_Static_assert(sizeof(ple_job_t) >= sizeof(ple_fragment_t),",
+   "title": "借用 jobs 数组",
+   "body": "job 在排序之后才生成，排序时其数组空着，编译期保证够放片段。"
+  },
+  {
+   "line": 202,
+   "needle": "if (((variation >> shift) & 255) == 0) continue;",
+   "title": "跳过常量字节",
+   "body": "整批都相同的字节不排；单文件表的文件键一趟也不做。"
+  },
+  {
+   "line": 231,
+   "needle": "if (id < reader->tp_start || id >= reader->tp_end) {",
+   "title": "他人行置零",
+   "body": "不属于本 rank 的 ID 不读盘，暂存行写 0；随后的 TP all-reduce 由拥有它的 rank 补上真实值。"
+  },
+  {
+   "line": 237,
+   "needle": "ple_source_t key = {.shard = id / reader->shard_rows, .scale = plane != 0};",
+   "title": "找源",
+   "body": "按（分片号, 平面）bsearch 源；平面 0 是 weight，1 是 scale。"
+  },
+  {
+   "line": 247,
+   "needle": "int64_t offset = source->offset + (id % reader->shard_rows) * (int64_t)bytes;",
+   "title": "行的文件偏移",
+   "body": "源平面首字节 + 分片内行号 × 行宽。源偏移不是行宽倍数时，一行可能跨 4 KiB 边界。"
+  },
+  {
+   "line": 250,
+   "needle": "unsigned length = PLE_BLOCK - (uint64_t)offset % PLE_BLOCK;",
+   "title": "按块切片",
+   "body": "每个片段截止到当前块末尾，保证一个片段只属于一个块。"
+  },
+  {
+   "line": 266,
+   "needle": "int64_t first = fragment->offset & ~(int64_t)(PLE_BLOCK - 1);",
+   "title": "向下对齐",
+   "body": "job 从片段所在块的起点开始读。"
+  },
+  {
+   "line": 274,
+   "needle": "(block - last != PLE_BLOCK || block - first >= PLE_READ_MAX))) break;",
+   "title": "合并条件",
+   "body": "同块并入；恰好相邻的下一块且跨度未到 64 KiB 也并入；否则开新 job。"
+  },
+  {
+   "line": 280,
+   "needle": "unsigned expected = available < aligned ? (unsigned)available : aligned;",
+   "title": "文件尾",
+   "body": "最后一块可能不满 4 KiB，预期读长按文件剩余字节截断。"
+  },
+  {
+   "line": 282,
+   "needle": "if (last != first) reader->coalesced_reads++;",
+   "title": "合并计数",
+   "body": "只有跨多个块的 job 计入 coalesced_reads。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    102,
+    146
+   ],
+   "title": "注册一个源",
+   "html": "<p>先 <code>bsearch</code> 拒绝重复的（分片, 平面）。再以 O_DIRECT 打开，<code>fstat</code> 确认是普通文件且 <code>offset + rows × row_bytes</code> 不超文件大小。按 (st_dev, st_ino) 查找已登记文件：新文件追加进 <code>files</code> 并回调 <code>register_files</code>（io_uring 固定文件表）；旧文件则核对大小未变。最后追加源并重新排序。失败只记第一条消息，返回 EIO。</p>"
+  },
+  {
+   "lines": [
+    176,
+    184
+   ],
+   "title": "堆排序",
+   "html": "<p>少于 1024 个片段时原地堆排序：自底向上建大顶堆，再逐个把堆顶换到末尾并下沉。注释说明了动机：libc <code>qsort</code> 可能每次分配归并缓冲，这里要求整批规划不分配内存。</p>"
+  },
+  {
+   "lines": [
+    190,
+    223
+   ],
+   "title": "LSD 基数排序",
+   "html": "<p>键是（文件, 偏移）。LSD 先按次键（偏移）逐字节分桶，再按主键（文件），每趟稳定，最终整体有序。<code>offset_variation</code> / <code>file_variation</code> 记下哪些字节在这批里有变化，全相同的字节整趟跳过。源、目标两个数组来回交换，结果若落在 scratch 再拷回。</p>"
+  },
+  {
+   "lines": [
+    228,
+    260
+   ],
+   "title": "ID → 片段",
+   "html": "<p>对第 i 个 ID：不在 [<code>tp_start</code>, <code>tp_end</code>) 内的把暂存第 i 行置零并跳过；否则对每个平面（weight，及可选的 scale）按 <code>id / shard_rows</code> 找源，算出文件偏移，沿 4 KiB 边界切成片段，每片记下文件、偏移、长度和目标偏移 <code>i × 行宽 + 片内位置</code>。这里不按 ID 去重：重复 ID 产生重复片段，去重发生在块层面。</p>"
+  },
+  {
+   "lines": [
+    261,
+    282
+   ],
+   "title": "块去重与相邻合并",
+   "html": "<p>片段已按（文件, 偏移）排好。从一个片段开始，<code>first</code> 取它所在块；向后吞并：同块的片段直接并入（同块多行、重复 ID 只读一次）；恰好相邻的下一块且跨度未满 64 KiB 也并入。job 读 [<code>first</code>, <code>last</code> + 4096)，覆盖片段区间 [<code>begin</code>, <code>end</code>)。对随机分布的哈希 ID，同块和相邻块命中都很少，一个查找行通常就是每个平面一次 4 KiB 读。</p>"
+  }
+ ],
+ "vars": {
+  "PLE_BLOCK": [
+   "宏 unsigned",
+   "4096 B",
+   "O_DIRECT 对齐单位，也是去重与读计费粒度：读一行至少读一个块"
+  ],
+  "PLE_READ_MAX": [
+   "宏 unsigned",
+   "65536 B",
+   "单个读 job 的最大跨度 = 每个槽缓冲的大小"
+  ],
+  "fd": [
+   "int",
+   "—",
+   "以 O_DIRECT 打开的源文件描述符"
+  ],
+  "inode": [
+   "ino_t",
+   "—",
+   "与 device 一起识别同一文件，使多个源共享一个 fd"
+  ],
+  "bytes": [
+   "int64_t / size_t",
+   "B",
+   "ple_file_t 中为注册时的文件大小（文件尾预期长度据此计算）；ple_plan 中为当前平面行宽"
+  ],
+  "shard": [
+   "int64_t",
+   "序号",
+   "源分片号"
+  ],
+  "offset": [
+   "int64_t",
+   "B",
+   "文件内字节偏移：源中为平面首字节，片段中为片段起点，job 中为块对齐起点"
+  ],
+  "destination": [
+   "size_t",
+   "B",
+   "片段在暂存平面里的目标偏移 = 查找序号 × 行宽 + 片内位置"
+  ],
+  "length": [
+   "unsigned",
+   "B",
+   "片段字节数（不跨 4 KiB 块）；job 中为块对齐的读长度"
+  ],
+  "expected": [
+   "unsigned",
+   "B",
+   "job 应读回的字节数 = min(对齐长度, 文件剩余字节)"
+  ],
+  "begin": [
+   "size_t",
+   "序号",
+   "job 覆盖的片段区间 [begin, end) 的起点"
+  ],
+  "padded_rows": [
+   "int64_t",
+   "行",
+   "全局表行数（Python 的 table_rows）"
+  ],
+  "tp_start": [
+   "int64_t",
+   "行号",
+   "本 TP rank 行区间起点（含）"
+  ],
+  "tp_end": [
+   "int64_t",
+   "行号",
+   "本 TP rank 行区间终点（不含）"
+  ],
+  "capacity": [
+   "size_t",
+   "个",
+   "fragment/job 数组容量 = max_lookups × per_row"
+  ],
+  "fragments": [
+   "ple_fragment_t *",
+   "[capacity]",
+   "本批读片段，排序后同块相邻"
+  ],
+  "jobs": [
+   "ple_job_t *",
+   "[capacity]",
+   "本批读请求；排序时兼作基数排序 scratch"
+  ],
+  "fragment_count": [
+   "size_t",
+   "个",
+   "本批片段数"
+  ],
+  "job_count": [
+   "size_t",
+   "个",
+   "本批读请求数"
+  ],
+  "files": [
+   "ple_file_t *",
+   "[file_count]",
+   "去重后的源文件表；下标即 io_uring 固定文件号"
+  ],
+  "sources": [
+   "ple_source_t *",
+   "[source_count]",
+   "按（分片, 平面）排序的源表，供 bsearch"
+  ],
+  "failure": [
+   "failure_t",
+   "512 B 消息",
+   "首条错误消息，非空即本次失败"
+  ],
+  "requested_bytes": [
+   "uint64_t",
+   "B",
+   "本批区间内行的有效字节"
+  ],
+  "read_bytes": [
+   "uint64_t",
+   "B",
+   "实际读回的字节（块粒度）；与 requested_bytes 之比即读放大"
+  ],
+  "read_calls": [
+   "uint64_t",
+   "次",
+   "完成的读请求数"
+  ],
+  "unique_blocks": [
+   "uint64_t",
+   "个",
+   "本批涉及的不同 4 KiB 块数"
+  ],
+  "coalesced_reads": [
+   "uint64_t",
+   "个",
+   "跨多个相邻块的 job 数"
+  ],
+  "submit_calls": [
+   "uint64_t",
+   "次",
+   "io_uring_submit 调用次数"
+  ],
+  "planning_seconds": [
+   "double",
+   "s",
+   "ple_plan 耗时"
+  ],
+  "first": [
+   "int64_t",
+   "行号 / B",
+   "ple_add_source 中为分片首行；ple_plan 中为 job 首块的对齐偏移"
+  ],
+  "last": [
+   "int64_t",
+   "B",
+   "job 已并入的最后一个块的偏移"
+  ],
+  "aligned": [
+   "unsigned",
+   "B",
+   "job 读长度 = last − first + 4096"
+  ],
+  "available": [
+   "int64_t",
+   "B",
+   "文件从 first 起剩余的字节"
+  ],
+  "cursor": [
+   "size_t",
+   "序号",
+   "建 job 时扫描片段的位置"
+  ],
+  "scratch": [
+   "ple_fragment_t *",
+   "—",
+   "基数排序辅助数组，借用 jobs 的内存"
+  ],
+  "offset_variation": [
+   "uint64_t",
+   "位掩码",
+   "各片段偏移与首个片段异或的并集；为 0 的字节在基数排序中跳过"
+  ],
+  "positions": [
+   "size_t[256]",
+   "—",
+   "一趟基数排序的桶计数，随后变成前缀和写指针"
+  ]
+ }
+}

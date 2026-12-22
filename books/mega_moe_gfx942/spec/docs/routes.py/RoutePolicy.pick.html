@@ -1,0 +1,6 @@
+<pre class="algo" title="\code{RoutePolicy.pick}($\v{cnt}$)：选一条路径">\Input{各卡行数 $\v{cnt}_r$；small_M 容量 $\v{scap}$}
+\Output{路径 $\v{rho}$}
+\State $\v{bz} \gets \max_r \max(\v{cnt}_r, 1)$ \Comment{没有行的卡按 1 行 padding 算}
+\If{$\v{bz} \le \min(\v{smax}, \v{scap})$} \Return small_M \Comment{Decode：单次 launch 全融合}
+\If{允许 hybrid $\wedge\ \neg$\Call{HybridMainOnly}{$\v{cnt}$}} \Return hybrid \Comment{GateUp 交给 Large_M 宽 tile}
+\Return main</pre>

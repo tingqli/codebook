@@ -1,0 +1,2 @@
+<p>每个任务开始前通过 LLVM 看不穿的值重读参数与 tid：<code>reload_kernargs</code> 从 kernarg 段经不透明基址重新 load，<code>_opaque_tx</code> 用带副作用的
+<code>v_mov_b32</code> 复制 tid。否则这些值在循环里不变，LLVM 会把每种任务的地址计算都提到大循环外，活跃区间过长而溢出寄存器。</p>

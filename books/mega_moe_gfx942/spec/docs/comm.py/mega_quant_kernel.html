@@ -1,0 +1,2 @@
+<p>x bf16 → x8 FP8 + xs f32 scale（<code>max(amax, 2⁻¹¹⁷)/240</code>，全零组为 1），同时把 combine 目标 <code>out[T, H]</code> 清零；<code>quant == 0</code>（已量化输入）只清零。
+两种变体：per 1×128（每 wave 处理一个 token 的 512 列，16 lane 一个 128 列组）与 per token（每 wave 一个 token，整行一个 scale）。</p>

@@ -1,0 +1,1048 @@
+{
+ "mod_doc": "cco 的公共头：设备端的内建封装与 wave 原语、通信器与窗口的设备结构、协作组、LSA 屏障，以及文件末尾的 SDMA 段——从 anvil 分叉出来的包格式、队列句柄与 ccoSdma 会话。本书细读 SDMA 段和它用到的结构，其余折叠。",
+ "func_docs": {
+  "ccoFabricHandle_t": {
+   "summary": "64 字节的不透明 fabric 句柄，用于跨进程共享 VMM 分配；与 hipMemFabricHandle_compat_t 布局兼容，cco_init.cpp 在两者间强转。",
+   "helper": true
+  },
+  "mori::cco::impl::threadIdxX": {
+   "summary": "线程在 block 内的 x 下标（workitem_id_x）。",
+   "ret": "unsigned",
+   "helper": true
+  },
+  "mori::cco::impl::blockDimX": {
+   "summary": "block 的 x 维大小（workgroup_size_x）。",
+   "ret": "unsigned",
+   "helper": true
+  },
+  "mori::cco::impl::warpSize": {
+   "summary": "wave 宽度（gfx9 为 64，gfx1250 为 32）。",
+   "ret": "int",
+   "helper": true
+  },
+  "mori::cco::impl::global": {
+   "summary": "把指针标成 address_space(1)（全局内存），让编译器发 global_load / store 而不是 flat。",
+   "params": {
+    "ptr": "任意指针"
+   },
+   "ret": "T*：同一地址",
+   "helper": true
+  },
+  "mori::cco::impl::waveBallot": {
+   "summary": "活动 lane 中谓词为真的掩码（wave64 用 ballot_w64，wave32 用 ballot_w32）。",
+   "params": {
+    "pred": "谓词"
+   },
+   "ret": "uint64_t：lane 掩码",
+   "helper": true
+  },
+  "mori::cco::impl::waveLanesBelow": {
+   "summary": "掩码里比本 lane 低的 lane 数（mbcnt_lo + mbcnt_hi）。",
+   "ret": "unsigned",
+   "helper": true
+  },
+  "mori::cco::impl::waveLaneId": {
+   "summary": "本 lane 在 wave 里的编号。",
+   "ret": "unsigned",
+   "helper": true
+  },
+  "mori::cco::impl::waveBcastLane32": {
+   "summary": "从指定 lane 广播 32 位值（ds_bpermute）：不读 exec，可以放在循环里。",
+   "ret": "uint32_t",
+   "helper": true
+  },
+  "mori::cco::impl::waveBcastLane": {
+   "summary": "从指定 lane 广播 64 位值：高低两半各一次 ds_bpermute。",
+   "ret": "uint64_t",
+   "helper": true
+  },
+  "mori::cco::impl::waveBcastFirstLane": {
+   "summary": "从最低活动 lane 广播 64 位值（readfirstlane，SALU 更便宜）；读 exec，不能当循环的探测。",
+   "ret": "uint64_t",
+   "helper": true
+  },
+  "mori::cco::impl::waveMatchAny": {
+   "summary": "与本 lane 键相同的 lane 掩码：对键的每一位做一次 ballot 并求交（match_any 的模拟）。",
+   "params": {
+    "key": "本 lane 的键"
+   },
+   "ret": "uint64_t：lane 掩码",
+   "helper": true
+  },
+  "mori::cco::impl::syncWarp": {
+   "summary": "HIP __syncwarp：wave 域 release fence、wave_barrier、acquire fence。",
+   "helper": true
+  },
+  "mori::cco::impl::syncThreads": {
+   "summary": "HIP __syncthreads：workgroup 域 seq_cst fence 夹一个 s_barrier。",
+   "helper": true
+  },
+  "mori::cco::impl::threadFenceSystem": {
+   "summary": "系统范围的 SEQ_CST fence（等同 HIP __threadfence_system），让此前的写对其他 GPU 与主机可见。",
+   "helper": true
+  },
+  "mori::cco::impl::clock64": {
+   "summary": "读周期计数器（__builtin_readcyclecounter，即 s_memtime），供超时计时使用。",
+   "ret": "long long：当前周期数",
+   "helper": true
+  },
+  "mori::cco::impl::TimeoutClock": {
+   "summary": "按 clock64 周期累计的超时计时器：只累加小于 kMaxStep（2 的 24 次方）的正向步长，计数器跳变只会让超时变晚、不会变早。",
+   "helper": true
+  },
+  "mori::cco::impl::TimeoutClock::start": {
+   "summary": "记下当前 clock64 读数作为起点。",
+   "helper": true
+  },
+  "mori::cco::impl::TimeoutClock::expired": {
+   "summary": "读 clock64，把与上次读数之间正向且小于 kMaxStep 的增量计入 elapsed，判断累计是否已达 timeoutCycles。",
+   "ret": "bool：是否超时",
+   "helper": true
+  },
+  "mori::cco::ccoProviderType": {
+   "summary": "GDA 端点的 RDMA 网卡提供方枚举（UNKNOWN / MLX5 / BNXT / PSD / IBVERBS），数值与 core::ProviderType 一一对应。",
+   "helper": true
+  },
+  "mori::cco::ccoGdaConnectionType": {
+   "summary": "RDMA QP 分配策略枚举：NONE 不建 QP；FULL 连所有对端（含节点内）；CROSSNODE 只连跨节点对端（默认）；RAIL 只连同 rail 的跨节点对端。",
+   "helper": true
+  },
+  "mori::cco::ccoTeamMode": {
+   "summary": "peer 的编号方式枚举：WORLD（世界 rank）、LSA（节点内序号）、GDA（GDA team 内序号）。",
+   "helper": true
+  },
+  "mori::cco::ccoTeam": {
+   "summary": "三个 int 的 rank 子集描述符（nRanks、rank、stride）：世界 rank = 本 rank + (teamRank - team.rank) * stride。",
+   "helper": true
+  },
+  "mori::cco::ccoWindowTableNode": {
+   "summary": "设备端已注册窗口表的链表节点：每节点 32 个条目加 next 指针。",
+   "helper": true
+  },
+  "mori::cco::ccoWindowTableNode::Entry": {
+   "summary": "窗口表条目：窗口本地基址、大小与对应的 ccoWindowDevice 指针。",
+   "helper": true
+  },
+  "mori::cco::ccoIbgdaWin": {
+   "summary": "窗口的 RDMA 上下文：按世界 rank 排列的对端 rkey 数组、本地 lkey，以及窗口偏移 0 对应的 MR iova 偏置。",
+   "helper": true
+  },
+  "mori::cco::ccoWindowDevice": {
+   "summary": "窗口的设备描述：LSA 平坦 VA 的 winBase、按 4 GiB 计的 rank 跨度、本 rank 的 LSA 号，以及 GDA 用的 MR 信息。",
+   "helper": true
+  },
+  "mori::cco::ccoIbgdaContext": {
+   "summary": "一个 DevComm 的 IBGDA 上下文：QP 端点数组与每对端 QP 数，以及位于 resourceWindow 内的信号槽、信号影子与计数器槽。",
+   "helper": true
+  },
+  "mori::cco::ccoLsaBarrierHandle": {
+   "summary": "LSA 屏障句柄：状态缓冲（各屏障 epoch 与各对端 inbox）在 resourceWindow 内的字节偏移与屏障个数，为 0 表示禁用。",
+   "helper": true
+  },
+  "mori::cco::ccoGdaBarrierHandle": {
+   "summary": "GDA 屏障句柄：起始信号槽号与屏障个数；每个屏障占 team.nRanks 个信号槽，对端用 RDMA 原子加表示到达。",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaContext": {
+   "summary": "DevComm 里的 SDMA 部分：每对端队列数、句柄指针数组 [lsaSize·n]、本地信号池与各对端信号池的地址。"
+  },
+  "mori::cco::ccoProxyContext": {
+   "summary": "ccoProxy（主机代理 RDMA）的设备上下文：SPSC / MPSC 队列池、flush 完成计数与票号、单次 RDMA 写上限和代理连接类型。",
+   "helper": true
+  },
+  "mori::cco::ccoDevComm": {
+   "summary": "设备端通信器（256 B，可平凡拷贝）：拓扑、平坦 VA、窗口表、资源窗口、GDA / 屏障 / SDMA / 代理各自的上下文。",
+   "helper": true
+  },
+  "mori::cco::findWindow": {
+   "summary": "遍历设备端窗口表链表，找出地址范围包含本地指针 ptr 的已注册窗口。",
+   "params": {
+    "ptr": "要查找所属窗口的本地指针"
+   },
+   "ret": "ccoWindow_t：所在窗口，找不到为 nullptr",
+   "helper": true
+  },
+  "mori::cco::ccoDevResourceRequirements": {
+   "summary": "按后端申请资源的链表节点：resourceWindow 内的缓冲大小与对齐、GDA 信号槽与计数器槽个数，以及回填起始偏移和槽号的输出指针。",
+   "helper": true
+  },
+  "mori::cco::ccoDevCommRequirements": {
+   "summary": "建 DevComm 的需求：GDA 连接与资源数、各种屏障数、每对端 SDMA 队列数（sdmaQueueCount）、代理队列参数。",
+   "helper": true
+  },
+  "mori::cco::ccoCoopThread": {
+   "summary": "线程级协作组：只有自己，rank 0，size 1，sync 为空。",
+   "helper": true
+  },
+  "mori::cco::ccoCoopThread::thread_rank": {
+   "summary": "组内序号：总是 0。",
+   "ret": "int",
+   "helper": true
+  },
+  "mori::cco::ccoCoopThread::size": {
+   "summary": "组大小：1。",
+   "ret": "int",
+   "helper": true
+  },
+  "mori::cco::ccoCoopThread::sync": {
+   "summary": "组内同步：无事可做。",
+   "helper": true
+  },
+  "mori::cco::ccoCoopWarp": {
+   "summary": "wave 级协作组：序号是 threadIdx.x mod 宽度，sync 是 __syncwarp。",
+   "helper": true
+  },
+  "mori::cco::ccoCoopWarp::thread_rank": {
+   "summary": "lane 号：threadIdx.x mod wave 宽度。",
+   "ret": "int",
+   "helper": true
+  },
+  "mori::cco::ccoCoopWarp::size": {
+   "summary": "wave 宽度。",
+   "ret": "int",
+   "helper": true
+  },
+  "mori::cco::ccoCoopWarp::sync": {
+   "summary": "wave 内同步（syncWarp）。",
+   "helper": true
+  },
+  "mori::cco::ccoCoopBlock": {
+   "summary": "block 级协作组：序号是 threadIdx.x，sync 是 __syncthreads。",
+   "helper": true
+  },
+  "mori::cco::ccoCoopBlock::thread_rank": {
+   "summary": "线程号 threadIdx.x。",
+   "ret": "int",
+   "helper": true
+  },
+  "mori::cco::ccoCoopBlock::size": {
+   "summary": "block 的线程数。",
+   "ret": "int",
+   "helper": true
+  },
+  "mori::cco::ccoCoopBlock::sync": {
+   "summary": "block 内同步（syncThreads）。",
+   "helper": true
+  },
+  "mori::cco::ccoCoopLaneMaskedT": {
+   "summary": "仅供 ccoProxy 的 put / putValue / signal 使用的按 lane 掩码协作类型：整个 wave 一起调用，active 的 lane 各发一次；kGroup 为真时同 peer 的一组 lane 只发一次信号；没有 sync()。",
+   "helper": true
+  },
+  "mori::cco::ccoCoopLaneMaskedT::thread_rank": {
+   "summary": "按单个 lane 计数，恒返回 0。",
+   "ret": "int：0",
+   "helper": true
+  },
+  "mori::cco::ccoCoopLaneMaskedT::size": {
+   "summary": "按单个 lane 计数，恒返回 1。",
+   "ret": "int：1",
+   "helper": true
+  },
+  "mori::cco::ccoTeamWorld": {
+   "summary": "全体 rank 组成的 team：nRanks = worldSize，rank = 本 rank，stride = 1。",
+   "ret": "ccoTeam",
+   "helper": true
+  },
+  "mori::cco::ccoTeamLsa": {
+   "summary": "同节点 rank 组成的 LSA team：nRanks = lsaSize，rank = lsaRank，stride = 1。",
+   "ret": "ccoTeam",
+   "helper": true
+  },
+  "mori::cco::ccoTeamCrossNode": {
+   "summary": "跨节点 team（全体减去本节点）：nRanks = worldSize - lsaSize；本 rank 不在其中，rank 置 -1。",
+   "ret": "ccoTeam",
+   "helper": true
+  },
+  "mori::cco::ccoTeamRail": {
+   "summary": "同 rail 的跨节点 team（其他节点上 lsaRank 相同的 GPU）：nRanks = 节点数 - 1，rank 置 -1，stride = lsaSize。",
+   "ret": "ccoTeam",
+   "helper": true
+  },
+  "mori::cco::ccoTeamRankToWorld": {
+   "summary": "连续 team 的序号转世界 rank：rank + (teamRank - tm.rank) * tm.stride。",
+   "ret": "int：世界 rank",
+   "helper": true
+  },
+  "mori::cco::ccoCrossNodeTeamRankToWorld": {
+   "summary": "跨节点 team 的序号转世界 rank：小于 myNodeStart 的原样返回，其余加 lsaSize 跳过本节点。",
+   "ret": "int：世界 rank",
+   "helper": true
+  },
+  "mori::cco::ccoRailTeamRankToWorld": {
+   "summary": "rail team 的序号转世界 rank：跳过本节点取第 teamRank 个其他节点，返回其上 lsaRank 相同的 GPU。",
+   "ret": "int：世界 rank",
+   "helper": true
+  },
+  "mori::cco::ccoTeamRankToGdaRank": {
+   "summary": "(team, teamRank) 转 QP 数组下标：按 team 形态（rank 非负 / stride 为 1 / 其他）分派到上面三种换算，目前就是世界 rank。",
+   "ret": "int：QP 数组下标（世界 rank）",
+   "helper": true
+  },
+  "mori::cco::ccoLsaBarrierSession": {
+   "summary": "节点内 LSA 屏障会话模板：保存 coop、team、comm、句柄、epoch 与屏障号；到达时向各对端 inbox 写 epoch+1，等待时轮询自己的 inbox。",
+   "helper": true
+  },
+  "mori::cco::ccoLsaBarrierSession::ucInbox": {
+   "summary": "按 LSA 平坦地址公式定位 owner 的屏障状态缓冲，返回其中本屏障留给 peer 的 inbox 槽地址。",
+   "params": {
+    "owner": "inbox 所在的 rank（按 LSA rank 寻址其状态缓冲）",
+    "peer": "到达方的 team rank（选 inbox 中的槽）"
+   },
+   "ret": "uint32_t*：inbox 槽指针",
+   "helper": true
+  },
+  "mori::cco::ccoGetLsaPeerPtr": {
+   "summary": "对端那份窗口在本机平坦 VA 里的地址：winBase + (peerLsaRank·stride4G << 32) + offset。",
+   "params": {
+    "win": "窗口",
+    "peerLsaRank": "对端的 LSA 号"
+   },
+   "ret": "void*",
+   "helper": true
+  },
+  "mori::cco::ccoGetLocalPtr": {
+   "summary": "本 rank 那份窗口的地址（用窗口里记的 lsaRank）。",
+   "params": {
+    "win": "窗口"
+   },
+   "ret": "void*",
+   "helper": true
+  },
+  "mori::cco::ccoLsaBarrierSession#2": {
+   "summary": "构造会话：保存参数，并从本 rank 状态缓冲的 epoch 槽读回上一个会话留下的 epoch（inbox 从不清零，epoch 须单调增）。",
+   "params": {
+    "coop": "协作组对象（线程 / warp / block）",
+    "team": "参与屏障的 team（LSA team）",
+    "h": "LSA 屏障句柄（状态缓冲偏移与屏障个数）",
+    "idx": "屏障槽号（须小于 h.nBarriers）"
+   },
+   "helper": true
+  },
+  "mori::cco::~ccoLsaBarrierSession": {
+   "summary": "析构：由 thread_rank 0 把 epoch 写回 epoch 槽供下一个会话接续，然后 coop.sync()。",
+   "helper": true
+  },
+  "mori::cco::arrive": {
+   "summary": "到达：coop 同步并做系统 fence，各线程分摊，向每个其他 rank 的 inbox 中本 rank 的槽原子写入 epoch+1（relaxed，系统范围）。",
+   "params": {
+    "": "Coop 参数（未命名，不使用；实际用会话保存的 coop）"
+   },
+   "helper": true
+  },
+  "mori::cco::waitInternal": {
+   "summary": "等待：各线程分摊轮询本 rank inbox 中每个对端的槽（acquire 载入），直到值按回绕比较不早于 epoch+1；启用超时则用 TimeoutClock 计时；全部到齐后 epoch 加一，最后 coop 同步。",
+   "params": {
+    "": "Coop 参数（未命名，不使用；实际用会话保存的 coop）"
+   },
+   "ret": "int：0 成功，1 超时",
+   "helper": true
+  },
+  "mori::cco::wait": {
+   "summary": "不带超时的等待：调用 waitInternal<false>。",
+   "params": {
+    "coop": "协作组对象（线程 / warp / block）"
+   },
+   "helper": true
+  },
+  "mori::cco::wait#2": {
+   "summary": "带超时的等待：调用 waitInternal<true>。",
+   "params": {
+    "coop": "协作组对象（线程 / warp / block）"
+   },
+   "ret": "int：0 成功，1 超时",
+   "helper": true
+  },
+  "mori::cco::sync": {
+   "summary": "完整屏障：arrive 后 wait。",
+   "params": {
+    "coop": "协作组对象（线程 / warp / block）"
+   },
+   "helper": true
+  },
+  "mori::cco::sync#2": {
+   "summary": "带超时的完整屏障：arrive 后 wait(coop, timeoutCycles)。",
+   "params": {
+    "coop": "协作组对象（线程 / warp / block）"
+   },
+   "ret": "int：0 成功，1 超时",
+   "helper": true
+  },
+  "mori::cco::ccoWindowHost": {
+   "summary": "主机侧窗口记录：本地指针、大小、设备端窗口结构指针、设备上的对端 rkey 数组，以及导入的对端 dma-buf 句柄（注销时逐一释放）。",
+   "helper": true
+  },
+  "mori::cco::ccoComm": {
+   "summary": "主机端通信器：bootstrap、HIP 设备、LSA 拓扑、VMM 平坦地址空间与分配表、窗口，以及 SDMA 队列句柄数组 sdmaDevHandles。",
+   "helper": true
+  },
+  "mori::cco::ccoComm::AllocMeta": {
+   "summary": "ccoComm 中一次 VMM 分配的元数据：物理句柄、共享 fd 或 fabric 句柄、在每 rank 槽内的偏移与大小，以及导入时的数据偏移。",
+   "helper": true
+  },
+  "mori::cco::ccoComm::WindowTableEntry": {
+   "summary": "主机侧窗口表条目：基址、大小与设备端窗口指针，与设备端窗口表的条目对应。",
+   "helper": true
+  },
+  "mori::cco::ccoUniqueId": {
+   "summary": "128 字节的通信器唯一 ID：编码 rank 0 的 socket 会合地址，由 rank 0 生成后带外广播给各 rank。",
+   "helper": true
+  },
+  "mori::cco::ccoDevCommErrorCode": {
+   "summary": "DevComm 错误码枚举：OK 与 ccoProxy 的四类错误（请求无法投递、post 失败、完成出错、内部错误）。",
+   "helper": true
+  },
+  "mori::cco::ccoDevCommError": {
+   "summary": "DevComm 的第一个错误：错误码、报告 rank、目标 peer、代理队列、操作码、完成状态、远端地址、rkey、长度、被抑制的后续错误数和消息文本。",
+   "helper": true
+  },
+  "mori::cco::CCO_SDMA_PKT_COPY_LINEAR": {
+   "summary": "COPY_LINEAR 包（7 dword）：count 取 30 位的 count_ext 形式（一个包最多 1 GiB）；gfx12.5 起用参数字里的 scope 位。",
+   "helper": true
+  },
+  "mori::cco::CCO_SDMA_PKT_ATOMIC": {
+   "summary": "ATOMIC 包（8 dword，正好一个单元）：操作码、地址、源数据、比较数据、循环间隔。",
+   "helper": true
+  },
+  "mori::cco::CCO_SDMA_PKT_COPY_LARGE_SUB_WINDOW": {
+   "summary": "gfx9 的 2D 拷贝包 COPY_LINEAR_LARGE_SUB_WINDOW（sub_op 36，20 dword）：坐标、跨度、宽高都是 32 位，存减一。",
+   "helper": true
+  },
+  "mori::cco::CCO_SDMA_PKT_COPY_LINEAR_RECT_GFX12": {
+   "summary": "gfx12 的 2D 拷贝包 COPY_LINEAR_RECT（sub_op 4，13 dword）：按 2^element 字节计数，坐标与跨度 16 位。",
+   "helper": true
+  },
+  "mori::cco::CCO_SDMA_PKT_POLL_REGMEM": {
+   "summary": "POLL_REGMEM 包（6 dword）：让队列停住，直到 (*addr & mask) func value 成立；gfx12.5 在 DW5 加了 scope。",
+   "helper": true
+  },
+  "mori::cco::CCO_SDMA_PKT_COPY_BROADCAST": {
+   "summary": "COPY_BROADCAST 包（9 dword）：置 broadcast 位的 COPY_LINEAR，一个源、两个目的。",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaPublishStores": {
+   "summary": "让本 lane 写环的存储在敲门铃之前落地：gfx9 上 s_waitcnt 0，gfx12.5 上 agent 域 release fence。",
+   "helper": true
+  },
+  "mori::cco::ccoCreateCopyPacket": {
+   "summary": "填一个 COPY_LINEAR：count = 字节数 − 1，源与目的地址；gfx12.5 置 npd 与系统 scope。",
+   "params": {
+    "srcBuf": "源地址",
+    "packetSize": "字节数"
+   },
+   "ret": "CCO_SDMA_PKT_COPY_LINEAR",
+   "helper": true
+  },
+  "mori::cco::ccoCreateAtomicIncPacket": {
+   "summary": "填一个 ATOMIC ADD64（*signal += 1）；gfx12.5 置系统 scope。",
+   "params": {
+    "signal": "信号计数地址"
+   },
+   "ret": "CCO_SDMA_PKT_ATOMIC",
+   "helper": true
+  },
+  "mori::cco::ccoSdma2DElement": {
+   "summary": "gfx12 2D 包的元素大小：同时整除宽度、两个跨度和两个地址的 dword 内偏移的最大 2 的幂（不超过 16 B）。",
+   "params": {
+    "src": "源地址（整数）",
+    "dst": "目的地址（整数）"
+   },
+   "ret": "uint32_t：log2 字节",
+   "helper": true
+  },
+  "mori::cco::ccoSdma2DPitchFits": {
+   "summary": "两个跨度按元素计是否放得进 16 位字段；放不下就改用 slice 跨度沿 z 走行。",
+   "params": {
+    "e": "元素大小（log2 字节）"
+   },
+   "ret": "bool",
+   "helper": true
+  },
+  "mori::cco::ccoCreateCopy2DPacket": {
+   "summary": "gfx12 的 2D 包：基址按 dword 对齐、余数进 offset_x；跨度放不下时改成 1 行 × height 个 slice。",
+   "params": {
+    "srcBuf": "源地址"
+   },
+   "ret": "ccoSdmaCopy2DPacket",
+   "helper": true
+  },
+  "mori::cco::ccoCreateCopy2DPacket#2": {
+   "summary": "gfx9 的 2D 包：偏移折进基址，x / y / z 为 0，跨度与宽高存减一。",
+   "params": {
+    "srcBuf": "源地址"
+   },
+   "ret": "ccoSdmaCopy2DPacket",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaQueueDeviceHandle": {
+   "summary": "cco 的队列句柄：与 anvil 的 SdmaQueueDeviceHandle 布局一致（cco_init 直接拷指针），方法改成 fetch_add 预留与按链发布。",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaQueueDeviceHandle::CanWriteUpto": {
+   "summary": "写到 end 是否不会追上引擎：end − readIndex < 环长（永远留空，wptr = rptr 会被当成空）。",
+   "params": {
+    "end": "想写到的字节下标",
+    "readIndex": "已知的 rptr"
+   },
+   "ret": "bool",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaQueueDeviceHandle::ReserveSlot": {
+   "summary": "fetch_add 推进 cachedWptr 预留 slotBytes，返回旧值；放不下时自旋重读 rptr，并把刷新后的值写回共享句柄。",
+   "params": {
+    "slotBytes": "要预留的字节数"
+   },
+   "ret": "uint64_t：预留起点"
+  },
+  "mori::cco::ccoSdmaQueueDeviceHandle::submitPacket": {
+   "summary": "按链发布 [base, pendingWptr)：等 committedWptr = base，publish 包内容，再依次写 wptr、门铃、committedWptr。",
+   "params": {
+    "base": "预留起点"
+   }
+  },
+  "mori::cco::ccoSdmaLoadQueueHandle": {
+   "summary": "从设备内存里的句柄指针读出整个句柄（两级都按全局内存访问）。",
+   "params": {
+    "ptr": "设备内存里句柄指针的地址（deviceHandles + i）"
+   },
+   "ret": "ccoSdmaQueueDeviceHandle：值拷贝",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaThreadMode": {
+   "summary": "线程级的 lane 关系：Independent（运行期按队列分组）或 SameQueue（调用方保证同一队列）。",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaCmp": {
+   "summary": "引擎侧等待的比较方式（POLL_REGMEM 的 func）：Always、Lt、Le、Eq、Ne、Ge、Gt。",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaOptFlags": {
+   "summary": "put 的选项位：Aggregate（不敲门铃，commit 再敲）、SignalPerCopy（每个拷贝各带信号）。",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaSignalUnits": {
+   "summary": "一组的信号单元数：local、remote 各一个。",
+   "ret": "uint64_t",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaStrideBytes": {
+   "summary": "一个 lane 的槽占多少字节：一个 COPY 单元，SignalPerCopy 时再加信号单元。",
+   "ret": "uint64_t",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaGroupBytes": {
+   "summary": "n 个 lane 一组要预留的字节：默认 U·(n + 信号数)，SignalPerCopy 时为 n 个槽。",
+   "params": {
+    "n": "组里的 lane 数"
+   },
+   "ret": "uint64_t",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaUnit": {
+   "summary": "一个 32 B 单元：两个 16 B 向量，按 16 B 对齐，一次写两条 dwordx4。",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaUnitAt": {
+   "summary": "单调字节下标 at 落在环上的哪个单元：(at / 4) 按环的 dword 数取模（环长是 2 的幂）。",
+   "ret": "ccoSdmaUnit*"
+  },
+  "mori::cco::ccoSdmaWriteCopy": {
+   "summary": "在单元 at 写一个 COPY：前 7 dword 是包，第 8 个 dword 为 0（1 dword 的 NOP）。",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaWriteAtomic": {
+   "summary": "在单元 at 写一个 ATOMIC ADD64，目标 target。",
+   "params": {
+    "target": "ATOMIC 的目标计数"
+   },
+   "helper": true
+  },
+  "mori::cco::ccoSdmaRect": {
+   "summary": "一个矩形：src / dst 指向首字节，height 行 × widthBytes，行跨度各自给出。",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaWriteNops": {
+   "summary": "从 at 起把 bytes 字节（整数个单元）写成全 0，即一串 1 dword 的 NOP。",
+   "params": {
+    "bytes": "NOP 的字节数（整数个单元）"
+   },
+   "helper": true
+  },
+  "mori::cco::ccoSdmaWriteCopy2D": {
+   "summary": "在槽对齐的 at 写一个 2D 包，把整槽（gfx9 128 B）连同尾部的 0 一起写出。",
+   "helper": true
+  },
+  "mori::cco::ccoSdma2DPieceLimits": {
+   "summary": "gfx12 一个 2D 包最多能搬的宽与高：每行 64Ki 个元素，64Ki 行（要用 slice 跨度时 16Ki 行）。",
+   "helper": true
+  },
+  "mori::cco::ccoSdma2DPiece": {
+   "summary": "把矩形按 maxW × maxH 切块后的第 i 块（行主序，每行 nx 块）。",
+   "params": {
+    "i": "块号",
+    "nx": "每行的块数"
+   },
+   "ret": "ccoSdmaRect",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaWriteNop": {
+   "summary": "在单元 at 写一个全 0 单元（NOP）。",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaWritePoll": {
+   "summary": "在单元 at 写 POLL_REGMEM：轮询间隔 10、重试次数 0xFFF（无限），尾部补两个 NOP dword。",
+   "params": {
+    "addr": "被轮询的地址（本机）",
+    "mask": "比较前与上的掩码"
+   },
+   "helper": true
+  },
+  "mori::cco::ccoSdmaWriteBroadcast": {
+   "summary": "在 at 起的两个单元写广播包（36 B）；调用方保证两个单元不跨环尾。",
+   "params": {
+    "dstPtr1": "第一个目的",
+    "dstPtr2": "第二个目的"
+   },
+   "helper": true
+  },
+  "mori::cco::ccoSdmaWriteSignals": {
+   "summary": "从 at 起按模板实参写 local、remote 两个 ATOMIC，各占一个单元。",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaFillLane": {
+   "summary": "一个 lane 在组里的那份：它的 COPY，SignalPerCopy 时再跟上它的信号。",
+   "params": {
+    "slot": "本 lane 槽的起点"
+   },
+   "helper": true
+  },
+  "mori::cco::ccoSdmaRingQueueDbr": {
+   "summary": "commit 的实现：用 committedWptr 的 RINGING 位抢门铃所有权，把 wptr 与门铃推到当前 cachedWptr，再写回 C 释放。",
+   "params": {
+    "handle": "队列句柄"
+   }
+  },
+  "mori::cco::ccoSdmaWarpQueueId": {
+   "summary": "warp 级 commit 时本 lane 负责的队列：lane 号，超过 queNum 为 −1。",
+   "ret": "int",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaBlockQueueId": {
+   "summary": "block 级 commit 时本线程负责的队列：线程号，超过 queNum 为 −1。",
+   "ret": "int",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaPutGrouped": {
+   "summary": "线程级分组发送：每轮取最低剩余 lane 的队列键成组，组长一次预留整组，各 lane 填自己的 COPY，最后一个 lane 写信号，组长发布。",
+   "params": {
+    "srcBuf": "源地址",
+    "copy_size": "字节数"
+   }
+  },
+  "mori::cco::ccoSdmaPublishInChainOrder": {
+   "summary": "各 lane 各一条队列时的发布：每轮让 C 已等于自己 base 的 lane 发布并退出，其余 s_sleep 后再试。",
+   "params": {
+    "handle": "队列句柄",
+    "base": "预留起点"
+   }
+  },
+  "mori::cco::ccoSdmaPutThread": {
+   "summary": "线程级 put：越界队列或 0 字节直接返回；按活动 lane 数与队列分布选单发、SameQueue、各一条队列或分组四条路径。",
+   "params": {
+    "srcBuf": "源地址",
+    "copy_size": "字节数"
+   }
+  },
+  "mori::cco::ccoSdmaPutWarp": {
+   "summary": "warp 级 put：每个 wave 的 lane 0 把整段发到 queueId，其余 lane 返回。",
+   "params": {
+    "srcBuf": "源地址",
+    "copy_size": "字节数"
+   },
+   "helper": true
+  },
+  "mori::cco::ccoSdmaPutBlock": {
+   "summary": "block 级 put：线程 0 把整段发到 queueId，其余线程返回。",
+   "params": {
+    "srcBuf": "源地址",
+    "copy_size": "字节数"
+   },
+   "helper": true
+  },
+  "mori::cco::ccoSdmaPut2DThread": {
+   "summary": "线程级 2D put：按队列键分组，每组一次预留（余量 + c 个槽 + 信号），槽对齐写 2D 包，组尾一个信号，组长发布。"
+  },
+  "mori::cco::ccoSdmaCommitThread": {
+   "summary": "线程级 commit：敲 (peer, qId) 这一条队列。",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaCommitWarp": {
+   "summary": "warp 级 commit：lane ℓ 敲队列 ℓ（ℓ < queNum）。",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaCommitBlock": {
+   "summary": "block 级 commit：线程 t 敲队列 t（t < queNum）。",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaKickQueue": {
+   "summary": "补敲门铃：拿到 RINGING 位且 cachedWptr 仍等于 C 时，把 C 再写一次门铃；有预留在途就撤回自己的位。",
+   "params": {
+    "handle": "队列句柄"
+   }
+  },
+  "mori::cco::ccoSdmaDrainQueue": {
+   "summary": "等一条队列执行完：rptr ≥ 进入时的 committedWptr；rptr 1 ms 不动就调 ccoSdmaKickQueue。",
+   "params": {
+    "handle": "队列句柄"
+   }
+  },
+  "mori::cco::ccoSdmaDispatchPut": {
+   "summary": "算出信号槽地址与队列键，按 Coop 调线程 / warp / block 级的 put。"
+  },
+  "mori::cco::ccoSdmaDispatchChunked": {
+   "summary": "超过 CCO_SDMA_MAX_COPY_BYTES 的拷贝切成多次 DispatchPut，信号只跟最后一块。"
+  },
+  "mori::cco::ccoSdmaDispatchPut2D": {
+   "summary": "2D 的分派：warp / block 只有组长发；gfx12 上先把超过单包上限的矩形切块，最后一块带信号。",
+   "helper": true
+  },
+  "mori::cco::ccoSdmaPostAsIssuer": {
+   "summary": "单发者执行 post：线程级按 lane 号依次各执行一次，warp / block 级只有组长执行。",
+   "params": {
+    "post": "要执行的发送（lambda）"
+   },
+   "helper": true
+  },
+  "mori::cco::ccoSdmaDispatchWait": {
+   "summary": "发一个 POLL_REGMEM（一个单元）到 (peer, queueId)；Aggregate 时只 publish 不敲门铃。",
+   "params": {
+    "addr": "被轮询的地址（本机）"
+   },
+   "helper": true
+  },
+  "mori::cco::ccoSdmaPostBroadcast": {
+   "summary": "发一个广播包与它的信号：预留 3 + 信号数个单元，跨环尾时 NOP 放前面，否则放后面。",
+   "params": {
+    "signals": "最多三个信号目标（空指针跳过）"
+   },
+   "helper": true
+  },
+  "mori::cco::ccoSdmaDispatchBroadcast": {
+   "summary": "广播的分派：算出最多三个信号目标，按 1 GiB 切块，单发者把各块发到 (peer1, queueId)。",
+   "params": {
+    "peer1": "第一个目的的 LSA 号（也选队列）"
+   }
+  },
+  "mori::cco::ccoSdmaWaitPutThread": {
+   "summary": "等待 + 拷贝 + 信号一次预留：每 lane [POLL][COPY 或 NOP][信号]；队列不同的 lane 并行、按链发布，共享队列的逐个发；超过 1 GiB 退回组合路径。",
+   "params": {
+    "flag": "被轮询的本机标志"
+   }
+  },
+  "mori::cco::ccoSdma": {
+   "summary": "cco 的 SDMA 会话：只持有 DevComm 的引用；put / get 及其指针版、2D、广播、引擎侧等待、commit、quiet、waitSignal。"
+  },
+  "mori::cco::ccoSdma::ccoSdma": {
+   "summary": "绑定一个 DevComm。",
+   "params": {
+    "c": "要绑定的 DevComm"
+   },
+   "helper": true
+  },
+  "mori::cco::ccoSdma::put": {
+   "summary": "窗口版 put：用 ccoGetLsaPeerPtr / ccoGetLocalPtr 算出地址后调 putPtr。",
+   "helper": true
+  },
+  "mori::cco::ccoSdma::putPtr": {
+   "summary": "指针版 put：静态检查 Coop、optFlags 与 threadMode，取 n、LSA 号与 lsaSize，进入分块分派。"
+  },
+  "mori::cco::ccoSdma::get": {
+   "summary": "窗口版 get：目的是本地窗口、源是对端窗口，调 getPtr。",
+   "helper": true
+  },
+  "mori::cco::ccoSdma::getPtr": {
+   "summary": "指针版 get：与 putPtr 相同的检查与路径（对引擎而言只是源和目的对调）。",
+   "helper": true
+  },
+  "mori::cco::ccoSdma::put2d": {
+   "summary": "窗口版 2D put：算出两个首字节地址后调 put2dPtr。",
+   "helper": true
+  },
+  "mori::cco::ccoSdma::put2dPtr": {
+   "summary": "指针版 2D put：只接受 Aggregate 选项，组成 ccoSdmaRect 交给 2D 分派。",
+   "helper": true
+  },
+  "mori::cco::ccoSdma::get2d": {
+   "summary": "窗口版 2D get：目的本地、源在对端，调 get2dPtr。",
+   "helper": true
+  },
+  "mori::cco::ccoSdma::get2dPtr": {
+   "summary": "指针版 2D get：与 put2dPtr 相同。",
+   "helper": true
+  },
+  "mori::cco::ccoSdma::quiet": {
+   "summary": "等发往 peer 的全部 n 条队列执行完：协作组成员分摊队列各自 drain，最后组内同步。",
+   "helper": true
+  },
+  "mori::cco::ccoSdma::quietQueue": {
+   "summary": "只 drain (peer, queueId) 一条队列；warp / block 级由组长做，越界也参加同步。",
+   "helper": true
+  },
+  "mori::cco::ccoSdma::waitSignal": {
+   "summary": "轮询自己的 signalBuf[srcRank·n + queueId] 直到 ≥ expected（系统域读，s_sleep 2）；队列越界直接返回。"
+  },
+  "mori::cco::ccoSdma::signalSlot": {
+   "summary": "waitSignal 轮询的那个计数的地址；srcRank 或 queueId 越界为 nullptr。",
+   "ret": "uint64_t*",
+   "helper": true
+  },
+  "mori::cco::ccoSdma::putBroadcast": {
+   "summary": "广播 put：一个本地源写到两个目的（peer 选队列），只接受 Aggregate；调试构建检查两个目的模 32 同余。",
+   "params": {
+    "dstWin2": "第二个目的窗口",
+    "dstOffset2": "第二个目的窗口内偏移"
+   },
+   "helper": true
+  },
+  "mori::cco::ccoSdma::postWaitMem": {
+   "summary": "引擎侧等待：在 (peer, queueId) 上放一个 POLL_REGMEM，等本机 win[offset] 满足 cmp 后才执行这条队列后面的包。",
+   "params": {
+    "win": "窗口"
+   },
+   "helper": true
+  },
+  "mori::cco::ccoSdma::postWaitMemPutPtr": {
+   "summary": "postWaitMem 与 putPtr 合成一次预留、一个门铃：拷贝和信号在条件成立后执行。",
+   "params": {
+    "win": "窗口"
+   },
+   "helper": true
+  },
+  "mori::cco::ccoSdma::postWaitSignal": {
+   "summary": "在自己的 signalBuf[srcRank·n + sigQueueId] 上做引擎侧等待（≥ expected，只比低 32 位）。",
+   "params": {
+    "sigQueueId": "信号槽的队列号"
+   },
+   "helper": true
+  },
+  "mori::cco::ccoSdma::commit": {
+   "summary": "敲响 aggregate 发出的包：线程级敲 queueId 一条，warp / block 级敲全部 n 条。",
+   "helper": true
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 465,
+   "needle": "static_assert(sizeof(ccoDevComm) == 256",
+   "title": "布局钉死",
+   "body": "DevComm 的布局一变，JIT 的 bitcode 必须重建；这个断言让改动是有意的。"
+  },
+  {
+   "line": 532,
+   "needle": "int sdmaQueueCount;",
+   "title": "每个对端的队列数",
+   "body": "0 = 不要；还需要 MORI_ENABLE_SDMA=1。第一个要队列的 DevComm 定下 n。"
+  },
+  {
+   "line": 1197,
+   "needle": "constexpr size_t CCO_SDMA_MAX_COPY_BYTES = 0x3fffffe0ull;",
+   "title": "一个 COPY 的上限",
+   "body": "30 位 count，1 GiB 向下取整到 32 B；超过就切块。"
+  },
+  {
+   "line": 1504,
+   "needle": "constexpr uint64_t CCO_SDMA_RINGING = 1ull << 63;",
+   "title": "门铃所有权",
+   "body": "置位期间：发布者等不到 C = b，commit 退让，drain 的目标要把它去掉。"
+  },
+  {
+   "line": 1669,
+   "needle": "uint64_t base = __hip_atomic_fetch_add(impl::global(cachedWptr), slotBytes,",
+   "title": "预留就是一次 fetch_add",
+   "body": "不需要回绕补齐，所以不必 CAS；返回的旧值就是起点。"
+  },
+  {
+   "line": 1674,
+   "needle": "cachedHwReadIndex =",
+   "title": "重读 rptr",
+   "body": "未缓存的系统域读，约 2600 个周期；只在看似放不下时做。"
+  },
+  {
+   "line": 1683,
+   "needle": "__hip_atomic_store(impl::global(&shared->cachedHwReadIndex), cachedHwReadIndex,",
+   "title": "写回共享句柄",
+   "body": "句柄是值拷贝；不写回，越过一圈之后每个 put 都要重读 rptr。"
+  },
+  {
+   "line": 1781,
+   "needle": "constexpr uint64_t CCO_SDMA_UNIT = 32;",
+   "title": "单元",
+   "body": "一个单元一个包：COPY 28 B + NOP、ATOMIC 32 B、POLL 24 B + 2 NOP。"
+  },
+  {
+   "line": 1833,
+   "needle": "dst->vec[1] = ccoUint4{p[4], p[5], p[6], 0};",
+   "title": "第 8 个 dword",
+   "body": "0 就是 1 dword 的 NOP，把 COPY 补成一个单元。"
+  },
+  {
+   "line": 1946,
+   "needle": "dst->vec[1] = ccoUint4{p[4], p[5], 0, 0};",
+   "title": "两个 NOP",
+   "body": "POLL_REGMEM 6 dword，补两个 0。"
+  },
+  {
+   "line": 2023,
+   "needle": "if (base >= pending) return;",
+   "title": "已经敲过",
+   "body": "别的 commit 或发布者已经把门铃推过我写的全部。"
+  },
+  {
+   "line": 2063,
+   "needle": "const int probe = __builtin_ctzll(rem);",
+   "title": "显式命名探测 lane",
+   "body": "不读 exec：读 exec 的广播可能被提出循环，卡在同一个键上。"
+  },
+  {
+   "line": 2084,
+   "needle": "if (myIdx == cnt - 1)",
+   "title": "一组一个信号",
+   "body": "最后一个 lane 把信号写在整组拷贝之后；引擎按序执行，它到了整组就到了。"
+  },
+  {
+   "line": 2172,
+   "needle": "if (qId >= queNum) return;",
+   "title": "n = 0 也走这里",
+   "body": "没开 SDMA 时 queNum = 0：put 静默返回，什么也不搬。"
+  },
+  {
+   "line": 2173,
+   "needle": "if (copy_size == 0) return;",
+   "title": "0 字节",
+   "body": "直接返回。anvil 会把 count = −1 写进包，变成 1 GiB 的拷贝。"
+  },
+  {
+   "line": 2220,
+   "needle": "base = impl::waveBcastFirstLane(base);",
+   "title": "readfirstlane",
+   "body": "这里不在循环里，可以用便宜的 SALU 广播；分组循环里不行。"
+  },
+  {
+   "line": 2230,
+   "needle": "ccoSdmaPublishStores();  // per-lane: the leader cannot publish for us",
+   "title": "每个 lane 自己 publish",
+   "body": "s_waitcnt 只管本 lane 的存储；组长敲门铃之前，每个 lane 都要先让自己的单元落地。"
+  },
+  {
+   "line": 2239,
+   "needle": "if (!impl::waveBallot(__builtin_popcountll(mine) > 1)) {",
+   "title": "各一条队列",
+   "body": "没有任何 lane 与别人共享队列：并行预留、写包，按链分批发布。"
+  },
+  {
+   "line": 2271,
+   "needle": "if (ccoCoopWarp{}.thread_rank() != 0) return;",
+   "title": "每个 wave 的 lane 0",
+   "body": "整个 block 调用 coop=WARP 时，每个 wave 各发一次整段。"
+  },
+  {
+   "line": 2404,
+   "needle": "constexpr uint64_t CCO_SDMA_KICK_TICKS = 100000;",
+   "title": "1 ms",
+   "body": "100 MHz 稳定计数器；rptr 这么久不动就补敲门铃。"
+  },
+  {
+   "line": 2445,
+   "needle": "~CCO_SDMA_RINGING;",
+   "title": "去掉所有权位",
+   "body": "带着最高位的目标接近 2^63，rptr 永远追不上。"
+  },
+  {
+   "line": 2486,
+   "needle": "const uint32_t queueKey = static_cast<uint32_t>(peer) * n + static_cast<uint32_t>(queueId);",
+   "title": "队列键",
+   "body": "同一个键就是同一条环：线程级按它把 lane 分组。"
+  },
+  {
+   "line": 2615,
+   "needle": "const bool straddles =",
+   "title": "跨环尾",
+   "body": "起点在环的最后一个单元时，两单元的广播包会被拆开，于是把余量的 NOP 放到前面。"
+  },
+  {
+   "line": 2915,
+   "needle": "coop.sync();  // completion visible",
+   "title": "组内同步",
+   "body": "warp / block 级 quiet 分摊了队列，返回前要让全组都看到完成。"
+  },
+  {
+   "line": 2958,
+   "needle": "__builtin_amdgcn_s_sleep(2);",
+   "title": "轮询间隔",
+   "body": "waitSignal 没有超时，也不补敲门铃。"
+  },
+  {
+   "line": 3097,
+   "needle": "if (expected > UINT32_MAX) __builtin_trap();",
+   "title": "只比 32 位",
+   "body": "引擎比较低 32 位，超过 2^32 的期望值会被截断而提前放行；只有调试构建检查。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    102,
+    146
+   ],
+   "title": "wave 原语：wave64 与 wave32",
+   "html": "<p>除 gfx1250 外 mori 的目标都是 wave64。ballot 内建不能混用——ballot_w64 能在 wave32 目标上编译，却读错宽度——所以按 CCO_WAVE32 选；掩码一律 uint64_t，wave32 只用低半。分组发送用到的 ballot、mbcnt、bpermute 都在这里。</p>"
+  },
+  {
+   "lines": [
+    1163,
+    1197
+   ],
+   "title": "SDMA 段：anvil 的分叉",
+   "html": "<p>只在设备编译、且 BUILD_CCO_SDMA 时存在；去掉它不影响上面任何结构的布局。注释明说这是 sdma_pkt_struct.h / anvil_device.hpp / device_primitives.hpp 的<b>有意分叉</b>：CCO_ 前缀、用 trap 代替 assert、只留 cco 会发的包，不要盲目同步回去；唯一的约束是队列句柄与 anvil 的布局一致。这里还定下 COPY 的上限：30 位 count 的 1 GiB，向下取整到 32 B，切块的边界保持单元对齐。</p>"
+  },
+  {
+   "lines": [
+    1501,
+    1512
+   ],
+   "title": "队列常数",
+   "html": "<p>环 256 KiB（与 anvil 相同，环本来就是 anvil 建的）。CCO_SDMA_RINGING 是 committedWptr 的最高位，置位表示 commit 或补敲正持有门铃。自旋上限与 trap 默认关闭（省 SGPR），定义 MORI_CCO_SDMA_DEBUG 才打开。</p>"
+  },
+  {
+   "lines": [
+    1736,
+    1769
+   ],
+   "title": "三个选项枚举",
+   "html": "<p>ThreadMode 的第二个值叫 SameQueue 而不是 Aggregate——Aggregate 这个词在这里属于 optFlags（不敲门铃），两者是不同的轴。Cmp 的取值就是 POLL_REGMEM 的 func 字段。默认每次 put 调用一个信号；线程级同队列的一组也只发一个，引擎按序执行，最后那个信号就代表整组都到了。</p>"
+  },
+  {
+   "lines": [
+    1771,
+    1813
+   ],
+   "title": "单元与组",
+   "html": "<p>一组 n 个 lane 的排布：默认 <code>[COPY]×n [ATOMIC local] [ATOMIC remote]</code>；SignalPerCopy 时 <code>([COPY] [local] [remote])×n</code>。静态断言保证 COPY 放得进一个单元、ATOMIC 正好一个单元、环是单元的整数倍。</p>"
+  },
+  {
+   "lines": [
+    1844,
+    1856
+   ],
+   "title": "2D 槽",
+   "html": "<p>2D 包是 80 B（gfx12.5 为 52 B），占一个 128 B（64 B）的槽，从槽对齐处开始。环是槽的整数倍，所以包不会跨环尾；一组的预留多要“槽 − 单元”的余量，对齐剩下的用 NOP 填在组尾之后。</p>"
+  },
+  {
+   "lines": [
+    2378,
+    2404
+   ],
+   "title": "门铃会丢",
+   "html": "<p>MI355X 上的实测：设备上任何进程触发的 KFD runlist 更新（建一个 HIP stream 就会）前后，SDMA 门铃可能丢失，队列停在比 committedWptr 少一次提交的位置。持续提交的队列会自己恢复；drain 前最后一次门铃丢了，rptr 就停在目标前面。所以 drain 在 rptr 1 ms 不动时补敲。一次 runlist 更新依次撤下再映射每条 SDMA 队列，56 条时最长约 2 ms。</p>"
+  }
+ ]
+}
