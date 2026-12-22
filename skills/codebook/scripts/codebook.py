@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""codebook.py — Zero-dependency CLI to inventory Python codebases, render
-self-contained interactive HTML codebooks, serve with live Q&A/editing, and
-build the GitHub Pages index.
+"""codebook.py — Zero-dependency CLI to inventory Python codebases, render interactive HTML
+codebooks, serve them with live Q&A/editing, and build the site GitHub Pages serves.
 
 Subcommands:
   inventory <target> [--out FILE] [--follow-imports]
@@ -10,11 +9,10 @@ Subcommands:
   render    --book <dir> --out <book.html> [--strict]         (one self-contained page)
   render    --src <target>|--from-html <book.html> --spec <spec.json> --out <book.html> [--strict]
   check     --book <dir> [--file <rel>] [--all]
-  site      [--books-dir books] [--out _site] [--strict]
+  site      [--books-dir books] [--out _site] [--strict]     (every book, index.html, assets/)
   externals --src <target>|--from-html <book.html> --spec <spec.json> --root [LABEL=]DIR ... [--package P]
   access    --spec <spec.json> --dump <FlyDSL IR dump dir> ... [--src-root DIR]
   serve     [books_dir] [--port 8080]     (default books/; pick a book on the index page)
-  index     [--books-dir books] [--out index.html] [--title codebook] [--repo owner/name] [--branch main] [--static] [--rev REV] [--check] [-q]
 """
 
 import argparse
@@ -29,7 +27,7 @@ from cb_access import cmd_access
 from cb_ast import cmd_inventory
 from cb_check import cmd_check
 from cb_ext import cmd_externals
-from cb_render import cmd_index, cmd_render, cmd_site
+from cb_render import cmd_render, cmd_site
 from cb_serve import cmd_serve
 
 
@@ -89,18 +87,6 @@ def main():
     p_srv.add_argument("--model", default="", help="Optional --model passed to copilot CLI")
     p_srv.add_argument("--no-web", action="store_true", help="Answer without web access (by default Copilot may fetch web pages when an answer needs them)")
     p_srv.set_defaults(func=cmd_serve)
-
-    p_idx = sub.add_parser("index", help="Generate GitHub Pages index.html from books/*")
-    p_idx.add_argument("--books-dir", default="books", help="Directory containing book subdirectories (default: books)")
-    p_idx.add_argument("--out", default="index.html", help="Output index HTML path (default: index.html)")
-    p_idx.add_argument("--title", default="codebook", help="Landing page title")
-    p_idx.add_argument("--repo", default="", help="GitHub owner/name whose books/ the page re-scans when opened (default: the origin remote)")
-    p_idx.add_argument("--branch", default="", help="Branch the page re-scans (default: origin/HEAD, else main)")
-    p_idx.add_argument("--static", action="store_true", help="Snapshot only: no GitHub re-scan when the page is opened")
-    p_idx.add_argument("--rev", default="", help="Read books/ from this git commit or tree instead of the working tree (used by .githooks)")
-    p_idx.add_argument("--check", action="store_true", help="Write nothing; exit 1 if the index.html of --rev (else on disk) is stale")
-    p_idx.add_argument("-q", "--quiet", action="store_true", help="No output")
-    p_idx.set_defaults(func=cmd_index)
 
     args = ap.parse_args()
     args.func(args)

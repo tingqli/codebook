@@ -11,7 +11,6 @@ import pathlib
 import platform
 import re
 import shutil
-import subprocess
 import tempfile
 import types
 
@@ -1281,67 +1280,45 @@ def find_book_html(book_dir: pathlib.Path):
     return book_dir / name if name else None
 
 
-def _git_blob_sha(path: pathlib.Path) -> str:
-    """The git blob SHA-1 of a file, as the GitHub trees API reports it."""
-    data = path.read_bytes()
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
-
-
 def _fs_books(books_dir: pathlib.Path):
-    """{book dir: {file name: (size, sha(), read())}} of books_dir/*/* on disk."""
+    """{book dir: {file name: (size, read())}} of books_dir/*/* on disk."""
     books = {}
     if books_dir.is_dir():
         for sub in sorted(p for p in books_dir.iterdir() if p.is_dir()):
-            books[sub.name] = {
-                f.name: (f.stat().st_size, (lambda f=f: _git_blob_sha(f)), f.read_bytes)
-                for f in sub.iterdir()
-                if f.is_file()
-            }
+            books[sub.name] = {f.name: (f.stat().st_size, f.read_bytes) for f in sub.iterdir() if f.is_file()}
     return books
 
 
-def _git_books(top: str, rev: str, tree_prefix: str):
-    """_fs_books' listing for <tree_prefix>/*/* of the git commit or tree `rev`."""
+def split_card(book: pathlib.Path) -> dict:
+    """What the index shows of a book with spec/ (as an old spec.json would have it): title,
+    hero_badge, hero_desc, chapters, and the counts of func_docs and inline notes."""
+    sdir = pathlib.Path(book) / "spec"
+    b = json.loads((sdir / "book.json").read_text(encoding="utf-8"))
+    card = {k: b.get(k) for k in ("title", "hero_badge", "hero_desc", "chapters")}
+    funcs = notes = 0
+    for p in (sdir / "files").rglob("*.json") if (sdir / "files").is_dir() else []:
+        f = json.loads(p.read_text(encoding="utf-8"))
+        funcs += len(f.get("func_docs") or {})
+        notes += len(f.get("inline_notes") or [])
+    card["n_funcs"], card["n_notes"] = funcs, notes
+    return card
 
-    def git(*cmd, text=True):
-        return subprocess.run(["git", "-C", top, *cmd], capture_output=True, check=True, text=text).stdout
 
-    pre = f"{tree_prefix}/" if tree_prefix else ""
-    books = {}
-    for entry in git("ls-tree", "-r", "-l", "-z", "--full-tree", rev, "--", pre or ".").split("\0"):
-        meta, _, path = entry.partition("\t")
-        if not path.startswith(pre) or len(meta.split()) != 4:
+def book_listing(books_dir: pathlib.Path, site_books=None):
+    """_fs_books of books_dir for the index, a book with spec/ standing as its page
+    (<name>_book.html, sized as its data in site_books/<name>/data when built) and a spec.json
+    of its split_card; other HTML articles of a book dir stay as they are."""
+    books = _fs_books(books_dir)
+    for name, files in books.items():
+        sub = books_dir / name
+        if not is_split(sub):
             continue
-        _mode, kind, sha, size = meta.split()
-        parts = path[len(pre):].split("/")
-        if kind == "blob" and len(parts) == 2:
-            books.setdefault(parts[0], {})[parts[1]] = (
-                int(size), (lambda s=sha: s), (lambda s=sha: git("cat-file", "blob", s, text=False))
-            )
-    return dict(sorted(books.items()))
-
-
-def _github_origin(path: pathlib.Path):
-    """(owner/name, origin default branch, path of `path` in its repo, repo top) of the git
-    repo holding `path`; "" for anything git cannot tell (prefix None outside a repo)."""
-
-    def git(*cmd):
-        try:
-            proc = subprocess.run(["git", "-C", str(path), *cmd], capture_output=True, text=True, timeout=10)
-        except (OSError, subprocess.SubprocessError):
-            return ""
-        return proc.stdout.strip() if proc.returncode == 0 else ""
-
-    m = re.search(r"github\.com[:/]+([\w.-]+/[\w.-]+?)(?:\.git)?/?$", git("remote", "get-url", "origin"))
-    top = git("rev-parse", "--show-toplevel")
-    prefix = None
-    if top:
-        try:
-            prefix = pathlib.Path(path).resolve().relative_to(pathlib.Path(top).resolve()).as_posix()
-        except ValueError:
-            pass
-    head = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    return (m.group(1) if m else ""), head.partition("/")[2], ("" if prefix == "." else prefix), top
+        data = pathlib.Path(site_books or "") / name / "data"
+        size = sum(p.stat().st_size for p in data.rglob("*") if p.is_file()) if site_books and data.is_dir() else 0
+        files[f"{name}_book.html"] = (size, lambda: b"")
+        raw = json.dumps(split_card(sub), ensure_ascii=False).encode("utf-8")
+        files["spec.json"] = (len(raw), lambda raw=raw: raw)
+    return books
 
 
 def cmd_site(args):
@@ -1354,77 +1331,22 @@ def cmd_site(args):
     if (site / "books").exists():
         shutil.rmtree(site / "books")
     copy_assets(site)
-    listing = {}
     for sub in sorted(p for p in books_dir.iterdir() if p.is_dir()):
         out = site / "books" / sub.name
         if is_split(sub):
-            spec = render_book(sub, site=site, strict=args.strict)
+            render_book(sub, site=site, strict=args.strict)
             for f in sub.glob("*.html"):
                 shutil.copy2(f, out / f.name)
-            files = _fs_books(site / "books").get(sub.name, {})
-            # the card: the page counts as its data; spec.json, never written, as the index reads it
-            book = f"{sub.name}_book.html"
-            data = sum(p.stat().st_size for p in (out / "data").rglob("*") if p.is_file())
-            files[book] = (data,) + files[book][1:]
-            card = {k: spec.get(k) for k in ("title", "hero_badge", "hero_desc", "chapters", "func_docs", "inline_notes")}
-            raw = json.dumps(card, ensure_ascii=False).encode("utf-8")
-            files["spec.json"] = (len(raw), lambda: "", lambda raw=raw: raw)
-            listing[sub.name] = files
         elif find_book_html(sub):
             out.mkdir(parents=True)
             for f in sub.iterdir():
                 if f.is_file():
                     shutil.copy2(f, out / f.name)
-            listing[sub.name] = _fs_books(site / "books").get(sub.name, {})
-    page, n = render_index_page(site / "books", site, args.title, None, listing)
+    listing = {k: v for k, v in book_listing(books_dir, site / "books").items() if (site / "books" / k).is_dir()}
+    page, n = render_index_page(site / "books", site, args.title, listing)
     (site / "index.html").write_text(page, encoding="utf-8")
     (site / ".nojekyll").write_text("", encoding="utf-8")
     print(f"Site {site}/: {n} book(s), index.html, assets/")
-
-
-def cmd_index(args):
-    """Scan books/* and generate a clean GitHub Pages landing page (index.html). Unless
-    --static, the page also re-scans books/ through the GitHub API when it is opened, so books
-    pushed after the last `index` run show up without regenerating it. --rev reads books/
-    from a git commit or tree instead of the working tree (the git hooks use it); --check
-    writes nothing and exits 1 when the index.html of --rev (else on disk) is stale."""
-    books_dir = pathlib.Path(args.books_dir).resolve()
-    out_path = pathlib.Path(args.out).resolve()
-    repo, branch, tree_prefix, top = _github_origin(books_dir)
-    books = None
-    if args.rev:
-        if not top or tree_prefix is None:
-            raise SystemExit(f"--rev: {books_dir} is not inside a git work tree")
-        books = _git_books(top, args.rev, tree_prefix)
-    live = None
-    if not args.static:
-        href_prefix = os.path.relpath(books_dir, out_path.parent).replace(os.sep, "/")
-        live = {
-            "repo": args.repo or repo,
-            "branch": args.branch or branch or "main",
-            # books/ in the repo tree (git), else assume the index sits at the repo root
-            "tree_prefix": tree_prefix if tree_prefix is not None else href_prefix,
-            "prefix": href_prefix,
-        }
-    page, n_books = render_index_page(books_dir, out_path.parent, args.title, live, books)
-    source = f"books/ of {args.rev}" if args.rev else "books/ on disk"
-    if args.check:
-        if args.rev:
-            rel = os.path.relpath(out_path, top).replace(os.sep, "/")
-            proc = subprocess.run(["git", "-C", top, "cat-file", "blob", f"{args.rev}:{rel}"], capture_output=True)
-            old = proc.stdout if proc.returncode == 0 else None
-        else:
-            old = out_path.read_bytes() if out_path.is_file() else None
-        fresh = old == page.encode("utf-8")
-        if not args.quiet:
-            print(f"{'Up to date' if fresh else 'STALE'}: {out_path} vs {source} ({n_books} book(s))")
-        raise SystemExit(0 if fresh else 1)
-    out_path.write_text(page, encoding="utf-8")
-    if not args.quiet:
-        scan = ""
-        if live:
-            scan = f" | scans {live['repo'] or '<owner/repo from the github.io URL>'}@{live['branch']}:{live['tree_prefix'] or '.'}/ when opened"
-        print(f"Generated index {out_path} from {source} ({n_books} book(s)){scan}")
 
 
 def _html_doc_meta(text: str, name: str):
@@ -1436,134 +1358,10 @@ def _html_doc_meta(text: str, name: str):
     return doc_title or name.rsplit(".", 1)[0], desc
 
 
-# Index page script (GitHub Pages): list books/ from the GitHub trees API when the page is
-# opened and rebuild the cards of new / changed books (data-sig = git blob SHAs of a book
-# dir's HTML files and spec.json at `index` time); the pre-rendered cards stay as the
-# fallback when the API is unreachable or rate limited (60 requests/hour/IP).
-_INDEX_LIVE_JS = r"""
-(() => {
-  const CFG = __INDEX_CFG__;
-  const grid = document.getElementById("grid");
-  const say = t => { const s = document.getElementById("sync"); if (s) s.textContent = t; };
-  if (!grid || !window.fetch || !window.DOMParser) return;
-  if (location.protocol === "file:" || /^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)$/.test(location.hostname)) return;
-  let repo = CFG.repo;
-  if (!repo && location.hostname.endsWith(".github.io")) {
-    const owner = location.hostname.split(".")[0];
-    const seg = location.pathname.split("/").filter(Boolean)[0] || "";
-    repo = seg && !seg.endsWith(".html") ? `${owner}/${seg}` : `${owner}/${location.hostname}`;
-  }
-  if (!repo) return;
-  const branch = CFG.branch || "main";
-  const el = (tag, cls, txt) => {
-    const e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (txt != null) e.textContent = txt;
-    return e;
-  };
-  const plain = s => new DOMParser().parseFromString(s || "", "text/html").body.textContent.replace(/\s+/g, " ").trim();
-  const cut = (s, n) => Array.from(s).slice(0, n).join("");
-  const row = (href, title, meta, tip, isDoc) => {
-    const a = el("a", isDoc ? "book-row doc-row" : "book-row");
-    a.href = href;
-    if (tip) a.title = tip;
-    if (isDoc) a.append(el("span", "row-kind", "专题"));
-    a.append(el("span", "row-title", title), el("span", "row-meta", meta), el("span", "row-go", "→"));
-    return a;
-  };
-  // the book HTML of a dir, as find_book_html: <dir>_book.html, else *_book.html, else *.html
-  const pickBook = (dir, files) => {
-    if (files[`${dir}_book.html`]) return `${dir}_book.html`;
-    const names = Object.keys(files).sort();
-    return names.find(n => n.endsWith("_book.html")) || names.find(n => n.endsWith(".html")) || "";
-  };
-  const sigOf = (book, files) => Object.keys(files)
-    .filter(n => n === book || n === "spec.json" || n.endsWith(".html"))
-    .sort().map(n => `${n}:${files[n].sha}`).join(",");
-  const getText = async url => { const r = await fetch(url, { cache: "no-cache" }); if (!r.ok) throw new Error(r.status); return r.text(); };
-  async function buildGroup(dir, files, book, sig) {
-    const base = `${CFG.prefix}/${dir}/`;
-    const g = el("div", "book-group");
-    g.dataset.book = dir;
-    g.dataset.sig = sig;
-    const size = files[book].size || 0;
-    let title = dir, tag = "", desc = "", stats = `${Math.round(size / 1024)} KiB`;
-    if (files["spec.json"]) {
-      try {
-        const sp = JSON.parse(await getText(base + "spec.json"));
-        title = sp.title || title;
-        tag = sp.hero_badge || "";
-        desc = plain(sp.hero_desc);
-        const nFiles = (sp.chapters || []).reduce((s, c) => s + (c.files || []).length, 0);
-        const nFuncs = Object.keys(sp.func_docs || {}).length;
-        const nNotes = Object.values(sp.inline_notes || {}).reduce((s, v) => s + v.length, 0)
-          + Object.keys(sp.func_deep_dives || {}).length;
-        stats = `${nFiles} 文件 · ${nFuncs} 函数悬浮 · ${nNotes} 精注 · ${(size / 1048576).toFixed(2)} MiB`;
-      } catch (e) { /* keep the bare row */ }
-    }
-    g.append(row(base + book, title, tag || stats, [cut(desc, 300), stats].filter(Boolean).join("\n"), false));
-    for (const n of Object.keys(files).filter(n => n.endsWith(".html") && n !== book).sort()) {
-      let dt = n.replace(/\.html$/, ""), dd = "";
-      try {
-        const d = new DOMParser().parseFromString(await getText(base + n), "text/html");
-        dt = (d.title || "").replace(/\s+/g, " ").trim() || dt;
-        const p = d.body && d.body.querySelector("p");
-        dd = p ? p.textContent.replace(/\s+/g, " ").trim() : "";
-      } catch (e) { /* keep the bare row */ }
-      g.append(row(base + n, dt, `${Math.round((files[n].size || 0) / 1024)} KiB`, cut(dd, 300), true));
-    }
-    return g;
-  }
-  (async () => {
-    say(`🔄 正在从 GitHub 同步 ${repo}@${branch} 的书目…`);
-    try {
-      const r = await fetch(`https://api.github.com/repos/${repo}/git/trees/${encodeURI(branch)}?recursive=1`);
-      if (!r.ok) throw new Error(`GitHub API ${r.status}`);
-      const data = await r.json();
-      const pre = CFG.tree_prefix ? CFG.tree_prefix.replace(/\/+$/, "") + "/" : "";
-      const dirs = {};
-      for (const e of data.tree || []) {
-        if (e.type !== "blob" || !e.path.startsWith(pre)) continue;
-        const parts = e.path.slice(pre.length).split("/");
-        if (parts.length === 2) (dirs[parts[0]] = dirs[parts[0]] || {})[parts[1]] = e;
-      }
-      const want = Object.keys(dirs).sort().map(d => [d, pickBook(d, dirs[d])]).filter(([, b]) => b);
-      const have = new Map([...grid.querySelectorAll(".book-group")].map(g => [g.dataset.book, g]));
-      const fresh = await Promise.all(want.map(([d, b]) => {
-        const sig = sigOf(b, dirs[d]);
-        const g = have.get(d);
-        return g && g.dataset.sig === sig ? null : buildGroup(d, dirs[d], b, sig);
-      }));
-      let changed = 0;
-      want.forEach(([d], i) => {
-        if (!fresh[i]) return;
-        changed++;
-        const g = have.get(d);
-        if (g) g.replaceWith(fresh[i]);
-        else grid.insertBefore(fresh[i], [...grid.querySelectorAll(".book-group")].find(x => x.dataset.book > d) || null);
-        have.set(d, fresh[i]);
-      });
-      if (!data.truncated) {
-        const keep = new Set(want.map(([d]) => d));
-        for (const [d, g] of have) if (!keep.has(d)) { g.remove(); changed++; }
-      }
-      const empty = grid.querySelector(".empty");
-      if (empty && grid.querySelector(".book-group")) empty.remove();
-      say(`✓ 书目已与 GitHub ${repo}@${branch} 同步（${want.length} 本${changed ? `，更新 ${changed} 处` : ""}）`);
-    } catch (err) {
-      say(`⚠ 未能从 GitHub 同步书目（${err.message || err}），显示的是生成时的快照`);
-    }
-  })();
-})();
-"""
-
-
-def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: str, live=None, books=None):
+def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: str, books=None):
     """Landing page listing books/* (plus each book dir's other HTML articles); hrefs are
-    relative to base_dir. ``live`` ({repo, branch, tree_prefix, prefix}, see cmd_index) adds
-    the script that re-scans books/ on GitHub when the page is opened; ``books`` (the
-    _git_books listing of a revision) replaces the scan of books_dir on disk. Returns
-    (html, n_books)."""
+    relative to base_dir. ``books`` (book_listing) replaces the scan of books_dir on disk.
+    Returns (html, n_books)."""
     cards = []
     n_books = 0
     href_dir = os.path.relpath(books_dir, base_dir).replace(os.sep, "/")
@@ -1573,12 +1371,7 @@ def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: st
             continue
         href_base = f"{name}/" if href_dir == "." else f"{href_dir}/{name}/"
         docs = sorted(n for n in files if n.endswith(".html") and n != book)
-        sig_attr = ""
-        if live:
-            sig_names = sorted([book, *docs] + (["spec.json"] if "spec.json" in files else []))
-            sig = ",".join(f"{n}:{files[n][1]()}" for n in sig_names)
-            sig_attr = f' data-sig="{html.escape(sig)}"'
-        cards.append(f'\n            <div class="book-group" data-book="{html.escape(name)}"{sig_attr}>')
+        cards.append(f'\n            <div class="book-group" data-book="{html.escape(name)}">')
         size = files[book][0]
         book_title = name
         tag = ""
@@ -1586,13 +1379,13 @@ def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: st
         stats_line = f"{size / 1024:.0f} KiB"
         if "spec.json" in files:
             try:
-                sp = json.loads(files["spec.json"][2]().decode("utf-8"))
+                sp = json.loads(files["spec.json"][1]().decode("utf-8"))
                 book_title = sp.get("title") or book_title
                 tag = sp.get("hero_badge") or ""
                 desc = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", sp.get("hero_desc") or ""))).strip()
                 n_files = sum(len(ch.get("files") or []) for ch in (sp.get("chapters") or []))
-                n_funcs = len(sp.get("func_docs") or {})
-                n_notes = sum(len(v) for v in (sp.get("inline_notes") or {}).values()) + len(sp.get("func_deep_dives") or {})
+                n_funcs = sp.get("n_funcs", len(sp.get("func_docs") or {}))
+                n_notes = sp.get("n_notes", sum(len(v) for v in (sp.get("inline_notes") or {}).values()) + len(sp.get("func_deep_dives") or {}))
                 stats_line = f"{n_files} 文件 · {n_funcs} 函数悬浮 · {n_notes} 精注 · {size / 1024 / 1024:.2f} MiB"
             except Exception:
                 pass
@@ -1605,7 +1398,7 @@ def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: st
             </a>""")
         n_books += 1
         for doc in docs:
-            doc_title, doc_desc = _html_doc_meta(files[doc][2]().decode("utf-8", errors="replace"), doc)
+            doc_title, doc_desc = _html_doc_meta(files[doc][1]().decode("utf-8", errors="replace"), doc)
             cards.append(f"""
             <a class="book-row doc-row" href="{html.escape(href_base + doc)}" title="{html.escape(doc_desc[:300])}">
               <span class="row-kind">专题</span>
@@ -1615,13 +1408,7 @@ def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: st
             </a>""")
         cards.append("\n            </div>")
 
-    live_script = ""
-    sync_line = ""
-    if live:
-        cfg = json.dumps(live, ensure_ascii=False).replace("</", "<\\/")
-        live_script = "<script>" + _INDEX_LIVE_JS.replace("__INDEX_CFG__", cfg) + "</script>"
-        sync_line = '\n    <p class="sync" id="sync"></p>'
-    empty_html = '<div class="empty">暂无内容，请将生成的 HTML 放入 <code>books/&lt;name&gt;/</code> 后重新运行 <code>codebook.py index</code>。</div>'
+    empty_html = '<div class="empty">暂无内容：<code>books/</code> 下还没有书。</div>'
     page = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -1668,8 +1455,6 @@ def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: st
   .row-kind {{ flex: none; font-family: var(--font-mono); font-size: 11px; color: #d2a8ff; background: #241a35; border: 1px solid #8957e5; padding: 0 7px; border-radius: 999px; }}
   @media (max-width: 640px) {{ .row-meta {{ display: none; }} .row-go {{ margin-left: auto; }} }}
   .book-group {{ display: contents; }}
-  .sync {{ margin: 10px 0 0; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }}
-  .sync:empty {{ display: none; }}
   .empty {{ padding: 24px; color: var(--muted); }}
   footer {{ margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }}
   footer a {{ color: var(--accent); text-decoration: none; }}
@@ -1682,7 +1467,7 @@ def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: st
   <header>
     <span class="logo">📚 CODEBOOK</span>
     <h1>{html.escape(title)}</h1>
-    <p class="lead">全源码内嵌、支持函数/Closure/变量悬浮注释与点击跳转、引用反查、交互式精注与图解。克隆仓库后运行 <code>codebook.py serve</code> 还可开启本机 Copilot CLI 实时问答与热更新。</p>{sync_line}
+    <p class="lead">全源码内嵌、支持函数/Closure/变量悬浮注释与点击跳转、引用反查、交互式精注与图解。克隆仓库后运行 <code>codebook.py serve</code> 还可开启本机 Copilot CLI 实时问答与热更新。</p>
   </header>
   <div class="grid" id="grid">
     {"".join(cards) if cards else empty_html}
@@ -1692,7 +1477,6 @@ def render_index_page(books_dir: pathlib.Path, base_dir: pathlib.Path, title: st
     <span>在线版为纯静态模式；克隆后运行 <code>codebook.py serve</code> 解锁 Copilot 实时问答与改书</span>
   </footer>
 </div>
-{live_script}
 </body>
 </html>
 """
