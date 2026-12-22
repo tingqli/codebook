@@ -8,6 +8,7 @@ Subcommands:
   inventory <target> [--out FILE] [--follow-imports]
   render    --book <dir> --out <book.html> [--strict]
   render    --src <target>|--from-html <book.html> --spec <spec.json> --out <book.html> [--strict]
+  check     --book <dir> [--file <rel>] [--all]
   externals --src <target>|--from-html <book.html> --spec <spec.json> --root [LABEL=]DIR ... [--package P]
   access    --spec <spec.json> --dump <FlyDSL IR dump dir> ... [--src-root DIR]
   serve     [books_dir] [--port 8080]     (default books/; pick a book on the index page)
@@ -24,6 +25,7 @@ if _SCRIPTS_DIR not in sys.path:
 
 from cb_access import cmd_access
 from cb_ast import cmd_inventory
+from cb_check import cmd_check
 from cb_ext import cmd_externals
 from cb_render import cmd_index, cmd_render
 from cb_serve import cmd_serve
@@ -46,8 +48,14 @@ def main():
     p_ren.add_argument("--spec", help="Path to spec.json (without --book)")
     p_ren.add_argument("--out", help="Output .html path")
     p_ren.add_argument("--follow-imports", action="store_true")
-    p_ren.add_argument("--strict", action="store_true", help="Fail if any file or inline note anchor is missed")
+    p_ren.add_argument("--strict", action="store_true", help="Fail if any file or inline note anchor is missed (--book with spec/: if check finds an error)")
     p_ren.set_defaults(func=cmd_render)
+
+    p_chk = sub.add_parser("check", help="List every problem of a book's spec/ against its src/ (exit 1 on an error); writes nothing")
+    p_chk.add_argument("--book", required=True, help="Book directory (spec/ + src/)")
+    p_chk.add_argument("--file", help="Every item of this source file (its path under src/)")
+    p_chk.add_argument("--all", action="store_true", help="Every item (default: counts and the first 5 per check)")
+    p_chk.set_defaults(func=cmd_check)
 
     p_ext = sub.add_parser("externals", help="Write the tips of the names the book imports from outside it into spec.json (ext_docs)")
     p_ext.add_argument("--src", help="Source directory of the book")

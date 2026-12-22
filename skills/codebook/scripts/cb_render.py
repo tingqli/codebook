@@ -29,7 +29,7 @@ from cb_ast import (
 from cb_ext import BookRefs
 from cb_cpp import CPP_CONSTANTS, CPP_KEYWORDS, CPP_TOKEN_RE, is_cpp
 from cb_layout import collect_layout
-from cb_spec import book_sources, load_spec
+from cb_spec import book_sources, is_split, load_spec
 
 ASSETS_DIR = pathlib.Path(__file__).resolve().parent / "assets"
 
@@ -122,6 +122,11 @@ def cmd_render(args):
         book = pathlib.Path(args.book)
         if not args.out:
             raise SystemExit("render --book needs --out <book.html>")
+        if args.strict and is_split(book):
+            from cb_check import check_book, print_report
+
+            if print_report(book, check_book(book)):
+                raise SystemExit("STRICT FAIL: check found errors")
         spec = load_spec(book)
         if (book / "src").is_dir():
             src_root, all_rels = book_sources(book)
