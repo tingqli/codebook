@@ -6,6 +6,7 @@ build the GitHub Pages index.
 
 Subcommands:
   inventory <target> [--out FILE] [--follow-imports]
+  render    --book <dir> --out <book.html> [--strict]
   render    --src <target>|--from-html <book.html> --spec <spec.json> --out <book.html> [--strict]
   externals --src <target>|--from-html <book.html> --spec <spec.json> --root [LABEL=]DIR ... [--package P]
   access    --spec <spec.json> --dump <FlyDSL IR dump dir> ... [--src-root DIR]
@@ -39,10 +40,11 @@ def main():
     p_inv.set_defaults(func=cmd_inventory)
 
     p_ren = sub.add_parser("render", help="Render a self-contained HTML codebook from spec.json")
+    p_ren.add_argument("--book", help="Book directory: spec/ (or spec.json) with its sources in src/")
     p_ren.add_argument("--src", help="Source directory or entry .py file")
     p_ren.add_argument("--from-html", help="Fallback: extract embedded sources from an existing codebook .html when --src is unavailable")
-    p_ren.add_argument("--spec", required=True, help="Path to spec.json")
-    p_ren.add_argument("--out", required=True, help="Output .html path")
+    p_ren.add_argument("--spec", help="Path to spec.json (without --book)")
+    p_ren.add_argument("--out", help="Output .html path")
     p_ren.add_argument("--follow-imports", action="store_true")
     p_ren.add_argument("--strict", action="store_true", help="Fail if any file or inline note anchor is missed")
     p_ren.set_defaults(func=cmd_render)

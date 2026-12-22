@@ -29,6 +29,7 @@ from cb_ast import (
 from cb_ext import BookRefs
 from cb_cpp import CPP_CONSTANTS, CPP_KEYWORDS, CPP_TOKEN_RE, is_cpp
 from cb_layout import collect_layout
+from cb_spec import book_sources, load_spec
 
 ASSETS_DIR = pathlib.Path(__file__).resolve().parent / "assets"
 
@@ -115,6 +116,27 @@ def _triple_close(line: str, q: str) -> int:
 
 def cmd_render(args):
     tmp_ctx = None
+    if getattr(args, "book", None):
+        # a book directory: spec/ (or the old spec.json) and the sources in src/ (an old book
+        # without src/: those embedded in its HTML)
+        book = pathlib.Path(args.book)
+        if not args.out:
+            raise SystemExit("render --book needs --out <book.html>")
+        spec = load_spec(book)
+        if (book / "src").is_dir():
+            src_root, all_rels = book_sources(book)
+        else:
+            tmp_ctx = tempfile.TemporaryDirectory(prefix="codebook_src_")
+            src_root = pathlib.Path(tmp_ctx.name)
+            all_rels = extract_sources_from_html(book / f"{book.name}_book.html", src_root)
+        try:
+            _render_with_root(args, src_root, all_rels, spec)
+        finally:
+            if tmp_ctx is not None:
+                tmp_ctx.cleanup()
+        return
+    if not args.spec or not args.out:
+        raise SystemExit("render requires --book <dir>, or --spec <spec.json> and --out <book.html>")
     if args.src:
         src_root, all_rels = collect_python_files(pathlib.Path(args.src), args.follow_imports)
     elif args.from_html:
@@ -130,12 +152,13 @@ def cmd_render(args):
             tmp_ctx.cleanup()
 
 
-def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
-    spec = json.loads(pathlib.Path(args.spec).read_text(encoding="utf-8"))
+def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str], spec=None):
+    if spec is None:
+        spec = json.loads(pathlib.Path(args.spec).read_text(encoding="utf-8"))
 
     title = spec.get("title", f"深入剖析 {src_root.name}：全源码内嵌精读版")
     subtitle = spec.get("subtitle", "")
-    badge = spec.get("badge", "100% 离线全源码精读版")
+    badge = spec.get("badge") or spec.get("hero_badge") or "100% 离线全源码精读版"
     # The page shows one file at a time and no prose of its own: the book's overview and
     # design docs sit in the code, at the places of the guided tree (spec roadmap; a spec
     # without one: its principles and chapter intros, see _legacy_roadmap)
@@ -279,9 +302,14 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
             func_refs.setdefault("x::" + key, []).append([rel_path, lineno])
         return f'<span class="{cls}" data-x="{html.escape(key)}"{extra}>{txt}</span>'
 
-    # Enrich var_meta and file_var_overrides with AST-extracted module globals (type, value, def)
-    eff_var_meta = {k: list(v) for k, v in var_meta.items()}
-    eff_file_ovr = {rel: {k: list(v) for k, v in ovr.items()} for rel, ovr in file_var_overrides.items()}
+    # Enrich var_meta and file_var_overrides with AST-extracted module globals (type, value, def);
+    # an entry [type, shape, meaning] has no figure (4th field None)
+    def _pad4(v):
+        v = list(v)
+        return v + [None] * (4 - len(v)) if len(v) < 4 else v
+
+    eff_var_meta = {k: _pad4(v) for k, v in var_meta.items()}
+    eff_file_ovr = {rel: {k: _pad4(v) for k, v in ovr.items()} for rel, ovr in file_var_overrides.items()}
 
     def _enrich_entry(existing, g):
         if existing is not None:
@@ -711,20 +739,27 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str]):
         lines = file_text[rel_path].splitlines()
         annots = inline_notes.get(rel_path, [])
         file_rules = [r for r in token_rules if any(fnmatch.fnmatch(rel_path, f) for f in r[0])]
+        # a note's line: {line, needle, title, body, display / trigger / click} (cb_spec), or
+        # [needle, title, body, opts] of an old spec: the first line holding needle
         pill_map = {}
         used = set()
-        for idx, line in enumerate(lines):
-            for ai, entry in enumerate(annots):
+        for ai, entry in enumerate(annots):
+            if isinstance(entry, dict):
+                needle, ntitle, nbody = entry.get("needle", ""), entry.get("title", ""), entry.get("body", "")
+                nopts = {k: v for k, v in entry.items() if k not in ("line", "needle", "title", "body")}
+                ln = entry.get("line")
+                idx = ln - 1 if isinstance(ln, int) and 1 <= ln <= len(lines) else None
+            else:
                 needle, ntitle, nbody = entry[0], entry[1], entry[2]
                 nopts = dict(entry[3]) if len(entry) > 3 and isinstance(entry[3], dict) else {}
-                if nopts.get("display") == "static":
-                    nopts.pop("display", None)
-                if ai not in used and needle in line:
-                    pill_map.setdefault(idx, []).append((needle, ntitle, nbody, nopts))
-                    used.add(ai)
-        for ai, entry in enumerate(annots):
-            if ai not in used:
-                stats["missed_notes"].append((rel_path, entry[0]))
+                idx = next((j for j, line in enumerate(lines) if needle in line), None)
+            if nopts.get("display") == "static":
+                nopts.pop("display", None)
+            if idx is None:
+                stats["missed_notes"].append((rel_path, needle))
+                continue
+            pill_map.setdefault(idx, []).append((needle, ntitle, nbody, nopts))
+            used.add(ai)
 
         fslug = slug(rel_path)
         func_cnt = 0
