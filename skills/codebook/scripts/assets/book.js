@@ -1485,7 +1485,7 @@
     if (!existing) return false;
     if (!confirm(`确定要删除精注「${existing[0]}」吗？`)) return false;
     const isDeep = nid.startsWith("d::");
-    const [rel] = (existing[2] || "").split("::");
+    const [rel, ln] = (existing[2] || "").split("::");
     const lc = lineEl && lineEl.querySelector(".lc");
     const lineText = (lc ? lc.textContent : "").trim();
     if (triggerBtn) triggerBtn.disabled = true;
@@ -1498,6 +1498,7 @@
         body: JSON.stringify({
           action: "delete",
           file: rel,
+          line: +ln,
           is_deep: isDeep,
           deep_key: isDeep ? existing[2] : "",
           orig_needle: existing[4] || lineText,
@@ -1854,6 +1855,7 @@
         ? {
             action: "update",
             file: rel,
+            line: +ln,
             is_deep: isDeep,
             deep_key: isDeep ? existing[2] : "",
             orig_needle: existing[4] || lineText,
@@ -1865,6 +1867,7 @@
         : {
             action: "add",
             file: rel,
+            line: +ln,
             needle: lineText,
             title: newTitle,
             body: newBody,

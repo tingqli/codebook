@@ -1300,7 +1300,7 @@ def split_card(book: pathlib.Path) -> dict:
         f = json.loads(p.read_text(encoding="utf-8"))
         funcs += len(f.get("func_docs") or {})
         notes += len(f.get("inline_notes") or [])
-    card["n_funcs"], card["n_notes"] = funcs, notes
+    card["n_funcs"], card["n_notes"] = funcs, notes + len(b.get("func_deep_dives") or {})
     return card
 
 
@@ -1347,6 +1347,63 @@ def cmd_site(args):
     (site / "index.html").write_text(page, encoding="utf-8")
     (site / ".nojekyll").write_text("", encoding="utf-8")
     print(f"Site {site}/: {n} book(s), index.html, assets/")
+
+
+def _source_ref(text: str) -> dict:
+    """--source owner/repo@commit:path (a URL's userinfo dropped) -> snapshot.json source."""
+    repo, _, rest = text.partition("@")
+    commit, _, path = rest.partition(":")
+    repo = re.sub(r"^(https?://)[^/@]*@", r"\1", repo.strip())
+    return {k: v for k, v in (("repo", repo), ("commit", commit.strip()), ("path", path.strip())) if v}
+
+
+def cmd_migrate(args):
+    """An old book (books/<name>/: <name>_book.html + spec.json) as the new format: its sources out
+    of the HTML into src/, spec.json split into spec/ + snapshot.json + access.json (cb_spec
+    split_spec, lossless), check, a render into the site; then, when check finds no error, the old
+    HTML and spec.json are deleted and the book's own scripts (*.py) move to tools/."""
+    from cb_check import check_book, print_report
+    from cb_spec import dump_json, read_json, split_spec
+
+    book = pathlib.Path(args.book)
+    html_path = find_book_html(book)
+    spec_path = book / "spec.json"
+    if is_split(book):
+        raise SystemExit(f"{book} already has spec/")
+    if html_path is None or not spec_path.is_file():
+        raise SystemExit(f"{book} has no <name>_book.html + spec.json to migrate")
+    for p in ("src", "spec", "snapshot.json", "access.json"):
+        if (book / p).exists():
+            raise SystemExit(f"{book / p} exists: remove it first")
+    spec = read_json(spec_path)
+    rels = extract_sources_from_html(html_path, book / "src")
+    try:
+        rep = split_spec(spec, book)
+    except BaseException:
+        for p in ("src", "spec"):
+            shutil.rmtree(book / p, ignore_errors=True)
+        for p in ("snapshot.json", "access.json"):
+            (book / p).unlink(missing_ok=True)
+        raise
+    if args.source:
+        snap = read_json(book / "snapshot.json")
+        (book / "snapshot.json").write_text(dump_json({"source": _source_ref(args.source), **snap}), encoding="utf-8")
+    print(f"{book}: {len(rels)} sources -> src/; spec.json -> spec/ ({rep['files']} files/, {rep['docs']} docs/, {rep['figs']} figs/), snapshot.json"
+          + (", access.json" if (book / "access.json").exists() else ""))
+    errors = print_report(book, check_book(book))
+    site = pathlib.Path(args.site) if args.site else default_site(book)
+    copy_assets(site)
+    render_book(book, site=site)
+    if errors:
+        raise SystemExit(f"check found {errors} error(s): {html_path.name} and spec.json are kept; fix spec/ and delete them")
+    html_path.unlink()
+    spec_path.unlink()
+    tools = [p for p in book.glob("*.py")]
+    if tools:
+        (book / "tools").mkdir(exist_ok=True)
+        for p in tools:
+            p.rename(book / "tools" / p.name)
+    print(f"{book}: deleted {html_path.name} and spec.json" + (f"; moved {', '.join(p.name for p in tools)} to tools/" if tools else ""))
 
 
 def _html_doc_meta(text: str, name: str):

@@ -2,9 +2,12 @@
 """cb_serve.py — Local HTTP server for a books/ directory of codebooks with Copilot CLI
 Q&A, Q&A threads saved into the book and direct in-page note CRUD.
 
-GET / lists every books/<name>/ book; a book is opened at /<name>/<name>_book.html and
-its API lives under /<name>/api/ (the page calls relative api/... URLs). A book's
-spec.json enables editing; its .py sources are extracted from the HTML on first use.
+GET / lists every books/<name>/ book; a book is opened at /<name>/ and its API lives under
+/<name>/api/ (the page calls relative api/... URLs). An old book (<name>_book.html + spec.json)
+is served as it is, spec.json enables editing and its .py sources are extracted from the HTML on
+first use. A book with spec/ is rendered into the site next to books/ (_site/books/<name>/, its
+files served under /<name>/, the site's /assets/ from the skill's own) when first opened, after
+each write and whenever spec/ or src/ changed since; the page's writes go to the files of spec/.
 
 Copilot calls (api/ask) run as background jobs: the POST returns a job id
 at once and the page polls api/job?id=..., so no HTTP request stays open for minutes
@@ -32,7 +35,8 @@ import urllib.parse
 import uuid
 
 from cb_ast import extract_sources_from_html
-from cb_render import _render_with_root, find_book_html, render_index_page
+from cb_render import ASSETS_DIR, _render_with_root, book_listing, default_site, find_book_html, render_book, render_index_page
+from cb_spec import SourceIndex, _strings_fwd, book_sources, is_split, read_json, save_part
 
 
 def find_copilot_bin() -> str:
@@ -140,11 +144,15 @@ def _tree_nodes(nodes):
             yield from _tree_nodes(n.get("children"))
 
 
+def _added_block_re(bid: str):
+    return re.compile(rf"\n?<!--cb-add:{re.escape(bid)}-->.*?<!--/cb-add:{re.escape(bid)}-->", re.S)
+
+
 def delete_added_block(spec: dict, bid: str) -> bool:
     """Remove one block an earlier 写入电子书 appended (tagged <!--cb-add:id--> ... <!--/cb-add:id-->,
     with the newline before it) from the design docs of the guided tree, the principles or the
     chapter intros."""
-    pat = re.compile(rf"\n?<!--cb-add:{re.escape(bid)}-->.*?<!--/cb-add:{re.escape(bid)}-->", re.S)
+    pat = _added_block_re(bid)
     holders = [(n, "doc") for n in _tree_nodes(spec.get("roadmap"))]
     holders += [(spec, "principles_html")] + [(ch, "intro_html") for ch in spec.get("chapters") or []]
     for holder, field in holders:
@@ -155,16 +163,109 @@ def delete_added_block(spec: dict, bid: str) -> bool:
     return False
 
 
-class Book:
-    """One served codebook (books/<name>/): rendered HTML, optional spec.json and its embedded
-    .py sources, extracted on first use for Copilot (read-only) and for re-rendering."""
+# ---- A book with spec/ (split): what the page writes goes to the file of spec/ it belongs to
 
-    def __init__(self, name: str, html_path: pathlib.Path, spec_path):
+
+def split_delete_added_block(book_dir: pathlib.Path, bid: str) -> bool:
+    """delete_added_block for a split book: its doc files (spec/docs/), then book.json (old fields)."""
+    pat = _added_block_re(bid)
+    for p in sorted((book_dir / "spec" / "docs").rglob("*.html")):
+        text = p.read_text(encoding="utf-8")
+        new, n = pat.subn("", text, count=1)
+        if n:
+            p.write_text(new, encoding="utf-8")
+            return True
+    b = read_json(book_dir / "spec" / "book.json")
+    if delete_added_block(b, bid):
+        save_part(book_dir, "book.json", b)
+        return True
+    return False
+
+
+def split_edit_note(book, body: dict) -> str:
+    """Add / update / delete an inline note of a split book (spec/files/<rel>.json, {line, needle,
+    title, body, display / trigger / click}; a deep dive of an old book: book.json). Positions the
+    page's editor writes (rel:line) are stored as spec/ writes them. Returns the summary; raises
+    LookupError when the note is not there, ValueError for a bad request."""
+    book.ensure_src()
+    rel = body.get("file", "")
+    if rel not in book.rels:
+        raise ValueError(f"书里没有文件：{rel}")
+    action = body.get("action")
+    if action not in ("add", "update", "delete"):
+        raise ValueError("action 只能是 add、update 或 delete")
+    ix = SourceIndex(book.src, book.rels)
+    fwd = lambda s: _strings_fwd((s or "").strip(), ix)  # noqa: E731
+    title, nbody = fwd(body.get("title")), fwd(body.get("body"))
+    opts = body.get("opts") if isinstance(body.get("opts"), dict) else {}
+    opts = {k: v for k, v in opts.items() if k in ("display", "trigger", "click") and isinstance(v, str) and v}
+    if action != "delete" and not title:
+        raise ValueError("标题不能为空")
+    if body.get("is_deep"):
+        b = read_json(book.dir / "spec" / "book.json")
+        deep = b.get("func_deep_dives") or {}
+        dk = body.get("deep_key", "")
+        if dk not in deep:
+            raise LookupError(dk)
+        if action == "delete":
+            del deep[dk]
+        else:
+            deep[dk].update(title=title, html=nbody, subtitle="")
+        save_part(book.dir, "book.json", b)
+        return f"{'删除' if action == 'delete' else '更新'}精注：{title or dk}"
+    part = f"files/{rel}.json"
+    p = book.dir / "spec" / part
+    data = read_json(p) if p.is_file() else {"mod_doc": ""}
+    notes = data.setdefault("inline_notes", [])
+    try:
+        line = int(body.get("line") or 0)
+    except (TypeError, ValueError):
+        line = 0
+    if action == "add":
+        needle = (body.get("needle") or "").strip()[:80]
+        if not (line and needle):
+            raise ValueError("缺少 line / needle")
+        notes.append({"line": line, "needle": needle, "title": title, "body": nbody, **opts})
+        summary = f"新增精注：{title}"
+    else:
+        ot = fwd(body.get("orig_title"))
+        i = next((k for k, n in enumerate(notes) if n.get("line") == line and n.get("title") == ot), -1)
+        if i < 0:
+            i = next((k for k, n in enumerate(notes) if n.get("title") == ot), -1)
+        if i < 0:
+            raise LookupError(ot)
+        if action == "delete":
+            notes.pop(i)
+            summary = f"删除精注：{ot}"
+        else:
+            n = notes[i]
+            for k in ("display", "trigger", "click"):
+                n.pop(k, None)
+            n.update(title=title, body=nbody, **opts)
+            summary = f"更新精注：{title}"
+    if not notes:
+        del data["inline_notes"]
+    save_part(book.dir, part, data)
+    return summary
+
+
+class Book:
+    """One served codebook (books/<name>/). An old book: its rendered HTML, optional spec.json and
+    the .py sources embedded in the HTML, extracted on first use for Copilot (read-only) and for
+    re-rendering. A book with spec/ (split): its sources in src/, its page rendered into the site
+    (_site/books/<name>/) when it is first opened, after each write and whenever spec/ or src/
+    changed since."""
+
+    def __init__(self, name: str, html_path, spec_path, book_dir=None, site=None):
         self.name = name
         self.html = html_path
         self.spec = spec_path
+        self.dir = pathlib.Path(book_dir) if book_dir else None
+        self.split = book_dir is not None
+        self.site = pathlib.Path(site) if site else None
+        self.rendered_at = 0.0
         self.edit_lock = threading.Lock()
-        self.render_lock = threading.Lock()
+        self.render_lock = threading.RLock()
         self._src_lock = threading.Lock()
         self._tmp = None
         self.src = None
@@ -173,12 +274,35 @@ class Book:
     def ensure_src(self) -> pathlib.Path:
         with self._src_lock:
             if self.src is None:
-                self._tmp = tempfile.TemporaryDirectory(prefix="codebook_serve_src_")
-                self.rels = extract_sources_from_html(self.html, pathlib.Path(self._tmp.name))
-                self.src = pathlib.Path(self._tmp.name)
+                if self.split:
+                    self.src, self.rels = book_sources(self.dir)
+                else:
+                    self._tmp = tempfile.TemporaryDirectory(prefix="codebook_serve_src_")
+                    self.rels = extract_sources_from_html(self.html, pathlib.Path(self._tmp.name))
+                    self.src = pathlib.Path(self._tmp.name)
             return self.src
 
+    def _inputs_mtime(self) -> float:
+        paths = [self.dir / "snapshot.json", self.dir / "access.json"]
+        for d in ("spec", "src"):
+            paths += [p for p in (self.dir / d).rglob("*") if p.is_file()]
+        return max((p.stat().st_mtime for p in paths if p.exists()), default=0.0)
+
+    def ensure_rendered(self):
+        """A split book's page in the site, rendered again if spec/ or src/ changed since."""
+        if not self.split:
+            return
+        with self.render_lock:
+            if not self.html.is_file() or self._inputs_mtime() > self.rendered_at:
+                self.persist_html_sync()
+
     def persist_html_sync(self):
+        if self.split:
+            with self.render_lock:
+                t = time.time()
+                render_book(self.dir, site=self.site)
+                self.rendered_at = t
+            return
         self.ensure_src()
         with self.render_lock:
             ns = argparse.Namespace(spec=str(self.spec), out=str(self.html), strict=False)
@@ -224,7 +348,14 @@ def cmd_serve(args):
         with books_lock:
             if name not in books:
                 sub = (root / name).resolve()
-                html_file = find_book_html(sub) if sub.parent == root and sub.is_dir() else None
+                if sub.parent != root or not sub.is_dir():
+                    return None
+                if is_split(sub):
+                    # spec/ + src/: rendered into the site next to books/ (_site/books/<name>/)
+                    site = default_site(sub)
+                    books[name] = Book(name, site / "books" / name / f"{name}_book.html", None, sub, site)
+                    return books[name]
+                html_file = find_book_html(sub)
                 if html_file is None:
                     return None
                 spec_file = sub / "spec.json"
@@ -351,7 +482,7 @@ def cmd_serve(args):
             book, api = self._route(parsed.path)
             if api == "/api/status":
                 ok = bool(copilot_bin)
-                can_edit = book.spec is not None
+                can_edit = book.spec is not None or book.split
                 reason = "" if ok else "本机未找到 copilot CLI，请运行 curl -fsSL https://gh.io/copilot-install | bash 安装后执行 copilot 并 /login。"
                 self._send_json(200, {
                     "available": ok,
@@ -362,7 +493,7 @@ def cmd_serve(args):
                     "model": active_model,
                     "web": ok and web,
                     "src": str(book.ensure_src()),
-                    "spec": str(book.spec or ""),
+                    "spec": str(book.dir / "spec" if book.split else book.spec or ""),
                     "reason": reason,
                 })
                 return
@@ -382,10 +513,41 @@ def cmd_serve(args):
 
             rel = urllib.parse.unquote(parsed.path.lstrip("/"))
             if rel == "":
-                page, _ = render_index_page(root, root, "codebook")
+                page, _ = render_index_page(root, root, "codebook", book_listing(root, root.parent / "_site" / "books"))
                 self._send_bytes(page.encode("utf-8"), "text/html; charset=utf-8")
                 return
-            if book is not None and rel.rstrip("/") == book.name:
+            if rel.startswith("assets/") and book is None:
+                # the site's assets/ (a split book's page links ../../assets/): the skill's own files
+                target = (ASSETS_DIR / rel[len("assets/"):]).resolve()
+                if not target.is_relative_to(ASSETS_DIR) or not target.is_file():
+                    self.send_error(404, "Not Found")
+                    return
+            elif book is not None and book.split:
+                rest = rel[len(book.name):]
+                if rest == "":
+                    self.send_response(301)
+                    self.send_header("Location", parsed.path + "/")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                rest = rest.lstrip("/") or f"{book.name}_book.html"
+                try:
+                    if rest == f"{book.name}_book.html":
+                        book.ensure_rendered()
+                except Exception as exc:
+                    self.send_error(500, f"render failed: {exc}")
+                    return
+                out = (book.site / "books" / book.name).resolve()
+                target = (out / rest).resolve()
+                with book.render_lock:
+                    if not target.is_relative_to(out) or not target.is_file():
+                        self.send_error(404, "Not Found")
+                        return
+                    data = target.read_bytes()
+                ctype, _ = mimetypes.guess_type(str(target))
+                self._send_bytes(data, (ctype or "application/octet-stream") + ("; charset=utf-8" if (ctype or "").startswith("text/") or ctype == "application/json" else ""))
+                return
+            elif book is not None and rel.rstrip("/") == book.name:
                 if not rel.endswith("/"):
                     # The page calls relative api/... URLs, so a book must be opened under /<name>/.
                     self.send_response(301)
@@ -414,20 +576,24 @@ def cmd_serve(args):
                 self.send_error(415, "Unsupported Media Type")
                 return
             spec_path = book.spec
-            no_spec_msg = "未开启编辑：该书目录下没有 spec.json。"
+            no_spec_msg = "未开启编辑：该书目录下没有 spec.json 或 spec/。"
+            if spec_path is None and not book.split and api != "/api/ask":
+                self._send_json(400, {"ok": False, "error": no_spec_msg})
+                return
             if api == "/api/thread":
                 # Save a conversation into the book (spec qa_threads; a new one gets an id) or delete one
-                if spec_path is None:
-                    self._send_json(400, {"ok": False, "error": no_spec_msg})
-                    return
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
                     body = json.loads(self.rfile.read(length).decode("utf-8"))
                     action = body.get("action")
                     with book.edit_lock:
-                        orig = spec_path.read_text(encoding="utf-8")
-                        spec_obj = json.loads(orig)
-                        threads = spec_obj.setdefault("qa_threads", [])
+                        if book.split:
+                            tpath = book.dir / "spec" / "qa_threads.json"
+                            threads = read_json(tpath) if tpath.is_file() else []
+                        else:
+                            orig = spec_path.read_text(encoding="utf-8")
+                            spec_obj = json.loads(orig)
+                            threads = spec_obj.setdefault("qa_threads", [])
                         if action == "save":
                             t = clean_thread(body.get("thread"))
                             tid = str((body.get("thread") or {}).get("id") or "")
@@ -449,9 +615,15 @@ def cmd_serve(args):
                         else:
                             self._send_json(400, {"ok": False, "error": "action 只能是 save 或 delete"})
                             return
-                        if not threads:
-                            del spec_obj["qa_threads"]
-                        write_spec(spec_path, spec_obj, orig)
+                        if book.split:
+                            if threads:
+                                save_part(book.dir, "qa_threads.json", threads)
+                            elif tpath.is_file():
+                                tpath.unlink()
+                        else:
+                            if not threads:
+                                del spec_obj["qa_threads"]
+                            write_spec(spec_path, spec_obj, orig)
                     # the page shows the change at once; the HTML follows for the next load
                     book.persist_html_async()
                     self._send_json(200, out)
@@ -462,9 +634,6 @@ def cmd_serve(args):
                 return
             if api == "/api/block":
                 # Delete one body block an earlier 写入电子书 appended (see delete_added_block).
-                if spec_path is None:
-                    self._send_json(400, {"ok": False, "error": no_spec_msg})
-                    return
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
                     body = json.loads(self.rfile.read(length).decode("utf-8"))
@@ -473,21 +642,38 @@ def cmd_serve(args):
                         self._send_json(400, {"ok": False, "error": "无效的请求（需要 action=delete 与正文块 id）"})
                         return
                     with book.edit_lock:
-                        orig = spec_path.read_text(encoding="utf-8")
-                        spec_obj = json.loads(orig)
-                        if not delete_added_block(spec_obj, bid):
+                        if book.split:
+                            found = split_delete_added_block(book.dir, bid)
+                        else:
+                            orig = spec_path.read_text(encoding="utf-8")
+                            spec_obj = json.loads(orig)
+                            found = delete_added_block(spec_obj, bid)
+                            if found:
+                                write_spec(spec_path, spec_obj, orig)
+                        if not found:
                             self._send_json(404, {"ok": False, "error": "未找到这段正文（可能已被删除）"})
                             return
-                        write_spec(spec_path, spec_obj, orig)
                         book.persist_html_sync()
                     self._send_json(200, {"ok": True})
                 except Exception as exc:
                     self._send_json(500, {"ok": False, "error": str(exc)})
                 return
+            if api == "/api/note" and book.split:
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    body = json.loads(self.rfile.read(length).decode("utf-8"))
+                    with book.edit_lock:
+                        summary = split_edit_note(book, body)
+                        book.persist_html_sync()
+                    self._send_json(200, {"ok": True, "summary": summary})
+                except LookupError:
+                    self._send_json(404, {"ok": False, "error": "未找到目标精注条目"})
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "error": str(exc)})
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "error": str(exc)})
+                return
             if api == "/api/note":
-                if spec_path is None:
-                    self._send_json(400, {"ok": False, "error": no_spec_msg})
-                    return
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
                     body = json.loads(self.rfile.read(length).decode("utf-8"))
@@ -595,7 +781,8 @@ def cmd_serve(args):
     found = [b for b in (get_book(p.name) for p in sorted(root.iterdir()) if p.is_dir()) if b is not None]
     print(f"Serving {len(found)} book(s) from {root} at {base}/ (pick one on the index page)")
     for b in found:
-        print(f"  - {base}/{b.name}/{b.html.name}  [{'editable (spec.json)' if b.spec else 'read-only (no spec.json)'}]")
+        what = "editable (spec/; rendered into " + str(b.site) + ")" if b.split else ("editable (spec.json)" if b.spec else "read-only (no spec.json)")
+        print(f"  - {base}/{b.name}/  [{what}]")
     print(f"Q&A backend: {status_str}")
     try:
         server.serve_forever()

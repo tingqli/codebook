@@ -10,6 +10,7 @@ Subcommands:
   render    --src <target>|--from-html <book.html> --spec <spec.json> --out <book.html> [--strict]
   check     --book <dir> [--file <rel>] [--all]
   site      [--books-dir books] [--out _site] [--strict]     (every book, index.html, assets/)
+  migrate   --book <dir> [--source owner/repo@commit:path]  (old book -> src/ + spec/)
   externals --src <target>|--from-html <book.html> --spec <spec.json> --root [LABEL=]DIR ... [--package P]
   access    --spec <spec.json> --dump <FlyDSL IR dump dir> ... [--src-root DIR]
   serve     [books_dir] [--port 8080]     (default books/; pick a book on the index page)
@@ -27,7 +28,7 @@ from cb_access import cmd_access
 from cb_ast import cmd_inventory
 from cb_check import cmd_check
 from cb_ext import cmd_externals
-from cb_render import cmd_render, cmd_site
+from cb_render import cmd_migrate, cmd_render, cmd_site
 from cb_serve import cmd_serve
 
 
@@ -64,6 +65,12 @@ def main():
     p_site.add_argument("--title", default="codebook", help="Landing page title")
     p_site.add_argument("--strict", action="store_true", help="Fail if check finds an error in a book with spec/")
     p_site.set_defaults(func=cmd_site)
+
+    p_mig = sub.add_parser("migrate", help="Turn an old book (<name>_book.html + spec.json) into src/ + spec/ + snapshot.json; the old files are deleted when check finds no error")
+    p_mig.add_argument("--book", required=True, help="Book directory books/<name>/")
+    p_mig.add_argument("--source", help="Where the sources come from, for snapshot.json: owner/repo@commit:path")
+    p_mig.add_argument("--site", help="Site directory to render into (default: _site/ next to books/)")
+    p_mig.set_defaults(func=cmd_migrate)
 
     p_ext = sub.add_parser("externals", help="Write the tips of the names the book imports from outside it into spec.json (ext_docs)")
     p_ext.add_argument("--src", help="Source directory of the book")
