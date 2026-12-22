@@ -1,0 +1,1 @@
+<p>在给定的 M 上试各种 kernel 配置：每个配置起一个子进程，把 <code>W4A8MoE.config</code> 换成固定的字典，再 exec 基准脚本（--no-check，5 个 trial）。<code>CFGS=a,b</code> 只跑选中的。每组第一个配置就是 <code>config</code> 的选择，列出的其它配置对应报告 11.4 节里比较过的变体（不融合的小 M、16/32 行块的单 launch 与每列组 launch、LDS down、64 行块的各种 down）。</p>

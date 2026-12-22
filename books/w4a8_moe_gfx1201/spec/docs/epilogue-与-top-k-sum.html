@@ -1,0 +1,1 @@
+<p>epilogue 与 top-k sum 与 <a class="line-jump" data-jump="w4a8_moe_rdna4.py::774">compile_down</a> 相同，区别只在地址：slot 行写到 <code>sbase + sid·CG + …</code>（DBUF 时 sbase 选半边），求和输出到 <code>out[tk, g·CG + cin]</code>。SLOT8 且 CW = 32 时一个 64 列段跨两个 wave，<a class="line-jump" data-jump="w4a8_moe_rdna4.py::slot8_scales">slot8_scales</a> 经 LDS 交换两 wave 的行最大值（多一个屏障，所以每个 wave 都要调用它）。</p>

@@ -1,0 +1,11 @@
+{
+ "mod_doc": "配置对比：每个配置一个子进程，替换 W4A8MoE.config 后跑基准。",
+ "inline_notes": [
+  {
+   "line": 38,
+   "needle": "m.W4A8MoE.config = staticmethod(lambda M, k: {cfg!r})",
+   "title": "替换 config",
+   "body": "子进程里把配置换成固定的字典，再 exec 基准。"
+  }
+ ]
+}

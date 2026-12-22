@@ -1,0 +1,1670 @@
+{
+ "var_meta": {
+  "tid": [
+   "fx.Int32",
+   "0..255",
+   "线程号（workgroup 内）"
+  ],
+  "lane": [
+   "fx.Int32",
+   "0..31",
+   "wave32 内的 lane = tid % 32"
+  ],
+  "wave": [
+   "fx.Int32",
+   "0..7",
+   "wave 号 = tid / 32（wave 内统一）"
+  ],
+  "l16": [
+   "fx.Int32",
+   "0..15",
+   "lane % 16：WMMA 里的 token（B / C）或权重行（A）"
+  ],
+  "h": [
+   "fx.Int32",
+   "0 / 1",
+   "lane / 16：WMMA 里选 K 的前后半（A / B）或通道 0–7 / 8–15（C）"
+  ],
+  "bid": [
+   "fx.Int32",
+   "",
+   "workgroup 号"
+  ],
+  "b": [
+   "fx.Int32",
+   "",
+   "行块号（gate_up / down），或 bid 本身"
+  ],
+  "e": [
+   "fx.Int32",
+   "",
+   "专家号：行块的专家（expert_ids[b]）或 slot 的专家"
+  ],
+  "H": [
+   "int",
+   "2048",
+   "hidden size（gate_up 的 K，down 的 N）"
+  ],
+  "I": [
+   "int",
+   "256",
+   "每卡 intermediate size（gate_up 输出 2I，down 的 K）"
+  ],
+  "E": [
+   "int",
+   "256",
+   "专家数"
+  ],
+  "N": [
+   "int",
+   "",
+   "权重行数（w13：2I，w2：H）；bench 里是 intermediate size"
+  ],
+  "K": [
+   "int",
+   "",
+   "权重的 K（w13：H，w2：I）；bench 里是 hidden size"
+  ],
+  "TOPK": [
+   "int",
+   "8",
+   "top-k"
+  ],
+  "BM": [
+   "int",
+   "16 / 32 / 64",
+   "行块的 slot 行数"
+  ],
+  "BMD": [
+   "int",
+   "",
+   "down 的行块行数（缺省同 BM）"
+  ],
+  "MT": [
+   "int",
+   "BM / 16",
+   "token tile 数"
+  ],
+  "NW": [
+   "int",
+   "8",
+   "wave 数"
+  ],
+  "TW": [
+   "int",
+   "",
+   "每 wave 的 16 行权重 tile 数（down：CW / 16，64 行块 gate_up：4）"
+  ],
+  "TG": [
+   "int",
+   "2",
+   "64 行块 gate_up 每 wave 的 gate tile 数（up 同样多）"
+  ],
+  "CW": [
+   "int",
+   "64 / 32",
+   "down 每 wave 的列数；gate_up_lds 里是每 wave 的 w13 行数"
+  ],
+  "CWD": [
+   "int",
+   "",
+   "down 每 wave 的列数（配置）"
+  ],
+  "CG": [
+   "int",
+   "512 / 256",
+   "down 一个 workgroup（列组）的列数 = 8·CW"
+  ],
+  "NG": [
+   "int",
+   "4 / 8",
+   "列组数 = H / CG"
+  ],
+  "CWT": [
+   "int",
+   "16 / 32",
+   "小 M down 每个 workgroup 的列数"
+  ],
+  "NT": [
+   "int",
+   "",
+   "小 M down 每个 token 的列 tile 数 = H / CWT"
+  ],
+  "KS": [
+   "int | fx.Int32",
+   "",
+   "排序 workgroup 数（quant），或每个 slot 的 K 片数（小 M gate_up）"
+  ],
+  "KSL": [
+   "int",
+   "",
+   "一个 K 片的 K = H / KS"
+  ],
+  "NKC": [
+   "int",
+   "",
+   "64-K chunk 数（gate_up 32，down 4，split-K 时一片的 chunk 数）"
+  ],
+  "NKCT": [
+   "int",
+   "32",
+   "整行 K 的 chunk 数（split-K 算 delta 地址用）"
+  ],
+  "NB16": [
+   "int",
+   "",
+   "权重的 16 行 tile 数（w13：2I/16 = 32，w2：H/16 = 128）"
+  ],
+  "QB": [
+   "int",
+   "",
+   "一个 (专家, 16 行 tile) 的 q dword 数 = K/64 × 128"
+  ],
+  "NDW": [
+   "int",
+   "",
+   "一行的 delta dword 数 = NKC / 4"
+  ],
+  "HW": [
+   "int",
+   "512",
+   "xq 一行的 int32 数 = H / 4"
+  ],
+  "IW": [
+   "int",
+   "64",
+   "hq 一行的 int32 数 = I / 4"
+  ],
+  "THREADS": [
+   "int",
+   "256",
+   "每个 workgroup 的线程数"
+  ],
+  "SW": [
+   "int",
+   "",
+   "slot 缓冲一行的元素数（H 或 CG）"
+  ],
+  "RP": [
+   "int",
+   "",
+   "top-k sum 时并行的行数 = THREADS / (CG / 8)"
+  ],
+  "XPW": [
+   "int",
+   "20 / 68",
+   "LDS 里 X 一行的 dword 数（含 16 B 填充）"
+  ],
+  "XBW": [
+   "int",
+   "",
+   "一个 X 缓冲的 dword 数 = BM·XPW"
+  ],
+  "PIECES": [
+   "int",
+   "BM·16",
+   "行块 hq 的 16 B 片数"
+  ],
+  "PPT": [
+   "int",
+   "",
+   "每线程搬的片数"
+  ],
+  "NSR": [
+   "int",
+   "",
+   "FP8 slot 行每行的尺度数 = CG / 64"
+  ],
+  "SPT": [
+   "int",
+   "8",
+   "排序时每线程的 slot 数"
+  ],
+  "NJ": [
+   "int",
+   "8",
+   "量化一行时每 lane 的 16 B 读次数 = H / 256"
+  ],
+  "NXL": [
+   "int",
+   "1",
+   "split-K 求整行 amax 时每线程的 16 B 读次数"
+  ],
+  "M_tok": [
+   "fx.Int32",
+   "",
+   "token 数 = numel / TOPK（ctr 的行长）"
+  ],
+  "G1": [
+   "fx.Int32",
+   "",
+   "单 launch 小 M 里 gate_up workgroup 的个数"
+  ],
+  "numel": [
+   "fx.Int32",
+   "",
+   "slot 行数 M·top-k"
+  ],
+  "npost": [
+   "fx.Int32",
+   "",
+   "num_post：补齐后的行数，超出它的行块直接退出"
+  ],
+  "sid": [
+   "list[fx.Int32]",
+   "MT 个 / lane",
+   "lane 管的那一行（16mt + l16）的 slot 号；≥ numel 是填充"
+  ],
+  "valid": [
+   "list[bool]",
+   "MT",
+   "sid < numel"
+  ],
+  "tok": [
+   "list[fx.Int32] | fx.Int32",
+   "",
+   "slot 的 token = sid / TOPK（填充行取 0）"
+  ],
+  "srow": [
+   "list[fx.Int32]",
+   "MT",
+   "slot 行号，填充行换成 0（读得到、不写出）"
+  ],
+  "nblk": [
+   "list[int | fx.Int32]",
+   "4 或 TW",
+   "wave 负责的权重 16 行 tile 号"
+  ],
+  "wbase": [
+   "list[fx.Int32]",
+   "4 或 TW",
+   "q 里 lane 的 dword 基址（不含 chunk）"
+  ],
+  "dbase": [
+   "list[fx.Int32]",
+   "4 或 TW",
+   "d 里 lane 的 dword 基址"
+  ],
+  "xbase": [
+   "list[fx.Int32]",
+   "MT",
+   "xq 里 lane 的 token 行的 dword 基址（+ 8h）"
+  ],
+  "acc0": [
+   "fx.Vector",
+   "32·MT f32",
+   "零初始化的累加器",
+   "wmma_c"
+  ],
+  "accv": [
+   "fx.Vector",
+   "TW·MT·8 f32 / lane",
+   "K 循环后的累加器：下标 (t·MT + mt)·8 + i = tile t、token tile mt、通道 8h + i",
+   "wmma_c"
+  ],
+  "acc": [
+   "list",
+   "[TW][MT] × 8 f32",
+   "down 的累加器（每个 tile、token tile 一个 WMMA 块）",
+   "wmma_c"
+  ],
+  "out": [
+   "list[Float32] | Tensor",
+   "",
+   "kernel 里：累加器的 Python list；host 里：输出 bf16 [M, H]"
+  ],
+  "st": [
+   "list[fx.Int32]",
+   "20 + 8·MT",
+   "load() 的结果：权重 16 + delta 4 + X 8·MT 个 dword"
+  ],
+  "cur": [
+   "list[fx.Int32]",
+   "",
+   "循环状态里当前 chunk 的寄存器"
+  ],
+  "nx": [
+   "list[fx.Int32]",
+   "",
+   "循环状态里下一个 chunk 的寄存器"
+  ],
+  "n0": [
+   "list[fx.Int32]",
+   "",
+   "chunk kc+2 的读"
+  ],
+  "n1": [
+   "list[fx.Int32]",
+   "",
+   "chunk kc+3 的读"
+  ],
+  "c0": [
+   "list | fx.Int32",
+   "",
+   "gate_up：chunk 0 的读；down：wave 的第一列"
+  ],
+  "c1": [
+   "list",
+   "",
+   "chunk 1 的读"
+  ],
+  "NL": [
+   "int",
+   "",
+   "一个 chunk 的寄存器数"
+  ],
+  "kc": [
+   "fx.Int32 | int",
+   "",
+   "64-K chunk 号"
+  ],
+  "luts": [
+   "list[(Int32, Int32)]",
+   "TW",
+   "每个行 tile 的 (lo, hi) 解码表"
+  ],
+  "xw": [
+   "list[fx.Int32]",
+   "8·MT",
+   "X 的 dword：token tile mt 的 K 块 j 是 xw[8mt + 2j]、xw[8mt + 2j + 1]",
+   "x_chunk"
+  ],
+  "bop": [
+   "list[fx.Int32]",
+   "2",
+   "WMMA 的 B 操作数（8 个 FP8）",
+   "wmma_b"
+  ],
+  "a": [
+   "list",
+   "TW × 2 Int32",
+   "解出的权重：每个 tile 一个 A 操作数",
+   "wmma_a"
+  ],
+  "w": [
+   "list",
+   "",
+   "权重 dword：down 里是 wave 的全部 w2（[kc·TW + t][j]），gate_up 的 load 里是要返回的寄存器",
+   "q_chunk"
+  ],
+  "dd": [
+   "list",
+   "TW",
+   "delta：kc → (dword, nibble) 的函数，或 (dwords, nibble) 对"
+  ],
+  "fs": [
+   "list[list[Float32]]",
+   "4 或 TW × 8",
+   "lane 的 8 个通道的行因子"
+  ],
+  "fsv": [
+   "list[Float32]",
+   "8",
+   "一个 tile 的 8 个行因子"
+  ],
+  "xsv": [
+   "list[Float32]",
+   "MT",
+   "每个 token tile 里 lane 那一行的 token 尺度（填充行 0）"
+  ],
+  "hv": [
+   "list[list[Float32]]",
+   "MT × 16",
+   "SiLU-and-mul 的结果（bf16 值）"
+  ],
+  "hval": [
+   "Float32",
+   "",
+   "一个通道的 bf16(bf16(silu(g))·u)"
+  ],
+  "vals": [
+   "list[Float32]",
+   "",
+   "本 token tile 的 16 个 hval（或量化 kernel 里一行的 64 个 x）"
+  ],
+  "am": [
+   "Float32",
+   "",
+   "|·| 的最大值（部分或整行）"
+  ],
+  "rm": [
+   "Float32",
+   "",
+   "8 个 wave 合并后的整行最大值"
+  ],
+  "scl": [
+   "Float32",
+   "",
+   "hq 这一行的尺度 = row_scale(整行 amax)"
+  ],
+  "rcl": [
+   "Float32",
+   "",
+   "1 / scl（recip）"
+  ],
+  "pam": [
+   "LDS 指针",
+   "NW·BM f32",
+   "epilogue 的部分 amax：pam[wave·BM + 行]"
+  ],
+  "pflag": [
+   "LDS 指针",
+   "BM int32",
+   "top-k sum 的 flag 数组"
+  ],
+  "px": [
+   "LDS 指针",
+   "",
+   "X（或 hq 行）在 LDS 的缓冲"
+  ],
+  "pred": [
+   "LDS 指针",
+   "",
+   "小 M kernel 的 red 数组"
+  ],
+  "storage": [
+   "Storage 视图",
+   "",
+   "SharedAllocator 分到的 LDS 结构"
+  ],
+  "ys": [
+   "list",
+   "[MT][TW][8] f32",
+   "SLOT8：bf16 舍入后的 slot 值"
+  ],
+  "pes": [
+   "list",
+   "[MT][段]",
+   "SLOT8：每段尺度的位模式"
+  ],
+  "f": [
+   "Float32",
+   "",
+   "hs · router 权重（down 的 epilogue 因子）"
+  ],
+  "f8": [
+   "Float32",
+   "",
+   "SLOT8 路径的 hs · router 权重"
+  ],
+  "y": [
+   "list | Tensor",
+   "",
+   "down 的 slot 值（bf16）"
+  ],
+  "cin": [
+   "fx.Int32",
+   "0..CG−8",
+   "top-k sum 时线程负责的 8 列在列组内的起点"
+  ],
+  "col": [
+   "fx.Int32",
+   "",
+   "这 8 列在 out 里的列号"
+  ],
+  "scol": [
+   "fx.Int32",
+   "",
+   "这 8 列在 slot 缓冲里的列号"
+  ],
+  "scol0": [
+   "fx.Int32",
+   "",
+   "wave 在 slot 缓冲里的第一列"
+  ],
+  "scol4": [
+   "fx.Int32",
+   "",
+   "SLOT8：wave 在 slot 缓冲里的第一个 int32"
+  ],
+  "sseg": [
+   "fx.Int32",
+   "",
+   "SLOT8：wave 的第一个 64 列段"
+  ],
+  "sbase": [
+   "fx.Int32",
+   "",
+   "本次 launch 的 slot 缓冲起点（DBUF 选半边）"
+  ],
+  "ssbase": [
+   "fx.Int32",
+   "",
+   "本次 launch 的尺度缓冲起点"
+  ],
+  "tk": [
+   "fx.Int32",
+   "",
+   "这一行要求和的 token（−1 = 不由本 WG 求）"
+  ],
+  "s8": [
+   "list[Float32]",
+   "8",
+   "8 列的 top-k 和（fp32，按 k 次序累加）"
+  ],
+  "nt": [
+   "fx.Int32 | int",
+   "1..MT",
+   "有效的 token tile 数"
+  ],
+  "lrow": [
+   "fx.Int32",
+   "",
+   "本线程搬的 X 行 = tid / 4"
+  ],
+  "lp": [
+   "fx.Int32",
+   "0..3",
+   "本线程搬的 16 B 片 = tid % 4"
+  ],
+  "lsid": [
+   "fx.Int32",
+   "",
+   "搬运行的 slot 号"
+  ],
+  "ltok": [
+   "fx.Int32",
+   "",
+   "搬运行的 token"
+  ],
+  "lxb": [
+   "fx.Int32",
+   "",
+   "搬运行在 xq 里的 dword 基址"
+  ],
+  "loff": [
+   "fx.Int32",
+   "",
+   "搬运片在 LDS 缓冲里的 dword 偏移"
+  ],
+  "xr": [
+   "list[fx.Int32]",
+   "4",
+   "已读、待写进 LDS 的 X 片"
+  ],
+  "wc": [
+   "list[fx.Int32]",
+   "TW·5",
+   "chunk kc 的权重与 delta"
+  ],
+  "wn": [
+   "list[fx.Int32]",
+   "TW·5",
+   "chunk kc+1 的权重与 delta"
+  ],
+  "nw0": [
+   "list[fx.Int32]",
+   "",
+   "chunk kc+2 的权重"
+  ],
+  "nw1": [
+   "list[fx.Int32]",
+   "",
+   "chunk kc+3 的权重"
+  ],
+  "nx0": [
+   "list[fx.Int32]",
+   "4",
+   "chunk kc+2 的 X 片"
+  ],
+  "nx1": [
+   "list[fx.Int32]",
+   "4",
+   "chunk kc+3 的 X 片"
+  ],
+  "wst": [
+   "list[fx.Int32]",
+   "TW·4 + TW",
+   "一个 chunk 的权重 dword + delta dword"
+  ],
+  "bufw": [
+   "fx.Int32 | int",
+   "",
+   "X 缓冲在 LDS 的 dword 偏移"
+  ],
+  "xs_": [
+   "list",
+   "PPT",
+   "(LDS 偏移, 4 个 dword)：读好的 hq 片"
+  ],
+  "outv": [
+   "fx.Vector",
+   "TW·MT·8",
+   "LDS down 的累加器",
+   "wmma_c"
+  ],
+  "slot": [
+   "list | fx.Int32",
+   "",
+   "排序：线程的 8 个 slot；小 M：WG 的 slot"
+  ],
+  "es": [
+   "list[fx.Int32]",
+   "8",
+   "这 8 个 slot 的专家号"
+  ],
+  "lr": [
+   "list[fx.Int32]",
+   "8",
+   "这 8 个 slot 的 WG 内名次"
+  ],
+  "c": [
+   "fx.Int32",
+   "",
+   "专家 tid 的 slot 数（本 WG / 全局）"
+  ],
+  "wb": [
+   "fx.Int32",
+   "",
+   "本 WG 在专家 tid 里的起点"
+  ],
+  "pc": [
+   "fx.Int32",
+   "",
+   "c 补到 BM 的倍数"
+  ],
+  "off": [
+   "fx.Int32 | int",
+   "",
+   "排序：专家 tid 的起点；其它：shuffle 的 xor 距离"
+  ],
+  "tot": [
+   "fx.Int32",
+   "",
+   "num_post"
+  ],
+  "b0": [
+   "fx.Int32",
+   "",
+   "专家 tid 的第一个行块"
+  ],
+  "pos": [
+   "fx.Int32",
+   "",
+   "slot 在 sorted_ids 里的位置"
+  ],
+  "agent": [
+   "SyncScope",
+   "",
+   "agent（整个 GPU）范围的原子与 fence"
+  ],
+  "i32p": [
+   "PointerType",
+   "",
+   "全局 int32 指针类型（原子操作用）"
+  ],
+  "wsb": [
+   "fx.Int64",
+   "",
+   "sws 的地址"
+  ],
+  "ARRIVE": [
+   "int",
+   "32E",
+   "sws 里排序屏障的到达计数下标"
+  ],
+  "DEPART": [
+   "int",
+   "32E + 32",
+   "sws 里离开计数下标"
+  ],
+  "ks": [
+   "fx.Int32",
+   "",
+   "K 片号"
+  ],
+  "part": [
+   "Tensor",
+   "[KS·numel·2I] f32",
+   "split-K 的部分和"
+  ],
+  "gs": [
+   "Float32",
+   "",
+   "gate 通道的 K 片部分和之和"
+  ],
+  "us": [
+   "Float32",
+   "",
+   "up 通道的 K 片部分和之和"
+  ],
+  "a2": [
+   "Float32",
+   "",
+   "|hval| 的 wave 内最大值"
+  ],
+  "hm": [
+   "Float32",
+   "",
+   "|hval| 的整行最大值"
+  ],
+  "qb": [
+   "FP8",
+   "",
+   "一个通道的 FP8 值"
+  ],
+  "t_": [
+   "fx.Int32",
+   "",
+   "token 号"
+  ],
+  "ct": [
+   "fx.Int32",
+   "",
+   "列 tile 号"
+  ],
+  "b2": [
+   "fx.Int32",
+   "",
+   "down WG 的序号 = bid − G1"
+  ],
+  "tw_": [
+   "Float32",
+   "",
+   "slot 的 router 权重"
+  ],
+  "dptr": [
+   "全局指针",
+   "",
+   "&done[token]"
+  ],
+  "cptr": [
+   "全局指针",
+   "",
+   "&done[Mmax + token]（down 的到达计数）"
+  ],
+  "last": [
+   "fx.Int32",
+   "0 / 1",
+   "本 WG 是 slot 的最后一个 K 片"
+  ],
+  "cfg": [
+   "dict",
+   "",
+   "config 的结果"
+  ],
+  "rows": [
+   "int",
+   "",
+   "slot 行数 M·top_k"
+  ],
+  "dbuf": [
+   "bool",
+   "",
+   "两个 slot 缓冲 + 两个 stream"
+  ],
+  "ldsd": [
+   "bool",
+   "",
+   "down 用 LDS 版（每列组一次 launch）"
+  ],
+  "slot8": [
+   "bool",
+   "",
+   "FP8 slot 行"
+  ],
+  "direct": [
+   "bool",
+   "",
+   "不排序（行块 = slot）"
+  ],
+  "aligned": [
+   "list",
+   "",
+   "(sorted_ids, expert_ids, num_post) 的列表（每种行块一份）"
+  ],
+  "blocks": [
+   "int",
+   "",
+   "行块数 = expert_ids 的长度"
+  ],
+  "sorted_ids": [
+   "Tensor int32",
+   "[numel + E·(BM−1)]",
+   "BM 行块的 slot 号"
+  ],
+  "expert_ids": [
+   "Tensor int32",
+   "[块数]",
+   "每个行块的专家"
+  ],
+  "num_post": [
+   "Tensor int32",
+   "[1]",
+   "补齐后的行数"
+  ],
+  "xq": [
+   "Tensor fp8",
+   "[M, H]",
+   "x 的 FP8"
+  ],
+  "xs": [
+   "Tensor f32",
+   "[M]",
+   "x 的 per-token 尺度"
+  ],
+  "hq": [
+   "Tensor fp8",
+   "[numel, I]",
+   "SiLU-and-mul 结果的 FP8"
+  ],
+  "hs": [
+   "Tensor f32",
+   "[numel]",
+   "hq 的 per-row 尺度"
+  ],
+  "ctr": [
+   "Tensor int32",
+   "[NG·M]",
+   "down 的到达计数"
+  ],
+  "tw": [
+   "Tensor f32",
+   "[numel]",
+   "router 权重摊平"
+  ],
+  "ids": [
+   "Tensor int32",
+   "[numel]",
+   "topk_ids 摊平"
+  ],
+  "slots": [
+   "Tensor",
+   "",
+   "slot 缓冲"
+  ],
+  "sarg": [
+   "Tensor",
+   "",
+   "传给 kernel 的 slot 缓冲（FP8 时 int32 视图）"
+  ],
+  "sscale": [
+   "Tensor f32",
+   "",
+   "FP8 slot 行的尺度缓冲（BF16 时 1 个元素）"
+  ],
+  "w13": [
+   "dict | Tensor",
+   "",
+   "prepare_weight 的 w13（q / d / s），或 checkpoint 的码"
+  ],
+  "w2": [
+   "dict | Tensor",
+   "",
+   "prepare_weight 的 w2，或 checkpoint 的码"
+  ],
+  "q": [
+   "Tensor | list",
+   "",
+   "prepare_weight：WMMA 顺序的码；kernel：一组 FP8 值"
+  ],
+  "d": [
+   "Tensor | Int32",
+   "",
+   "prepare_weight：delta dword；lut：8δ 复制到 4 字节"
+  ],
+  "s": [
+   "Tensor | Float32",
+   "",
+   "prepare_weight：行因子；kernel：尺度"
+  ],
+  "nib": [
+   "Tensor | fx.Int32",
+   "",
+   "prepare_weight：4 位码；_gemm_tile_compute：delta 的 nibble 位置"
+  ],
+  "cmax": [
+   "Tensor int32",
+   "[E, N]",
+   "每行最大的 E8M0 码"
+  ],
+  "diff": [
+   "Tensor int32",
+   "[E, N, K/32]",
+   "行最大码 − 组码"
+  ],
+  "mag": [
+   "Tensor | Int32",
+   "",
+   "码的 3 位幅值（或 0x07070707 掩码）"
+  ],
+  "sgn": [
+   "Tensor",
+   "",
+   "码的符号位"
+  ],
+  "byte": [
+   "Tensor int32",
+   "[E, N, K/8, 4]",
+   "编排好的码字节"
+  ],
+  "dw": [
+   "Tensor int32",
+   "[E, N, K/8]",
+   "码 dword"
+  ],
+  "dl": [
+   "Tensor int64",
+   "",
+   "delta（钳到 11）"
+  ],
+  "words": [
+   "Tensor | list",
+   "",
+   "delta 拼成的 dword，或 FP8 dword"
+  ],
+  "lo": [
+   "fx.Int32",
+   "",
+   "解码表项 0–3（或 pack_fp8 的低半字）"
+  ],
+  "hi": [
+   "fx.Int32",
+   "",
+   "解码表项 4–7"
+  ],
+  "raw": [
+   "fx.Int32",
+   "",
+   "q dword：8 个编排过的 E2M1 码",
+   "q_chunk"
+  ],
+  "rot": [
+   "fx.Int32",
+   "",
+   "raw 右旋 4 位"
+  ],
+  "even": [
+   "fx.Int32",
+   "",
+   "k0..k3 的 FP8"
+  ],
+  "odd": [
+   "fx.Int32",
+   "",
+   "k4..k7 的 FP8"
+  ],
+  "sign": [
+   "fx.Int32",
+   "0x80808080",
+   "4 个字节的符号位掩码"
+  ],
+  "W13": [
+   "Tensor f32",
+   "[E, 2I, H]",
+   "kernel 眼里的 w13（dequant_prepared）"
+  ],
+  "W2": [
+   "Tensor f32",
+   "[E, H, I]",
+   "kernel 眼里的 w2"
+  ],
+  "moe": [
+   "W4A8MoE",
+   "",
+   "算子实例"
+  ]
+ },
+ "params": {
+  "numel": "slot 行数 = M × top-k",
+  "hq": "中间结果 fp8 [numel, I]（按 int32 或 fp8 传入）",
+  "hs": "中间结果的 per-row 尺度 f32 [numel]",
+  "sorted_ids": "BM 行块的 slot 号，填充值 numel（int32）",
+  "expert_ids": "每个行块的专家（int32）",
+  "num_post": "[1] 补齐后的行数（int32）",
+  "grid": "workgroup 数",
+  "stream": "HIP stream（默认 None = 当前）",
+  "q13": "w13 的码（prepare_weight 的 q，int32，chunk-major）",
+  "d13": "w13 的 delta dword（int32）",
+  "s13": "w13 的行因子 bf16 [E·2I]",
+  "q2": "w2 的码（int32）",
+  "d2": "w2 的 delta dword（int32）",
+  "s2": "w2 的行因子 bf16 [E·H]",
+  "topk_w": "router 权重 f32 [numel]",
+  "out": "输出 bf16 [M·H]",
+  "off": [
+   "fx.Int32 | int",
+   "元素偏移（以 dt 为单位）"
+  ],
+  "n": [
+   "int",
+   "元素个数，n × dt.width ≤ 128 位"
+  ],
+  "dt": [
+   "fx 数值类型",
+   "元素类型（Int32、BFloat16、Float32、Float8E4M3FN…）"
+  ],
+  "H": "hidden",
+  "x": "输入 x 摊平，bf16 [M·H]",
+  "xq": "量化后的 x：fp8 [M·H]（gate_up 里按 int32 读）",
+  "xs": "x 的 per-token 尺度，f32 [M]",
+  "ctr": "down 的到达计数 int32 [NG·M]（quant 清零，down 累加）",
+  "ids": "topk_ids 摊平（slot → 专家）",
+  "TOPK": "top-k",
+  "topk_weights": [
+   "[M, top_k]",
+   "router 权重"
+  ],
+  "ptr": [
+   "fx 指针（buffer 或 LDS）",
+   "基指针：buffer 张量的迭代器或 LDS 数组的 .ptr"
+  ],
+  "I": "intermediate",
+  "out_slots": "slot 行缓冲：bf16，或 SLOT8 时按 int32 传的 FP8 字节",
+  "slot_scale": "FP8 slot 行的尺度 f32（BF16 时是 1 个元素的占位）",
+  "part": "split-K 的部分和 f32 [KS, numel, 2I]",
+  "cnt": "split-K 每个 slot 的到达计数（W4A8MoE.cnt，自复位）",
+  "M": [
+   "int",
+   "token 数"
+  ],
+  "l16": [
+   "Int32",
+   "lane % 16"
+  ],
+  "w": [
+   "Tensor [..., K]",
+   "fp32 权重"
+  ],
+  "topk_ids": [
+   "[M, top_k]",
+   "专家号"
+  ],
+  "it": [
+   "buffer 迭代器",
+   "buf(t)"
+  ],
+  "vec": [
+   "fx.Vector",
+   "要写的值"
+  ],
+  "h": [
+   "Int32",
+   "lane / 16"
+  ],
+  "scales": [
+   "uint8 [E, N, K/32]",
+   "E8M0 码"
+  ],
+  "topk": "topk_ids 摊平：numel 个 slot 的专家号（int32）",
+  "sws": "排序的全局计数 int32 [32E + 64]，自复位",
+  "KS": "排序 workgroup 数（0 = 不排序）",
+  "WCM": "w2 码读的 cache policy",
+  "blocks": "行块数（grid 的一维）",
+  "g0": "PER_LAUNCH 时本次 launch 的列组",
+  "kc": [
+   "Int32",
+   "chunk 号"
+  ],
+  "g": "本次 launch 的列组",
+  "done": "int32 [2·Mmax]：done[t] 与 down 的到达计数 dcnt[t]，自复位",
+  "G1": "gate_up workgroup 数 = numel·KS",
+  "Mmax": "done 的半长（32）",
+  "top_k": [
+   "int",
+   "top-k"
+  ],
+  "slot_fp8": [
+   "bool",
+   "FP8 slot 行"
+  ]
+ },
+ "symbols": {
+  "bid": {
+   "tex": "\\mathit{bid}",
+   "space": "sgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "workgroup 号；排序 WG 是 0..KS−1",
+   "code": "bid"
+  },
+  "KS": {
+   "tex": "K_S",
+   "space": "sgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "排序 workgroup 数 ⌈numel / 2048⌉（kernel 参数）",
+   "code": "KS"
+  },
+  "BM": {
+   "tex": "B_M",
+   "space": "const",
+   "type": "int",
+   "shape": "",
+   "desc": "行块行数（16 / 32 / 64）",
+   "code": "BM"
+  },
+  "numel": {
+   "tex": "n_{\\mathrm{el}}",
+   "space": "sgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "slot 行数 M·top-k，也是 sorted_ids 的填充值",
+   "code": "numel"
+  },
+  "topk": {
+   "tex": "\\mathrm{topk}",
+   "space": "hbm",
+   "type": "int32",
+   "shape": "[numel]",
+   "desc": "每个 slot 的专家号（topk_ids 摊平，显存 GDDR6）",
+   "code": "topk"
+  },
+  "sws": {
+   "tex": "\\mathrm{sws}",
+   "space": "hbm",
+   "type": "int32",
+   "shape": "[32E + 64]",
+   "desc": "排序的全局计数：sws[32e] 专家 e，ARRIVE = 32E，DEPART = 32E + 32；自复位",
+   "code": "sws"
+  },
+  "sid": {
+   "tex": "\\mathrm{sid}",
+   "space": "hbm",
+   "type": "int32",
+   "shape": "[numel + E(BM−1)]",
+   "desc": "sorted_ids：每个 BM 行块的 slot 号，填充 numel",
+   "code": "sorted_ids"
+  },
+  "eid": {
+   "tex": "\\mathrm{eid}",
+   "space": "hbm",
+   "type": "int32",
+   "shape": "[块数]",
+   "desc": "expert_ids：每个行块的专家",
+   "code": "expert_ids"
+  },
+  "npost": {
+   "tex": "n_{\\mathrm{post}}",
+   "space": "hbm",
+   "type": "int32",
+   "shape": "[1]",
+   "desc": "num_post：补齐后的总行数",
+   "code": "num_post"
+  },
+  "slt": {
+   "tex": "s",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "8 个 / 线程",
+   "desc": "线程的第 j 个 slot：2048·bid + 256j + t",
+   "code": "slot[j]"
+  },
+  "se": {
+   "tex": "e",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "8 个 / 线程",
+   "desc": "slot 的专家号（越界的 slot 记 0）",
+   "code": "es[j]"
+  },
+  "rk": {
+   "tex": "r",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "8 个 / 线程",
+   "desc": "slot 在本 WG、本专家里的名次（LDS 原子的返回值）",
+   "code": "lr[j]"
+  },
+  "lcnt": {
+   "tex": "\\mathrm{lcnt}",
+   "space": "lds",
+   "type": "int32",
+   "shape": "[256]",
+   "desc": "本 WG 每个专家的 slot 数",
+   "code": "storage.lcnt"
+  },
+  "ecnt": {
+   "tex": "c",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "专家 t（线程 t）的 slot 数：先是本 WG 的，全局屏障后是全部 WG 的",
+   "code": "c"
+  },
+  "wb": {
+   "tex": "\\mathrm{wb}",
+   "space": "lds",
+   "type": "int32",
+   "shape": "[256]",
+   "desc": "本 WG 在每个专家里的起点（全局原子的返回值）",
+   "code": "storage.wbase"
+  },
+  "pc": {
+   "tex": "p",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "专家 t 的个数补到 BM 的倍数",
+   "code": "pc"
+  },
+  "off": {
+   "tex": "\\mathrm{off}",
+   "space": "lds",
+   "type": "int32",
+   "shape": "[256]",
+   "desc": "每个专家在 sorted_ids 里的起点（pc 的 exclusive 前缀和）",
+   "code": "storage.scan"
+  },
+  "old": {
+   "tex": "o",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "原子加返回的旧值",
+   "code": "old"
+  },
+  "acc": {
+   "tex": "\\mathbf{acc}",
+   "space": "vgpr",
+   "type": "f32",
+   "shape": "TW·MT·8 / lane",
+   "desc": "累加器：每个行 tile × token tile 一个 16×16 fp32 块，lane 持有 token l16 的 8 个通道",
+   "code": "accv / out"
+  },
+  "cur": {
+   "tex": "C",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "20 + 8·MT / lane",
+   "desc": "当前 chunk 的寄存器：权重 dword、delta dword、X dword（load 的结果）",
+   "code": "cur / wc"
+  },
+  "nx": {
+   "tex": "C'",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "下一个 chunk 的寄存器（已在路上）",
+   "code": "nx"
+  },
+  "n0": {
+   "tex": "N_0",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "chunk kc+2 的读（本迭代发出，下迭代用）",
+   "code": "n0"
+  },
+  "n1": {
+   "tex": "N_1",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "chunk kc+3 的读",
+   "code": "n1"
+  },
+  "kc": {
+   "tex": "k",
+   "space": "sgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "64-K chunk 号",
+   "code": "kc"
+  },
+  "NKC": {
+   "tex": "N_{K}",
+   "space": "const",
+   "type": "int",
+   "shape": "",
+   "desc": "chunk 数 = K / 64（gate_up 32，down 4）",
+   "code": "NKC"
+  },
+  "wc": {
+   "tex": "W",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "TW·5 / lane",
+   "desc": "chunk kc 的权重与 delta dword",
+   "code": "wc"
+  },
+  "wn": {
+   "tex": "W'",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "chunk kc+1 的权重与 delta",
+   "code": "wn"
+  },
+  "Xs": {
+   "tex": "X_s",
+   "space": "lds",
+   "type": "int32",
+   "shape": "[2][BM·20]",
+   "desc": "X 的两个 LDS 缓冲：BM 行 × 20 dword（64 B 数据 + 16 B 填充）",
+   "code": "storage.xbuf"
+  },
+  "xr": {
+   "tex": "x_r",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "4 / 线程",
+   "desc": "本线程搬的 chunk kc+1 的 16 B X（等着写进 LDS）",
+   "code": "xr"
+  },
+  "nw0": {
+   "tex": "\\hat W_0",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "chunk kc+2 的权重",
+   "code": "nw0"
+  },
+  "nw1": {
+   "tex": "\\hat W_1",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "chunk kc+3 的权重",
+   "code": "nw1"
+  },
+  "nx0": {
+   "tex": "\\hat x_0",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "chunk kc+2 的 X 片",
+   "code": "nx0"
+  },
+  "nx1": {
+   "tex": "\\hat x_1",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "chunk kc+3 的 X 片",
+   "code": "nx1"
+  },
+  "nt": {
+   "tex": "n_t",
+   "space": "const",
+   "type": "int",
+   "shape": "",
+   "desc": "行块里有效的 token tile 数（每个值编一份循环）",
+   "code": "nt"
+  },
+  "tk": {
+   "tex": "\\mathit{tk}",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "本 WG 要为这一行求和的 token（−1 = 不求）",
+   "code": "tok"
+  },
+  "ctr": {
+   "tex": "\\mathrm{ctr}",
+   "space": "hbm",
+   "type": "int32",
+   "shape": "[NG, M]",
+   "desc": "down 的到达计数：每个 (列组, token) 一个，quant kernel 清零",
+   "code": "ctr"
+  },
+  "tok": {
+   "tex": "\\mathit{tok}",
+   "space": "vgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "slot 所属的 token = slot / top-k",
+   "code": "t_ / tok"
+  },
+  "flag": {
+   "tex": "\\mathrm{flag}",
+   "space": "lds",
+   "type": "int32",
+   "shape": "[BM]",
+   "desc": "行块每行的 tk",
+   "code": "storage.flag"
+  },
+  "out": {
+   "tex": "\\mathrm{out}",
+   "space": "hbm",
+   "type": "bf16",
+   "shape": "[M, H]",
+   "desc": "MoE 的输出",
+   "code": "out"
+  },
+  "Y": {
+   "tex": "Y",
+   "space": "hbm",
+   "type": "bf16",
+   "shape": "[numel, H 或 CG]",
+   "desc": "slot 行缓冲（bf16，或 FP8 + 每 64 列一个尺度）",
+   "code": "out_slots"
+  },
+  "slot": {
+   "tex": "s",
+   "space": "sgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "split-K WG 的 slot = bid / KS",
+   "code": "slot"
+  },
+  "ks": {
+   "tex": "k_s",
+   "space": "sgpr",
+   "type": "i32",
+   "shape": "",
+   "desc": "split-K WG 的 K 片 = bid % KS",
+   "code": "ks"
+  },
+  "am": {
+   "tex": "a",
+   "space": "vgpr",
+   "type": "f32",
+   "shape": "",
+   "desc": "token 整行 x 的 |·| 最大值（8 个 wave 经 LDS 合并）",
+   "code": "am / rm"
+  },
+  "xsc": {
+   "tex": "\\sigma_x",
+   "space": "vgpr",
+   "type": "f32",
+   "shape": "",
+   "desc": "token 的 FP8 尺度 amax / 448",
+   "code": "s"
+  },
+  "part": {
+   "tex": "\\mathrm{part}",
+   "space": "hbm",
+   "type": "f32",
+   "shape": "[KS, numel, 2I]",
+   "desc": "split-K 的部分和",
+   "code": "part"
+  },
+  "cnt": {
+   "tex": "\\mathrm{cnt}",
+   "space": "hbm",
+   "type": "int32",
+   "shape": "[256]",
+   "desc": "每个 slot 的 K 片到达计数（W4A8MoE.cnt，自复位）",
+   "code": "cnt"
+  },
+  "done": {
+   "tex": "\\mathrm{done}",
+   "space": "hbm",
+   "type": "int32",
+   "shape": "[2·32]",
+   "desc": "done[t]：token t 做完 gate_up 的 slot 数；done[32 + t]：它的 down WG 到达数",
+   "code": "done"
+  },
+  "config": {
+   "desc": "按 slot 行数选 kernel 路径",
+   "code": "W4A8MoE.config",
+   "at": "w4a8_moe_rdna4.py::W4A8MoE.config"
+  },
+  "W4A8MoE": {
+   "desc": "大 M 路径的主机流程",
+   "code": "W4A8MoE.__call__",
+   "at": "w4a8_moe_rdna4.py::W4A8MoE.__call__"
+  },
+  "w4a8_quant": {
+   "desc": "quant + 路由排序 kernel",
+   "at": "w4a8_moe_rdna4.py::compile_quant.w4a8_quant"
+  },
+  "w4a8_gate_up": {
+   "desc": "16 / 32 行块的 gate_up kernel",
+   "at": "w4a8_moe_rdna4.py::compile_gate_up.w4a8_gate_up"
+  },
+  "w4a8_gate_up_lds": {
+   "desc": "64 行块、X 进 LDS 的 gate_up kernel",
+   "at": "w4a8_moe_rdna4.py::compile_gate_up_lds.w4a8_gate_up_lds"
+  },
+  "w4a8_down": {
+   "desc": "单 launch 的 down kernel",
+   "at": "w4a8_moe_rdna4.py::compile_down.w4a8_down"
+  },
+  "w4a8_down_lds": {
+   "desc": "每列组一次的 LDS down kernel",
+   "at": "w4a8_moe_rdna4.py::compile_down_lds.w4a8_down_lds"
+  },
+  "RoutingSort": {
+   "tex": "",
+   "space": "proc",
+   "desc": "排序 workgroup 的流程",
+   "code": "w4a8_quant（bid < KS）",
+   "at": "w4a8_moe_rdna4.py::402"
+  },
+  "GateUpK": {
+   "tex": "",
+   "space": "proc",
+   "desc": "gate_up 的 K 循环",
+   "code": "for it, state in range(...)",
+   "at": "w4a8_moe_rdna4.py::616"
+  },
+  "load": {
+   "desc": "一个 chunk 的全部读",
+   "at": "w4a8_moe_rdna4.py::compile_gate_up.w4a8_gate_up.load"
+  },
+  "compute": {
+   "desc": "一个 chunk 的解码与 WMMA",
+   "at": "w4a8_moe_rdna4.py::compile_gate_up.w4a8_gate_up.compute"
+  },
+  "kloop": {
+   "desc": "64 行块 gate_up 的 K 循环",
+   "at": "w4a8_moe_rdna4.py::compile_gate_up_lds.w4a8_gate_up_lds.kloop"
+  },
+  "wload": {
+   "desc": "一个 chunk 的权重读",
+   "at": "w4a8_moe_rdna4.py::compile_gate_up_lds.w4a8_gate_up_lds.wload"
+  },
+  "xload": {
+   "desc": "本线程 16 B 的 X 读",
+   "at": "w4a8_moe_rdna4.py::compile_gate_up_lds.w4a8_gate_up_lds.xload"
+  },
+  "tile": {
+   "desc": "从 LDS 读 X 的一个 chunk 的计算",
+   "at": "w4a8_moe_rdna4.py::_gemm_tile_compute"
+  },
+  "TopkSum": {
+   "tex": "",
+   "space": "proc",
+   "desc": "down 的到达计数与 top-k sum",
+   "code": "w4a8_down 末尾",
+   "at": "w4a8_moe_rdna4.py::802"
+  },
+  "SplitKGateUp": {
+   "tex": "",
+   "space": "proc",
+   "desc": "单 launch 小 M 的 gate_up workgroup",
+   "code": "w4a8_small（bid < G1）",
+   "at": "w4a8_moe_rdna4.py::1496"
+  },
+  "row_scale": {
+   "desc": "amax / 448（IEEE），全零行 1",
+   "at": "w4a8_moe_rdna4.py::row_scale"
+  },
+  "silu_mul": {
+   "desc": "bf16(bf16(silu(g))·u)",
+   "at": "w4a8_moe_rdna4.py::silu_mul"
+  }
+ },
+ "tv_layouts": {
+  "wmma_a": {
+   "title": "WMMA A 操作数 = 解出的权重（16 通道 × 16 K）：lane%16 = 通道，lane/16 选 K 的前后 8 个，每 lane 8 个 FP8",
+   "cute": "((16,2),8):((1,128),16)",
+   "tile": [
+    16,
+    16
+   ],
+   "warp_size": 32
+  },
+  "wmma_b": {
+   "title": "WMMA B 操作数 = X（16 K × 16 token）：lane%16 = token，lane/16 选 K 的前后 8 个",
+   "cute": "((16,2),8):((16,8),1)",
+   "tile": [
+    16,
+    16
+   ],
+   "warp_size": 32
+  },
+  "wmma_c": {
+   "title": "WMMA 累加器（16 通道 × 16 token，fp32）：lane%16 = token，lane/16 选通道 0–7 / 8–15——与 B 同布局",
+   "cute": "((16,2),8):((16,8),1)",
+   "tile": [
+    16,
+    16
+   ],
+   "warp_size": 32,
+   "linear": {
+    "shape": [
+     16,
+     16
+    ],
+    "reg_bases": [
+     [
+      1,
+      0
+     ],
+     [
+      2,
+      0
+     ],
+     [
+      4,
+      0
+     ]
+    ],
+    "lane_bases": [
+     [
+      0,
+      1
+     ],
+     [
+      0,
+      2
+     ],
+     [
+      0,
+      4
+     ],
+     [
+      0,
+      8
+     ],
+     [
+      8,
+      0
+     ]
+    ],
+    "warp_bases": []
+   }
+  },
+  "q_chunk": {
+   "title": "一次 16 B 的 q 读（16 行 × 64 K）：lane (r, h) 拿第 r 行的 K 32h … 32h+31（32 个 E2M1 码，4 个 dword）",
+   "cute": "((16,2),32):((1,512),16)",
+   "tile": [
+    16,
+    64
+   ],
+   "warp_size": 32
+  },
+  "x_chunk": {
+   "title": "X 的一个 64-K chunk（64 K × 16 token）：lane (token, h) 拿 K 32h … 32h+31（两次 16 B），dword 2j、2j+1 是 K 块 j 的 B 操作数",
+   "cute": "((16,2),32):((64,32),1)",
+   "tile": [
+    64,
+    16
+   ],
+   "warp_size": 32
+  }
+ }
+}

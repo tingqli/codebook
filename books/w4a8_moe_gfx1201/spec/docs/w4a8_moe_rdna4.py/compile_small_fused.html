@@ -1,0 +1,1 @@
+<p>编译期参数 H、I、TOPK、KS、CWT。前一组常数给 gate_up 半边（KSL = H / KS 个 K 一片，NKC = KSL / 64 个 chunk，NKCT = H / 64 是整行的 chunk 数，delta 地址要用它），后一组给 down 半边（TW = CWT / 16，NKC2 = I / 64，NT = H / CWT 个列 tile）。断言写死了这个问题的形状：I = 256 个线程（gate_up 的 epilogue 一线程一个通道），8 个 wave = top-8（down 一 wave 一个 slot）。LDS：<code>red</code>（gate_up 的 8 个 wave 小计，或 down 的 8 × CWT 个 slot 值）与一个标志。</p>

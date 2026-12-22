@@ -1,0 +1,3 @@
+<p>四个脚本都在报告的容器里跑（FlyDSL 0.5.5 + vLLM）：<code>run_w4a8_flydsl_moe.sh</code>（未收入本书）把模块与基准拷进容器、跑全部 M，再与 <code>logs/pr74379-pr72625-mxfp4-moe-r9700/summary.jsonl</code> 里各 PR 的结果对表。</p><pre>OUT=$PWD/logs/w4a8-flydsl-r9700 scripts/w4a8-flydsl/run_w4a8_flydsl_moe.sh   # 全部 M；或加 --M 1 --M 8192
+docker cp scripts/w4a8-flydsl/. w4a8-pr72625:/tmp/w4a8/
+docker exec -w /tmp/w4a8 w4a8-pr72625 python3 test_w4a8_moe.py --M 1 --M 16 --M 300 --M 4096</pre>

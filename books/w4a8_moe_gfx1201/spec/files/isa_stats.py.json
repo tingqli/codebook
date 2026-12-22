@@ -1,0 +1,61 @@
+{
+ "mod_doc": "导出 final ISA 并统计含 WMMA 的基本块的指令类别。",
+ "func_docs": {
+  "run": {
+   "summary": "替换 w4a8_moe_rdna4.run：执行原 run 后同步，把 FLYDSL_DUMP_DIR 里新出的 17_final_isa.s 拷到 /tmp/w4a8isa/<序号>_<kernel>.s。",
+   "params": {
+    "launcher": [
+     "flyc.jit 函数",
+     "launch"
+    ],
+    "a": [
+     "*",
+     "参数"
+    ]
+   },
+   "ret": "无",
+   "helper": "<code>run</code>（isa_stats）：执行后收集 final ISA 的替身。"
+  },
+  "cat": {
+   "summary": "ISA 助记符 → 类别：wmma、valu（含 v_dual）、lds、vmem、wait、salu、other。",
+   "params": {
+    "op": [
+     "str",
+     "助记符"
+    ]
+   },
+   "ret": "str",
+   "helper": "<code>cat</code>：ISA 指令分类。"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 9,
+   "needle": "os.environ[\"FLYDSL_DEBUG_DUMP_ASM\"] = \"1\"",
+   "title": "只导出 ISA",
+   "body": "FlyDSL 的 dump 路径只写最终 ISA（17_final_isa.s）。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    64,
+    80
+   ],
+   "title": "按基本块统计",
+   "html": "<p>标签行与分支指令把 ISA 切成基本块；只打印含 WMMA 的块，按类别计数。热循环就是 WMMA 最多的那个块，VALU / WMMA 之比衡量解码的开销。</p>"
+  }
+ ],
+ "vars": {
+  "n": [
+   "list[int]",
+   "",
+   "已收集的 ISA 序号"
+  ],
+  "c": [
+   "Counter",
+   "",
+   "基本块的指令类别计数"
+  ]
+ }
+}

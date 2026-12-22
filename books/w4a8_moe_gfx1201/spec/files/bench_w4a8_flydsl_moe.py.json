@@ -1,0 +1,182 @@
+{
+ "mod_doc": "基准：报告的问题与方法（CUDA graph、多组权重与路由、中位数），逐 M 输出 JSON 行（时间、roofline、误差、路径名）。",
+ "func_docs": {
+  "quant_mxfp4": {
+   "summary": "按 OCP MX 规则把 fp32 权重量化成 MXFP4：每 32 个一组，指数 = floor(log2(amax)) − 2，E2M1 按中点 bucketize（饱和到 6），返回 (两码一字节, E8M0)。与报告的 PR 基准相同。",
+   "ret": "(uint8 [..., K/2], uint8 [..., K/32])",
+   "helper": "<code>quant_mxfp4</code>：OCP MX 量化（与报告的 PR 基准逐行相同）：组指数 floor(log2(amax)) − 2，E2M1 按中点取整。"
+  },
+  "random_mxfp4": {
+   "summary": "一组随机 MXFP4 权重：N(0, w_std²)，16 个专家一批生成并量化。",
+   "params": {
+    "g": [
+     "torch.Generator",
+     "随机源"
+    ],
+    "rows": [
+     "int",
+     "N"
+    ],
+    "cols": [
+     "int",
+     "K"
+    ]
+   },
+   "ret": "(codes, scales)",
+   "helper": "<code>random_mxfp4</code>：N(0, w_std²) 的随机权重，16 个专家一批量化。"
+  },
+  "make_weights": {
+   "summary": "第 s 组权重（种子 1000 + s）：原始 MXFP4 与构造好的 W4A8MoE。",
+   "params": {
+    "s": [
+     "int",
+     "权重组号"
+    ]
+   },
+   "ret": "dict(raw, moe)",
+   "helper": "<code>make_weights</code>：第 s 组权重（种子 1000 + s）与它的 W4A8MoE。"
+  },
+  "make_inputs": {
+   "summary": "M 个 token 的第 r 组输入（种子 100,000·M + r）：x、softmax 的 topk 权重、随机 top-k 专家。",
+   "params": {
+    "r": [
+     "int",
+     "路由号"
+    ]
+   },
+   "ret": "(x, topk_weights, topk_ids)",
+   "helper": "<code>make_inputs</code>：种子 100,000·M + r 的 x、路由权重与专家。"
+  },
+  "reference": {
+   "summary": "fp32 参考：反量化权重、不量化激活，fp32 的 SiLU-and-mul 与 index_add_ 求和。",
+   "params": {
+    "raw": [
+     "dict",
+     "原始 MXFP4"
+    ],
+    "x": [
+     "bf16 [M, K]",
+     "输入"
+    ]
+   },
+   "ret": "fp32 [M, K]"
+  },
+  "rel_err": {
+   "summary": "相对 L2 误差 ‖out − ref‖ / ‖ref‖。",
+   "params": {
+    "out": [
+     "Tensor",
+     "结果"
+    ],
+    "ref": [
+     "Tensor",
+     "参考"
+    ]
+   },
+   "ret": "float",
+   "helper": "<code>rel_err</code>：相对 L2 误差。"
+  },
+  "time_round": {
+   "summary": "一轮计时：热身两遍，录一个 CUDA graph，按 --trial-ms 定 replay 次数，--trials 次 event 计时。",
+   "params": {
+    "calls": [
+     "list[Callable]",
+     "一轮的调用"
+    ]
+   },
+   "ret": "list[float]：每次调用的 µs"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 52,
+   "needle": "EXPERT_BYTES = 3 * N * K // 2 + 3 * N * K // GROUP",
+   "title": "每专家字节",
+   "body": "MXFP4 的码 + E8M0：835,584 B（roofline 按 MXFP4 算，不是本实现的 816,128 B）。"
+  },
+  {
+   "line": 53,
+   "needle": "BW, PEAK = 599e9, 250e12",
+   "title": "roofline",
+   "body": "实测拷贝带宽与 FP8 的现实峰值（稠密规格 389 TFLOPS）。"
+  },
+  {
+   "line": 115,
+   "needle": "with torch.cuda.graph(graph):",
+   "title": "一个 graph",
+   "body": "整轮调用录进一个 CUDA graph，replay 时没有 CPU launch 开销。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    144,
+    171
+   ],
+   "title": "每个 M",
+   "html": "<p>--routings 组输入轮流配 --weight-sets 组权重（plan），平均被选中的专家数决定字节数；先做一次检查调用（误差），再整轮计时，写一行 JSON（中位数、roofline 与两项、路径名、误差）。</p>"
+  }
+ ],
+ "vars": {
+  "N": [
+   "int",
+   "256",
+   "intermediate size（--N）"
+  ],
+  "K": [
+   "int",
+   "2048",
+   "hidden size（--K）"
+  ],
+  "w": [
+   "dict",
+   "",
+   "一组权重：raw（原始 MXFP4）与 moe"
+  ],
+  "g": [
+   "torch.Generator",
+   "",
+   "随机源"
+  ],
+  "plan": [
+   "list",
+   "",
+   "(权重组, 输入) 的序列，一轮的调用"
+  ],
+  "experts": [
+   "float",
+   "",
+   "每次调用平均被选中的专家数"
+  ],
+  "mem_us": [
+   "float",
+   "µs",
+   "字节 / 599 GB/s"
+  ],
+  "compute_us": [
+   "float",
+   "µs",
+   "FLOPs / 250 TFLOPS"
+  ],
+  "roof_us": [
+   "float",
+   "µs",
+   "max(mem_us, compute_us)"
+  ],
+  "times": [
+   "list[float]",
+   "",
+   "每个 trial 的每次调用 µs"
+  ],
+  "reps": [
+   "int",
+   "",
+   "每个 trial 的 replay 次数"
+  ],
+  "raw": [
+   "dict",
+   "",
+   "原始 MXFP4：w13 / w13_scale / w2 / w2_scale"
+  ]
+ }
+}

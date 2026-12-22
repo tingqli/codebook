@@ -1,0 +1,1 @@
+<p>每个 chunk：MT 个 token tile 的 hq 各读 2 × 16 B（lane (token, h) 的 32 个字节，与权重同样的 K 置换），建 TW 张表，4 个 K 块 × TW 个 tile 解码，每个解码喂 MT 条 WMMA。填充行的 srow 取 0：读 hq 的第 0 行（结果不写出），比按条件跳过更便宜——报告试过让填充行读真实的不同行，反而每次 launch 慢 2.7 µs。</p>

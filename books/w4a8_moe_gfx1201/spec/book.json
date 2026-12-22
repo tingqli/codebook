@@ -1,0 +1,333 @@
+{
+ "title": "RDNA4（gfx1201）W4A8 MXFP4 MoE：FlyDSL 实现精读",
+ "hero_badge": "rdna4-rocm-playbook · FlyDSL 0.5.5 · RDNA4（gfx1201）",
+ "hero_desc": "rdna4-rocm-playbook（mxfp4-moe-report，b2a57a4）scripts/w4a8-flydsl：为 Radeon AI PRO R9700 写的 W4A8 MXFP4 MoE。权重在加载时重排成 FP8 WMMA 的操作数顺序，寄存器里 8 个 E2M1 码 7 条 VALU 解成 FP8；激活 per-token FP8；路由排序塞进量化 kernel，top-k sum 由最后写完 slot 行的 workgroup 融合完成；按 M 分单 launch、16/32 行块、64 行块 + LDS 与每列组 launch 三条路径。5 个文件 2,335 行全部内嵌。",
+ "chapters": [
+  {
+   "title": "W4A8 MoE 算子：权重格式、kernel 与主机调度",
+   "files": [
+    "w4a8_moe_rdna4.py"
+   ]
+  },
+  {
+   "title": "正确性检查",
+   "files": [
+    "test_w4a8_moe.py"
+   ]
+  },
+  {
+   "title": "基准、调优与 ISA 统计",
+   "files": [
+    "bench_w4a8_flydsl_moe.py",
+    "tune.py",
+    "isa_stats.py"
+   ]
+  }
+ ],
+ "roadmap": [
+  {
+   "at": "w4a8_moe_rdna4.py::W4A8MoE",
+   "title": "gfx1201 上的 W4A8 MXFP4 MoE",
+   "children": [
+    {
+     "at": "w4a8_moe_rdna4.py::W4A8MoE.__init__",
+     "title": "加载时准备权重与计数器",
+     "children": [
+      {
+       "at": "w4a8_moe_rdna4.py::prepare_weight",
+       "title": "MXFP4 → WMMA 顺序的 q / d / s"
+      }
+     ]
+    },
+    {
+     "at": "w4a8_moe_rdna4.py::W4A8MoE.config",
+     "title": "按 slot 行数选 kernel"
+    },
+    {
+     "at": "w4a8_moe_rdna4.py::W4A8MoE.__call__",
+     "title": "M > 16 的路径",
+     "children": [
+      {
+       "at": "w4a8_moe_rdna4.py::compile_quant",
+       "title": "x 的 FP8 量化 + 路由排序",
+       "children": [
+        {
+         "at": "w4a8_moe_rdna4.py::compile_quant.w4a8_quant",
+         "title": "两种 workgroup",
+         "children": [
+          {
+           "at": "w4a8_moe_rdna4.py::402",
+           "id": "路由排序",
+           "name": "路由排序",
+           "title": "前 KS 个 workgroup"
+          },
+          {
+           "at": "w4a8_moe_rdna4.py::500",
+           "id": "per-token-量化",
+           "name": "per-token 量化",
+           "title": "每 wave 一行"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "at": "w4a8_moe_rdna4.py::compile_gate_up",
+       "title": "16 / 32 行块的 gate_up",
+       "children": [
+        {
+         "at": "w4a8_moe_rdna4.py::compile_gate_up.w4a8_gate_up",
+         "title": "一个行块 × 全部 2I 行",
+         "children": [
+          {
+           "at": "w4a8_moe_rdna4.py::compile_gate_up.w4a8_gate_up.load",
+           "title": "一个 64-K chunk 的寄存器"
+          },
+          {
+           "at": "w4a8_moe_rdna4.py::compile_gate_up.w4a8_gate_up.compute",
+           "title": "一个 chunk 的解码与 WMMA",
+           "children": [
+            {
+             "at": "w4a8_moe_rdna4.py::lut",
+             "title": "每组 8 项的 FP8 表"
+            },
+            {
+             "at": "w4a8_moe_rdna4.py::decode",
+             "title": "8 个码 7 条 VALU"
+            },
+            {
+             "at": "w4a8_moe_rdna4.py::wmma",
+             "title": "16×16×16 FP8 WMMA 与它的 lane 布局"
+            }
+           ]
+          },
+          {
+           "at": "w4a8_moe_rdna4.py::616",
+           "id": "K-循环",
+           "name": "K 循环",
+           "title": "两 chunk 一次迭代，预取 1.5 个 chunk"
+          },
+          {
+           "at": "w4a8_moe_rdna4.py::636",
+           "id": "epilogue",
+           "name": "epilogue",
+           "title": "SiLU-and-mul 与中间结果的 FP8 量化",
+           "children": [
+            {
+             "at": "w4a8_moe_rdna4.py::silu_mul",
+             "title": "不用 exp 与除法的 SiLU-and-mul"
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "at": "w4a8_moe_rdna4.py::compile_gate_up_lds",
+       "title": "64 行块，X 经 LDS 共享",
+       "children": [
+        {
+         "at": "w4a8_moe_rdna4.py::compile_gate_up_lds.w4a8_gate_up_lds",
+         "title": "行块的 X 进 LDS 双缓冲",
+         "children": [
+          {
+           "at": "w4a8_moe_rdna4.py::compile_gate_up_lds.w4a8_gate_up_lds.kloop",
+           "title": "X 双缓冲的 K 循环",
+           "children": [
+            {
+             "at": "w4a8_moe_rdna4.py::_gemm_tile_compute",
+             "title": "从 LDS 读 X 的一个 chunk"
+            }
+           ]
+          },
+          {
+           "at": "w4a8_moe_rdna4.py::989",
+           "id": "按有效-token-tile-数分派",
+           "name": "按有效 token tile 数分派"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "at": "w4a8_moe_rdna4.py::compile_down",
+       "title": "down 与融合的 top-k sum",
+       "children": [
+        {
+         "at": "w4a8_moe_rdna4.py::compile_down.w4a8_down",
+         "title": "行块 × 列组，列组优先",
+         "children": [
+          {
+           "at": "w4a8_moe_rdna4.py::752",
+           "id": "w2-一次读完",
+           "name": "w2 一次读完"
+          },
+          {
+           "at": "w4a8_moe_rdna4.py::761",
+           "id": "GEMM",
+           "name": "GEMM",
+           "title": "4 个 chunk 全展开"
+          },
+          {
+           "at": "w4a8_moe_rdna4.py::774",
+           "id": "epilogue-2",
+           "name": "epilogue",
+           "title": "slot 行（BF16 或 FP8）",
+           "children": [
+            {
+             "at": "w4a8_moe_rdna4.py::slot8_scales",
+             "title": "FP8 slot 行每 64 列的尺度"
+            }
+           ]
+          },
+          {
+           "at": "w4a8_moe_rdna4.py::802",
+           "id": "融合-top-k-sum",
+           "name": "融合 top-k sum",
+           "title": "最后到达者求和"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "at": "w4a8_moe_rdna4.py::compile_down_lds",
+       "title": "每列组一次 launch，hq 行进 LDS",
+       "children": [
+        {
+         "at": "w4a8_moe_rdna4.py::compile_down_lds.w4a8_down_lds",
+         "title": "一个行块 × 一个列组",
+         "children": [
+          {
+           "at": "w4a8_moe_rdna4.py::1121",
+           "id": "行块的-hq-进-LDS",
+           "name": "行块的 hq 进 LDS"
+          },
+          {
+           "at": "w4a8_moe_rdna4.py::compile_down_lds.w4a8_down_lds.dcompute",
+           "title": "从 LDS 读 X 的 GEMM"
+          },
+          {
+           "at": "w4a8_moe_rdna4.py::1158",
+           "id": "epilogue-与-top-k-sum",
+           "name": "epilogue 与 top-k sum"
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "at": "w4a8_moe_rdna4.py::W4A8MoE._small",
+     "title": "M ≤ 16，一次 launch",
+     "children": [
+      {
+       "at": "w4a8_moe_rdna4.py::compile_small_fused",
+       "title": "split-K gate_up + token-major down",
+       "children": [
+        {
+         "at": "w4a8_moe_rdna4.py::compile_small_fused.w4a8_small",
+         "title": "一个 grid 两种 workgroup",
+         "children": [
+          {
+           "at": "w4a8_moe_rdna4.py::1496",
+           "id": "split-K-gate_up-workgroup",
+           "name": "split-K gate_up workgroup"
+          },
+          {
+           "at": "w4a8_moe_rdna4.py::1587",
+           "id": "token-major-down-workgroup",
+           "name": "token-major down workgroup"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "at": "w4a8_moe_rdna4.py::compile_gate_up_sk",
+       "title": "不融合的 split-K gate_up",
+       "children": [
+        {
+         "at": "w4a8_moe_rdna4.py::compile_gate_up_sk.w4a8_gate_up_sk"
+        }
+       ]
+      },
+      {
+       "at": "w4a8_moe_rdna4.py::compile_down_tok",
+       "title": "不融合的 token-major down",
+       "children": [
+        {
+         "at": "w4a8_moe_rdna4.py::compile_down_tok.w4a8_down_tok"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "at": "w4a8_moe_rdna4.py::emulate",
+   "title": "kernel 数值的 torch 复刻"
+  },
+  {
+   "id": "验证、基准与调优",
+   "name": "验证、基准与调优",
+   "children": [
+    {
+     "at": "test_w4a8_moe.py",
+     "id": "test_w4a8_moe-py",
+     "name": "test_w4a8_moe.py",
+     "title": "正确性检查"
+    },
+    {
+     "at": "bench_w4a8_flydsl_moe.py",
+     "id": "bench_w4a8_flydsl_moe-py",
+     "name": "bench_w4a8_flydsl_moe.py",
+     "title": "报告方法的基准",
+     "children": [
+      {
+       "at": "bench_w4a8_flydsl_moe.py::reference",
+       "title": "fp32 参考"
+      },
+      {
+       "at": "bench_w4a8_flydsl_moe.py::time_round",
+       "title": "CUDA graph 计时"
+      }
+     ]
+    },
+    {
+     "at": "tune.py",
+     "id": "tune-py",
+     "name": "tune.py",
+     "title": "配置对比"
+    },
+    {
+     "at": "isa_stats.py",
+     "id": "isa_stats-py",
+     "name": "isa_stats.py",
+     "title": "ISA 与热循环统计"
+    }
+   ]
+  }
+ ],
+ "layout_files": [
+  "w4a8_moe_rdna4.py"
+ ],
+ "layout_rules": {
+  "uniform_names": [
+   "it",
+   "kc"
+  ],
+  "gather": {
+   "g_ld": 1,
+   "g_ldc": 1,
+   "lds_ld": 1
+  },
+  "cross": [
+   "wmma",
+   "slot8_scales"
+  ]
+ }
+}

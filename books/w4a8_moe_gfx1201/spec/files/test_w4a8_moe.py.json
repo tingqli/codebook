@@ -1,0 +1,80 @@
+{
+ "mod_doc": "正确性检查：SiLU 的穷举、xq / xs 逐位、hq / hs、排序与 vLLM 比较、输出对仿真与 fp32 参考。",
+ "func_docs": {
+  "silu_all": {
+   "summary": "测试 kernel：每个线程对一个 g 算 silu_mul(g, 1)（65,536 个线程覆盖全部 bf16 位模式）。",
+   "params": {
+    "gin": "g（fp32 表示的 bf16）",
+    "out": "结果 fp32"
+   },
+   "ret": "无",
+   "helper": "<code>silu_all</code>：测试 kernel，对每个 bf16 位模式算 silu_mul(g, 1)。"
+  },
+  "silu_launch": {
+   "summary": "silu_all 的 launcher：grid 256 × block 256。",
+   "params": {
+    "gin": "输入",
+    "out": "输出",
+    "stream": "stream"
+   },
+   "ret": "无",
+   "helper": "<code>silu_launch</code>：silu_all 的 launcher。"
+  },
+  "quant_mxfp4": {
+   "summary": "与 bench 的 quant_mxfp4 相同的 OCP MX 量化。",
+   "ret": "(codes, scales)",
+   "helper": "<code>quant_mxfp4</code>（测试）：同 bench 的 OCP MX 量化。"
+  }
+ },
+ "inline_notes": [
+  {
+   "line": 27,
+   "needle": "g_all = torch.arange(65536",
+   "title": "全部位模式",
+   "body": "65,536 个 int16 位模式 view 成 bf16。"
+  }
+ ],
+ "block_notes": [
+  {
+   "lines": [
+    27,
+    34
+   ],
+   "title": "SiLU 的穷举检查",
+   "html": "<p>0..65535 当作 bf16 位模式（转 int16 再 view），在 GPU 上算 silu_mul(g, 1)，与 torch 的 silu 舍入到 bf16 比较，只计有限值。这验证 epilogue 里不用 exp 与除法的写法在全部 65,280 个有限输入上与 torch 一致。</p>"
+  },
+  {
+   "lines": [
+    90,
+    109
+   ],
+   "title": "中间结果的检查",
+   "html": "<p>xq / xs 必须与 quant_rows 逐位相同（小 M 路径在 gate_up 里量化，没有 xq，就拿仿真值顶上）。hq 用 kernel 自己的 xq / xs 复算：fp32 GEMM 的求和次序不同，允许少量 FP8 翻转，打印翻转数与 hs 的最大相对差。</p>"
+  },
+  {
+   "lines": [
+    110,
+    122
+   ],
+   "title": "排序与 vLLM 的比较",
+   "html": "<p>块数与每块的专家必须相同；把 (专家, slot) 编成一个键排序后比较，等价于“每个专家的 slot 集合相同”；每块里填充值（numel）只能出现在真实行之后（diff ≥ 0）。</p>"
+  }
+ ],
+ "vars": {
+  "g": [
+   "torch.Generator",
+   "",
+   "权重的随机源"
+  ],
+  "L": [
+   "dict",
+   "",
+   "moe.last：中间张量"
+  ],
+  "S": [
+   "dict",
+   "",
+   "kernel 的排序结果"
+  ]
+ }
+}

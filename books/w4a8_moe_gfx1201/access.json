@@ -1,0 +1,6830 @@
+{
+ "access_layouts": {
+  "w4a8_moe_rdna4.py:93": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 160,
+    "kernels": [
+     "bm16_w4a8_down",
+     "bm16_w4a8_gate_up",
+     "bm16s8_w4a8_down",
+     "bm32_w4a8_down_lds",
+     "bm32_w4a8_gate_up",
+     "bm64_w4a8_down_lds",
+     "bm64_w4a8_gate_up_lds",
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:93 ← w4a8_moe_rdna4.py:756 ← w4a8_moe_rdna4.py:741",
+     "w4a8_moe_rdna4.py:93 ← w4a8_moe_rdna4.py:592 ← w4a8_moe_rdna4.py:619 ← w4a8_moe_rdna4.py:574",
+     "w4a8_moe_rdna4.py:93 ← w4a8_moe_rdna4.py:592 ← w4a8_moe_rdna4.py:620 ← w4a8_moe_rdna4.py:574",
+     "w4a8_moe_rdna4.py:93 ← w4a8_moe_rdna4.py:592 ← w4a8_moe_rdna4.py:627 ← w4a8_moe_rdna4.py:574"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:164": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 19,
+    "kernels": [
+     "bm16_w4a8_down",
+     "bm16s8_w4a8_down",
+     "bm32_w4a8_down_lds",
+     "bm64_w4a8_down_lds",
+     "bm64s8_w4a8_down_lds",
+     "fused_w4a8_small",
+     "sk_w4a8_down_tok"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:164 ← w4a8_moe_rdna4.py:759 ← w4a8_moe_rdna4.py:759 ← w4a8_moe_rdna4.py:741",
+     "w4a8_moe_rdna4.py:164 ← w4a8_moe_rdna4.py:1120 ← w4a8_moe_rdna4.py:1120 ← w4a8_moe_rdna4.py:1104",
+     "w4a8_moe_rdna4.py:164 ← w4a8_moe_rdna4.py:1598 ← w4a8_moe_rdna4.py:1598 ← w4a8_moe_rdna4.py:1496",
+     "w4a8_moe_rdna4.py:164 ← w4a8_moe_rdna4.py:1415 ← w4a8_moe_rdna4.py:1415"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:266": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:266 ← w4a8_moe_rdna4.py:1168 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:272": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:272 ← w4a8_moe_rdna4.py:1168 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:414": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 24,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:414 ← w4a8_moe_rdna4.py:414 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:416": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:416 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:422": [
+   {
+    "op": "atomic",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 24,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:422 ← w4a8_moe_rdna4.py:421 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:427": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:427 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:432": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      256,
+      1
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       16,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       32,
+       0
+      ],
+      [
+       64,
+       0
+      ],
+      [
+       128,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:432 ← w4a8_moe_rdna4.py:430 ← w4a8_moe_rdna4.py:428 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:433": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:433 ← w4a8_moe_rdna4.py:428 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:439": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:439 ← w4a8_moe_rdna4.py:437 ← w4a8_moe_rdna4.py:428 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:441": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:441 ← w4a8_moe_rdna4.py:437 ← w4a8_moe_rdna4.py:428 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:445": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:445 ← w4a8_moe_rdna4.py:443 ← w4a8_moe_rdna4.py:437 ← w4a8_moe_rdna4.py:428"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:449": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      256,
+      1
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       16,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       32,
+       0
+      ],
+      [
+       64,
+       0
+      ],
+      [
+       128,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:449 ← w4a8_moe_rdna4.py:428 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:452": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:452 ← w4a8_moe_rdna4.py:428 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:455": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:455 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:459": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 96,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:459 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:462": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:462 ← w4a8_moe_rdna4.py:461 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:466": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 24,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:466 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:469": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:469 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:472": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:472 ← w4a8_moe_rdna4.py:471 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:476": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "nonlinear",
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:476 ← w4a8_moe_rdna4.py:475 ← w4a8_moe_rdna4.py:473 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:478": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:478 ← w4a8_moe_rdna4.py:477 ← w4a8_moe_rdna4.py:473 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:480": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 48,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:480 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:483": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 24,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:483 ← w4a8_moe_rdna4.py:482 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:489": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:489 ← w4a8_moe_rdna4.py:487 ← w4a8_moe_rdna4.py:484 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:491": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:491 ← w4a8_moe_rdna4.py:487 ← w4a8_moe_rdna4.py:484 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:494": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:494 ← w4a8_moe_rdna4.py:484 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:496": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      256,
+      1
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       16,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       32,
+       0
+      ],
+      [
+       64,
+       0
+      ],
+      [
+       128,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:496 ← w4a8_moe_rdna4.py:495 ← w4a8_moe_rdna4.py:494 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:498": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:498 ← w4a8_moe_rdna4.py:497 ← w4a8_moe_rdna4.py:494 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:499": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:499 ← w4a8_moe_rdna4.py:497 ← w4a8_moe_rdna4.py:494 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:505": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "runtime",
+    "lane_count": 4,
+    "waves": 8,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:505 ← w4a8_moe_rdna4.py:504 ← w4a8_moe_rdna4.py:503 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:508": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8,
+      128
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       0,
+       32
+      ],
+      [
+       0,
+       64
+      ]
+     ],
+     "warp_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 24,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:508 ← w4a8_moe_rdna4.py:503 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:519": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 8,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      4096
+     ],
+     "reg_bases": [
+      [
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": [
+      [
+       512
+      ],
+      [
+       1024
+      ],
+      [
+       2048
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 24,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:519 ← w4a8_moe_rdna4.py:503 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:522": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_quant",
+     "bm32_w4a8_quant",
+     "bm64_w4a8_quant"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:522 ← w4a8_moe_rdna4.py:521 ← w4a8_moe_rdna4.py:503 ← w4a8_moe_rdna4.py:402"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:573": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "bm16_w4a8_gate_up",
+     "bm32_w4a8_gate_up"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:573"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:579": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "bm16_w4a8_gate_up",
+     "bm32_w4a8_gate_up"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:579 ← w4a8_moe_rdna4.py:574"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:580": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_gate_up",
+     "bm32_w4a8_gate_up"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:580 ← w4a8_moe_rdna4.py:580 ← w4a8_moe_rdna4.py:574"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:595": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 32,
+    "kernels": [
+     "bm16_w4a8_gate_up",
+     "bm32_w4a8_gate_up"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:595 ← w4a8_moe_rdna4.py:619 ← w4a8_moe_rdna4.py:574",
+     "w4a8_moe_rdna4.py:595 ← w4a8_moe_rdna4.py:620 ← w4a8_moe_rdna4.py:574",
+     "w4a8_moe_rdna4.py:595 ← w4a8_moe_rdna4.py:627 ← w4a8_moe_rdna4.py:574",
+     "w4a8_moe_rdna4.py:595 ← w4a8_moe_rdna4.py:630 ← w4a8_moe_rdna4.py:574"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:598": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "data",
+    "nt": 256,
+    "count": 24,
+    "kernels": [
+     "bm16_w4a8_gate_up",
+     "bm32_w4a8_gate_up"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:598 ← w4a8_moe_rdna4.py:619 ← w4a8_moe_rdna4.py:574",
+     "w4a8_moe_rdna4.py:598 ← w4a8_moe_rdna4.py:620 ← w4a8_moe_rdna4.py:574",
+     "w4a8_moe_rdna4.py:598 ← w4a8_moe_rdna4.py:627 ← w4a8_moe_rdna4.py:574",
+     "w4a8_moe_rdna4.py:598 ← w4a8_moe_rdna4.py:630 ← w4a8_moe_rdna4.py:574"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:639": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_gate_up",
+     "bm32_w4a8_gate_up"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:639 ← w4a8_moe_rdna4.py:639 ← w4a8_moe_rdna4.py:574"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:643": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "bm16_w4a8_gate_up",
+     "bm32_w4a8_gate_up"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:643 ← w4a8_moe_rdna4.py:574"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:658": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      4,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ]
+     ]
+    },
+    "lane_count": 16,
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "bm16_w4a8_gate_up"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:658 ← w4a8_moe_rdna4.py:657 ← w4a8_moe_rdna4.py:574"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ]
+    },
+    "lane_count": 16,
+    "waves": 8,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "bm32_w4a8_gate_up"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:658 ← w4a8_moe_rdna4.py:657 ← w4a8_moe_rdna4.py:574"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:663": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 24,
+    "kernels": [
+     "bm16_w4a8_gate_up",
+     "bm32_w4a8_gate_up"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:663 ← w4a8_moe_rdna4.py:574"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:669": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 8,
+    "status": "data",
+    "nt": 256,
+    "count": 6,
+    "kernels": [
+     "bm16_w4a8_gate_up",
+     "bm32_w4a8_gate_up"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:669 ← w4a8_moe_rdna4.py:666 ← w4a8_moe_rdna4.py:574"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:672": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm16_w4a8_gate_up",
+     "bm32_w4a8_gate_up"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:672 ← w4a8_moe_rdna4.py:671 ← w4a8_moe_rdna4.py:666 ← w4a8_moe_rdna4.py:574"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:740": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "bm16_w4a8_down",
+     "bm16s8_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:740"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:742": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "bm16_w4a8_down",
+     "bm16s8_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:742 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:746": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "bm16_w4a8_down",
+     "bm16s8_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:746 ← w4a8_moe_rdna4.py:746 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:765": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "data",
+    "nt": 256,
+    "count": 16,
+    "kernels": [
+     "bm16_w4a8_down",
+     "bm16s8_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:765 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:775": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "bm16s8_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:775 ← w4a8_moe_rdna4.py:775 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:778": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "bm16s8_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:778 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:787": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 8,
+    "status": "data",
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "bm16s8_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:787 ← w4a8_moe_rdna4.py:785 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:790": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "bm16s8_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:790 ← w4a8_moe_rdna4.py:785 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:795": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "bm16_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:795 ← w4a8_moe_rdna4.py:794 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:797": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "bm16_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:797 ← w4a8_moe_rdna4.py:794 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:799": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 16,
+    "status": "data",
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "bm16_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:799 ← w4a8_moe_rdna4.py:794 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:814": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 16,
+    "waves": 1,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "bm16_w4a8_down",
+     "bm16s8_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:814 ← w4a8_moe_rdna4.py:810 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:822": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "bm16_w4a8_down",
+     "bm16s8_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:822 ← w4a8_moe_rdna4.py:816 ← w4a8_moe_rdna4.py:810 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:826": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 16,
+    "waves": 1,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "bm16_w4a8_down",
+     "bm16s8_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:826 ← w4a8_moe_rdna4.py:810 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:833": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "bm16_w4a8_down",
+     "bm16s8_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:833 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:839": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 8,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [
+      [
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 32,
+    "kernels": [
+     "bm16s8_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:839 ← w4a8_moe_rdna4.py:834 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:840": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      4
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 32,
+    "kernels": [
+     "bm16s8_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:840 ← w4a8_moe_rdna4.py:834 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:844": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 32,
+    "kernels": [
+     "bm16_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:844 ← w4a8_moe_rdna4.py:834 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:846": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "bm16_w4a8_down",
+     "bm16s8_w4a8_down"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:846 ← w4a8_moe_rdna4.py:834 ← w4a8_moe_rdna4.py:741"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:923": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "bm64_w4a8_gate_up_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:923"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:925": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "bm64_w4a8_gate_up_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:925 ← w4a8_moe_rdna4.py:924"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:930": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": [
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "bm64_w4a8_gate_up_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:930 ← w4a8_moe_rdna4.py:924"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:944": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 64,
+    "kernels": [
+     "bm64_w4a8_gate_up_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:944 ← w4a8_moe_rdna4.py:959 ← w4a8_moe_rdna4.py:996 ← w4a8_moe_rdna4.py:924",
+     "w4a8_moe_rdna4.py:944 ← w4a8_moe_rdna4.py:970 ← w4a8_moe_rdna4.py:996 ← w4a8_moe_rdna4.py:924",
+     "w4a8_moe_rdna4.py:944 ← w4a8_moe_rdna4.py:977 ← w4a8_moe_rdna4.py:996 ← w4a8_moe_rdna4.py:924",
+     "w4a8_moe_rdna4.py:944 ← w4a8_moe_rdna4.py:959 ← w4a8_moe_rdna4.py:998 ← w4a8_moe_rdna4.py:924"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:948": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "data",
+    "nt": 256,
+    "count": 16,
+    "kernels": [
+     "bm64_w4a8_gate_up_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:948 ← w4a8_moe_rdna4.py:960 ← w4a8_moe_rdna4.py:996 ← w4a8_moe_rdna4.py:924",
+     "w4a8_moe_rdna4.py:948 ← w4a8_moe_rdna4.py:961 ← w4a8_moe_rdna4.py:996 ← w4a8_moe_rdna4.py:924",
+     "w4a8_moe_rdna4.py:948 ← w4a8_moe_rdna4.py:971 ← w4a8_moe_rdna4.py:996 ← w4a8_moe_rdna4.py:924",
+     "w4a8_moe_rdna4.py:948 ← w4a8_moe_rdna4.py:978 ← w4a8_moe_rdna4.py:996 ← w4a8_moe_rdna4.py:924"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:953": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 16,
+    "status": "affine",
+    "unit": 4,
+    "pitch": 80,
+    "linear": {
+     "shape": [
+      64,
+      16
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       8,
+       0
+      ],
+      [
+       16,
+       0
+      ],
+      [
+       32,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 12,
+    "kernels": [
+     "bm64_w4a8_gate_up_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:953 ← w4a8_moe_rdna4.py:952 ← w4a8_moe_rdna4.py:960 ← w4a8_moe_rdna4.py:924",
+     "w4a8_moe_rdna4.py:953 ← w4a8_moe_rdna4.py:952 ← w4a8_moe_rdna4.py:975 ← w4a8_moe_rdna4.py:924",
+     "w4a8_moe_rdna4.py:953 ← w4a8_moe_rdna4.py:952 ← w4a8_moe_rdna4.py:981 ← w4a8_moe_rdna4.py:924"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:973": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 8,
+    "status": "affine",
+    "unit": 4,
+    "pitch": 80,
+    "linear": {
+     "shape": [
+      16,
+      16
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       0,
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 40,
+    "kernels": [
+     "bm64_w4a8_gate_up_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:973 ← w4a8_moe_rdna4.py:996 ← w4a8_moe_rdna4.py:924",
+     "w4a8_moe_rdna4.py:973 ← w4a8_moe_rdna4.py:998 ← w4a8_moe_rdna4.py:924",
+     "w4a8_moe_rdna4.py:973 ← w4a8_moe_rdna4.py:1000 ← w4a8_moe_rdna4.py:924",
+     "w4a8_moe_rdna4.py:973 ← w4a8_moe_rdna4.py:1002 ← w4a8_moe_rdna4.py:924"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:980": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 8,
+    "status": "affine",
+    "unit": 4,
+    "pitch": 80,
+    "linear": {
+     "shape": [
+      16,
+      16
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       0,
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 40,
+    "kernels": [
+     "bm64_w4a8_gate_up_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:980 ← w4a8_moe_rdna4.py:996 ← w4a8_moe_rdna4.py:924",
+     "w4a8_moe_rdna4.py:980 ← w4a8_moe_rdna4.py:998 ← w4a8_moe_rdna4.py:924",
+     "w4a8_moe_rdna4.py:980 ← w4a8_moe_rdna4.py:1000 ← w4a8_moe_rdna4.py:924",
+     "w4a8_moe_rdna4.py:980 ← w4a8_moe_rdna4.py:1002 ← w4a8_moe_rdna4.py:924"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:992": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "bm64_w4a8_gate_up_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:992 ← w4a8_moe_rdna4.py:924"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1006": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "bm64_w4a8_gate_up_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1006 ← w4a8_moe_rdna4.py:1006 ← w4a8_moe_rdna4.py:924"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1009": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "bm64_w4a8_gate_up_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1009 ← w4a8_moe_rdna4.py:1009 ← w4a8_moe_rdna4.py:924"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1011": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "bm64_w4a8_gate_up_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1011 ← w4a8_moe_rdna4.py:1011 ← w4a8_moe_rdna4.py:924"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1026": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 16,
+    "waves": 8,
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "bm64_w4a8_gate_up_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1026 ← w4a8_moe_rdna4.py:1025 ← w4a8_moe_rdna4.py:924"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1031": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 32,
+    "kernels": [
+     "bm64_w4a8_gate_up_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1031 ← w4a8_moe_rdna4.py:924"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1037": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 8,
+    "status": "data",
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "bm64_w4a8_gate_up_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1037 ← w4a8_moe_rdna4.py:1034 ← w4a8_moe_rdna4.py:924"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1040": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "bm64_w4a8_gate_up_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1040 ← w4a8_moe_rdna4.py:1039 ← w4a8_moe_rdna4.py:1034 ← w4a8_moe_rdna4.py:924"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1103": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm32_w4a8_down_lds",
+     "bm64_w4a8_down_lds",
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1103"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1109": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm32_w4a8_down_lds",
+     "bm64_w4a8_down_lds",
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1109 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1126": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       1
+      ]
+     ],
+     "warp_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 10,
+    "kernels": [
+     "bm32_w4a8_down_lds",
+     "bm64_w4a8_down_lds",
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1126 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1128": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "data",
+    "nt": 256,
+    "count": 10,
+    "kernels": [
+     "bm32_w4a8_down_lds",
+     "bm64_w4a8_down_lds",
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1128 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1131": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 16,
+    "status": "affine",
+    "unit": 4,
+    "pitch": 272,
+    "linear": {
+     "shape": [
+      16,
+      64
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ],
+      [
+       0,
+       32
+      ],
+      [
+       1,
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 10,
+    "kernels": [
+     "bm32_w4a8_down_lds",
+     "bm64_w4a8_down_lds",
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1131 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1138": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 8,
+    "status": "affine",
+    "unit": 4,
+    "pitch": 272,
+    "linear": {
+     "shape": [
+      16,
+      16
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ],
+      [
+       8,
+       0
+      ],
+      [
+       0,
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       0
+      ],
+      [
+       0,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 352,
+    "kernels": [
+     "bm32_w4a8_down_lds",
+     "bm64_w4a8_down_lds",
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1138 ← w4a8_moe_rdna4.py:1156 ← w4a8_moe_rdna4.py:1104",
+     "w4a8_moe_rdna4.py:1138 ← w4a8_moe_rdna4.py:1148 ← w4a8_moe_rdna4.py:1104",
+     "w4a8_moe_rdna4.py:1138 ← w4a8_moe_rdna4.py:1150 ← w4a8_moe_rdna4.py:1104",
+     "w4a8_moe_rdna4.py:1138 ← w4a8_moe_rdna4.py:1152 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1144": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "bm64_w4a8_down_lds",
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1144 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1158": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       0
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 10,
+    "kernels": [
+     "bm32_w4a8_down_lds",
+     "bm64_w4a8_down_lds",
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1158 ← w4a8_moe_rdna4.py:1158 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1162": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1162 ← w4a8_moe_rdna4.py:1162 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1165": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1165 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1173": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 8,
+    "status": "data",
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1173 ← w4a8_moe_rdna4.py:1171 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1176": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1176 ← w4a8_moe_rdna4.py:1171 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1181": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 256,
+    "count": 12,
+    "kernels": [
+     "bm32_w4a8_down_lds",
+     "bm64_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1181 ← w4a8_moe_rdna4.py:1180 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1183": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 16,
+    "kernels": [
+     "bm32_w4a8_down_lds",
+     "bm64_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1183 ← w4a8_moe_rdna4.py:1180 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1185": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 16,
+    "status": "data",
+    "nt": 256,
+    "count": 16,
+    "kernels": [
+     "bm32_w4a8_down_lds",
+     "bm64_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1185 ← w4a8_moe_rdna4.py:1180 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1192": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "bm32_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1192 ← w4a8_moe_rdna4.py:1191 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       32
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 2,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "bm64_w4a8_down_lds",
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1192 ← w4a8_moe_rdna4.py:1191 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1200": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "data",
+    "nt": 256,
+    "count": 3,
+    "kernels": [
+     "bm32_w4a8_down_lds",
+     "bm64_w4a8_down_lds",
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1200 ← w4a8_moe_rdna4.py:1194 ← w4a8_moe_rdna4.py:1191 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1204": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "bm32_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1204 ← w4a8_moe_rdna4.py:1191 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   },
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      2,
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ],
+      [
+       0,
+       4
+      ],
+      [
+       0,
+       8
+      ],
+      [
+       0,
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       1,
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 2,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "bm64_w4a8_down_lds",
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1204 ← w4a8_moe_rdna4.py:1191 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1209": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 24,
+    "kernels": [
+     "bm32_w4a8_down_lds",
+     "bm64_w4a8_down_lds",
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1209 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1215": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 8,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [
+      [
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 64,
+    "kernels": [
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1215 ← w4a8_moe_rdna4.py:1210 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1216": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      4
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 64,
+    "kernels": [
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1216 ← w4a8_moe_rdna4.py:1210 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1220": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 128,
+    "kernels": [
+     "bm32_w4a8_down_lds",
+     "bm64_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1220 ← w4a8_moe_rdna4.py:1210 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1222": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 24,
+    "kernels": [
+     "bm32_w4a8_down_lds",
+     "bm64_w4a8_down_lds",
+     "bm64s8_w4a8_down_lds"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1222 ← w4a8_moe_rdna4.py:1210 ← w4a8_moe_rdna4.py:1104"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1276": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1276"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1284": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 7,
+    "nt": 256,
+    "count": 16,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1284"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1290": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 16,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1290 ← w4a8_moe_rdna4.py:1290"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1295": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      1024
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": [
+      [
+       128
+      ],
+      [
+       256
+      ],
+      [
+       512
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1295"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1301": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1301 ← w4a8_moe_rdna4.py:1300"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1305": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1305"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1314": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      32
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 16,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1314"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1327": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ]
+    },
+    "lane_count": 2,
+    "waves": 8,
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1327 ← w4a8_moe_rdna4.py:1324"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1328": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ]
+    },
+    "lane_count": 2,
+    "waves": 8,
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1328 ← w4a8_moe_rdna4.py:1324"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1335": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1335 ← w4a8_moe_rdna4.py:1332"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1338": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1338 ← w4a8_moe_rdna4.py:1337 ← w4a8_moe_rdna4.py:1332"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1339": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1339 ← w4a8_moe_rdna4.py:1332"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1341": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1341"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1347": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1347 ← w4a8_moe_rdna4.py:1341"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1348": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1348 ← w4a8_moe_rdna4.py:1341"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1349": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 2,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [
+      [
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1349 ← w4a8_moe_rdna4.py:1341"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1350": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 2,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [
+      [
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1350 ← w4a8_moe_rdna4.py:1341"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1357": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1357 ← w4a8_moe_rdna4.py:1356 ← w4a8_moe_rdna4.py:1341"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1361": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1361 ← w4a8_moe_rdna4.py:1341"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1364": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 1,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1364 ← w4a8_moe_rdna4.py:1341"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1366": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "sk_w4a8_gate_up_sk"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1366 ← w4a8_moe_rdna4.py:1365 ← w4a8_moe_rdna4.py:1341"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1408": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "sk_w4a8_down_tok"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1408"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1413": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "sk_w4a8_down_tok"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1413"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1420": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      512
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       64
+      ],
+      [
+       128
+      ],
+      [
+       256
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "sk_w4a8_down_tok"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1420"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1427": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "sk_w4a8_down_tok"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1427 ← w4a8_moe_rdna4.py:1426"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1429": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 2,
+    "waves": 8,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "sk_w4a8_down_tok"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1429 ← w4a8_moe_rdna4.py:1426"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1431": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ]
+    },
+    "lane_count": 2,
+    "waves": 8,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "sk_w4a8_down_tok"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1431 ← w4a8_moe_rdna4.py:1426"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1432": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ],
+      [
+       4,
+       0
+      ]
+     ]
+    },
+    "lane_count": 2,
+    "waves": 8,
+    "nt": 256,
+    "count": 2,
+    "kernels": [
+     "sk_w4a8_down_tok"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1432 ← w4a8_moe_rdna4.py:1426"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1435": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "sk_w4a8_down_tok"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1435 ← w4a8_moe_rdna4.py:1434"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1437": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      32
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 1,
+    "nt": 256,
+    "count": 7,
+    "kernels": [
+     "sk_w4a8_down_tok"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1437 ← w4a8_moe_rdna4.py:1434"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1438": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 2,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [
+      [
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "sk_w4a8_down_tok"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1438 ← w4a8_moe_rdna4.py:1434"
+    ],
+    "conditional": false,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1498": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1498 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1505": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1505 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1511": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1511 ← w4a8_moe_rdna4.py:1511 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1515": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      1024
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": [
+      [
+       128
+      ],
+      [
+       256
+      ],
+      [
+       512
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1515 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1521": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1521 ← w4a8_moe_rdna4.py:1520 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1525": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1525 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1533": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      32
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1533 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1545": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ]
+    },
+    "lane_count": 2,
+    "waves": 8,
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1545 ← w4a8_moe_rdna4.py:1542 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1546": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ]
+    },
+    "lane_count": 2,
+    "waves": 8,
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1546 ← w4a8_moe_rdna4.py:1542 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1551": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1551 ← w4a8_moe_rdna4.py:1549 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1554": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1554 ← w4a8_moe_rdna4.py:1553 ← w4a8_moe_rdna4.py:1549 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1555": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1555 ← w4a8_moe_rdna4.py:1549 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1557": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1557 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1562": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 16,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1562 ← w4a8_moe_rdna4.py:1557 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1563": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 16,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1563 ← w4a8_moe_rdna4.py:1557 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1564": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 2,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [
+      [
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1564 ← w4a8_moe_rdna4.py:1557 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1565": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 2,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      64
+     ],
+     "reg_bases": [
+      [
+       1
+      ]
+     ],
+     "lane_bases": [
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1565 ← w4a8_moe_rdna4.py:1557 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1572": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1572 ← w4a8_moe_rdna4.py:1571 ← w4a8_moe_rdna4.py:1557 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1576": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 8,
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1576 ← w4a8_moe_rdna4.py:1557 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1579": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 1,
+    "status": "linear",
+    "unit": 1,
+    "linear": {
+     "shape": [
+      256
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ]
+     ],
+     "warp_bases": [
+      [
+       32
+      ],
+      [
+       64
+      ],
+      [
+       128
+      ]
+     ]
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1579 ← w4a8_moe_rdna4.py:1557 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1581": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1581 ← w4a8_moe_rdna4.py:1580 ← w4a8_moe_rdna4.py:1557 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1586": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1586 ← w4a8_moe_rdna4.py:1584 ← w4a8_moe_rdna4.py:1557 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1591": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "inactive",
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1591 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1596": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      128
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       4
+      ],
+      [
+       8
+      ],
+      [
+       16
+      ],
+      [
+       32
+      ],
+      [
+       64
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 4,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1596 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1599": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "inactive",
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1599 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1600": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      8
+     ],
+     "reg_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       0
+      ],
+      [
+       4
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 32,
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1600 ← w4a8_moe_rdna4.py:1600 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1603": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1603 ← w4a8_moe_rdna4.py:1602 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1606": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1606 ← w4a8_moe_rdna4.py:1604 ← w4a8_moe_rdna4.py:1602 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1613": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 16,
+    "status": "inactive",
+    "nt": 256,
+    "count": 8,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1613 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1621": [
+   {
+    "op": "load",
+    "space": "global",
+    "bytes": 4,
+    "status": "inactive",
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1621 ← w4a8_moe_rdna4.py:1620 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1624": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      4,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ]
+     ]
+    },
+    "lane_count": 2,
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1624 ← w4a8_moe_rdna4.py:1620 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1625": [
+   {
+    "op": "store",
+    "space": "lds",
+    "bytes": 16,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      4,
+      32
+     ],
+     "reg_bases": [
+      [
+       0,
+       1
+      ],
+      [
+       0,
+       2
+      ]
+     ],
+     "lane_bases": [
+      [
+       0,
+       8
+      ]
+     ],
+     "warp_bases": [
+      [
+       0,
+       16
+      ],
+      [
+       1,
+       0
+      ],
+      [
+       2,
+       0
+      ]
+     ]
+    },
+    "lane_count": 2,
+    "waves": 8,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1625 ← w4a8_moe_rdna4.py:1620 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1628": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 16,
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1628 ← w4a8_moe_rdna4.py:1627 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1630": [
+   {
+    "op": "load",
+    "space": "lds",
+    "bytes": 4,
+    "status": "linear",
+    "unit": 4,
+    "linear": {
+     "shape": [
+      16
+     ],
+     "reg_bases": [],
+     "lane_bases": [
+      [
+       1
+      ],
+      [
+       2
+      ],
+      [
+       4
+      ],
+      [
+       8
+      ]
+     ],
+     "warp_bases": []
+    },
+    "lane_count": 16,
+    "waves": 1,
+    "nt": 256,
+    "count": 7,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1630 ← w4a8_moe_rdna4.py:1627 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1631": [
+   {
+    "op": "store",
+    "space": "global",
+    "bytes": 2,
+    "status": "inactive",
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1631 ← w4a8_moe_rdna4.py:1627 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1634": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1634 ← w4a8_moe_rdna4.py:1632 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1636": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1636 ← w4a8_moe_rdna4.py:1635 ← w4a8_moe_rdna4.py:1632 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ],
+  "w4a8_moe_rdna4.py:1637": [
+   {
+    "op": "atomic",
+    "space": "global",
+    "bytes": 4,
+    "status": "broadcast",
+    "waves": 1,
+    "nt": 256,
+    "count": 1,
+    "kernels": [
+     "fused_w4a8_small"
+    ],
+    "calls": [
+     "w4a8_moe_rdna4.py:1637 ← w4a8_moe_rdna4.py:1635 ← w4a8_moe_rdna4.py:1632 ← w4a8_moe_rdna4.py:1496"
+    ],
+    "conditional": true,
+    "other_waves": 0,
+    "wave_runtime": false
+   }
+  ]
+ },
+ "access_kernels": [
+  "bm16_w4a8_down",
+  "bm16_w4a8_gate_up",
+  "bm16_w4a8_quant",
+  "bm16s8_w4a8_down",
+  "bm32_w4a8_down_lds",
+  "bm32_w4a8_gate_up",
+  "bm32_w4a8_quant",
+  "bm64_w4a8_down_lds",
+  "bm64_w4a8_gate_up_lds",
+  "bm64_w4a8_quant",
+  "bm64s8_w4a8_down_lds",
+  "fused_w4a8_small",
+  "sk_w4a8_down_tok",
+  "sk_w4a8_gate_up_sk"
+ ]
+}

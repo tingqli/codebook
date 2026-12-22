@@ -1,0 +1,16 @@
+<pre class="algo" title="\Call{SplitKGateUp}{$\v{slot}, \v{ks}$}：gate_up workgroup（8 个 wave，256 线程 = I 个通道）">
+\State 读本 K 片的 w13（4 个行 tile × NKC 个 chunk）与 delta \Comment{与 x 无关，先发}
+\State $\v{am} \gets \max |x[\v{tok}, :]|$ \Comment{整行 2048 个值：每线程 8 个 + shuffle + LDS}
+\State $\v{xsc} \gets$ \Call{row_scale}{$\v{am}$}
+\For{本 K 片的每个 chunk}
+\State B 操作数：x 的 64 个 K 现场量化，只放在 l16 = 0 的列，其余列为 0
+\State 4 个 K 块 × 4 个行 tile：解码 + WMMA
+\EndFor
+\State l16 = 0 的 lane 把 token 列的部分和写到 $\v{part}[\v{ks}, \v{slot}, :]$；release；barrier
+\State 线程 0：$\v{old} \gets \mathrm{atomicAdd}(\v{cnt}[\v{slot}], 1)$；最后一个（old = KS − 1）减回 KS
+\If{本 WG 是 slot 的最后一个 K 片}
+\State acquire；线程 $c$：$g, u \gets \sum_{k} \v{part}[k, \v{slot}, c], \sum_k \v{part}[k, \v{slot}, I + c]$ \Comment{按 ks 次序}
+\State $h \gets$ \Call{silu_mul}{$\mathrm{bf16}(g s_c \v{xsc}), \mathrm{bf16}(u s_{I+c} \v{xsc})$}；整行 amax；FP8 量化 → \code{hq}、\code{hs}
+\State release；线程 0：$\v{done}[\v{tok}] \mathrel{+}= 1$
+\EndIf
+</pre><p>WMMA 的 N = 16 里只有 1 列有用（一个 slot 一个 token）：15/16 的算力浪费了，但这里是读权重 bound，WMMA 只是最省事的点积。每个 K 片的 WG 都自己算整行 amax（多读 4 KB 的 x），换来不需要单独的 quant launch。部分和按 ks 次序相加，结果与 K 片的执行次序无关（可复现）。</p>

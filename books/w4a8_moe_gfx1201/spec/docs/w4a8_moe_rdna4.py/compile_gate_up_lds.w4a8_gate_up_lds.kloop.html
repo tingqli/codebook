@@ -1,0 +1,13 @@
+<pre class="algo" title="\Call{kloop}{$\v{nt}$}：64 行块 gate_up 的 K 循环（前 nt 个 token tile 有效）">
+\State $\v{acc} \gets 0$；$\v{wc}, \v{wn} \gets$ \Call{wload}{0}, \Call{wload}{1}
+\State $\v{Xs}[0] \gets$ \Call{xload}{0}；$\v{xr} \gets$ \Call{xload}{1}；barrier
+\For{$\v{kc} = 0$ \textbf{to} $\v{NKC} - 2$ \textbf{step} $2$}
+\State $\v{nw0}, \v{nx0} \gets$ \Call{wload}{$\v{kc}+2$}, \Call{xload}{$\v{kc}+2$}
+\State $\v{acc} \gets$ \Call{tile}{$\v{acc}, \v{wc}, \v{Xs}[0]$} \Comment{_gemm_tile_compute}
+\State $\v{Xs}[1] \gets \v{xr}$；barrier
+\State $\v{nw1}, \v{nx1} \gets$ \Call{wload}{$\v{kc}+3$}, \Call{xload}{$\v{kc}+3$}
+\State $\v{acc} \gets$ \Call{tile}{$\v{acc}, \v{wn}, \v{Xs}[1]$}
+\State $\v{Xs}[0] \gets \v{nx0}$；barrier
+\State $\v{wc}, \v{wn}, \v{xr} \gets \v{nw0}, \v{nw1}, \v{nx1}$
+\EndFor
+</pre><p>两个屏障保证读写不重叠：写 Xs[1] 时上一次迭代对 Xs[1] 的读已在上一个屏障之前完成；写 Xs[0] 时本迭代对 Xs[0] 的读已在中间的屏障之前完成。屏障是 <a class="line-jump" data-jump="w4a8_moe_rdna4.py::lds_barrier">lds_barrier</a>：只等 LDS，权重与 X 的全局读继续在路上。</p><p>nt 是 Python 常量：每个 nt 编一份循环，<code>acc</code> 只有 TW·nt·8 个值，填充 tile 的 WMMA 与 LDS 读根本不生成；返回前把缺的 tile 补成 0。</p>

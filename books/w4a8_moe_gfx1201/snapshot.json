@@ -1,0 +1,1100 @@
+{
+ "source": {
+  "repo": "sammysun0711/rdna4-rocm-playbook",
+  "commit": "b2a57a4f98e91e4fa1efbed8d844c0509ba728a5",
+  "path": "scripts/w4a8-flydsl"
+ },
+ "ext": {
+  "argparse": {
+   "kind": "module",
+   "src": "python3.10 · argparse.py",
+   "doc": "Command-line parsing library\n\nThis module is an optparse-inspired command-line parsing library that:\n\n    - handles both optional and positional arguments\n    - produces highly informative usage messages\n    - supports parsers that dispatch to sub-parsers\n\nThe following is a simple usage example that sums integers from the\ncommand-line and writes the result to a file::\n\n    parser = argparse.ArgumentParser(\n        description='sum the integers at the command line')\n    parser.add_argument(\n        'integers', metavar='int', nargs='+', type=int,\n        help='an integer to be summed')\n    parser.add_argument(\n        '--log', default=sys.stdout, type=argparse.FileType('w'),\n        help='the file where the sum should be written')\n    args = parser.parse_args()\n    args.log.write('%s' % sum(args.integers))\n    args.log.close()\n\nThe module contains the following public classes: …",
+   "uses": 5
+  },
+  "argparse.ArgumentParser": {
+   "kind": "class",
+   "src": "python3.10 · argparse.py:L1691",
+   "sig": "class ArgumentParser(_AttributeHolder, _ActionsContainer)\nArgumentParser(prog=None, usage=None, description=None, epilog=None, parents=[], formatter_class=HelpFormatter, prefix_chars='-', fromfile_prefix_chars=None, argument_default=None, conflict_handler='error', add_help=True, allow_abbrev=True, exit_on_error=True)",
+   "doc": "Object for parsing command line strings into Python objects.\n\nKeyword Arguments:\n    - prog -- The name of the program (default:\n        ``os.path.basename(sys.argv[0])``)\n    - usage -- A usage message (default: auto-generated from arguments)\n    - description -- A description of what the program does\n    - epilog -- Text following the argument descriptions\n    - parents -- Parsers whose arguments should be copied into this one\n    - formatter_class -- HelpFormatter class for printing help messages\n    - prefix_chars -- Characters that prefix optional arguments\n    - fromfile_prefix_chars -- Characters that prefix files containing\n        additional arguments\n    - argument_default -- The default value for all arguments\n    - conflict_handler -- String indicating how to handle conflicts\n    - add_help -- Add a -h/-help option\n    - allow_abbrev -- Allow long options to be abbreviated unambiguously\n    - exit_on_error -- Determines whether or not ArgumentParser exits with\n        error info when an error occurs",
+   "uses": 2
+  },
+  "argparse.RawDescriptionHelpFormatter": {
+   "kind": "class",
+   "src": "python3.10 · argparse.py:L685",
+   "sig": "class RawDescriptionHelpFormatter(HelpFormatter)",
+   "doc": "Help message formatter which retains any formatting in descriptions.\n\nOnly the name of this class is considered a public API. All the methods\nprovided by the class are considered an implementation detail.",
+   "uses": 1
+  },
+  "collections": {
+   "kind": "module",
+   "src": "python3.10 · collections/__init__.py",
+   "doc": "This module implements specialized container datatypes providing\nalternatives to Python's general purpose built-in containers, dict,\nlist, set, and tuple.\n\n* namedtuple   factory function for creating tuple subclasses with named fields\n* deque        list-like container with fast appends and pops on either end\n* ChainMap     dict-like class for creating a single view of multiple mappings\n* Counter      dict subclass for counting hashable objects\n* OrderedDict  dict subclass that remembers the order entries were added\n* defaultdict  dict subclass that calls a factory function to supply missing values\n* UserDict     wrapper around dictionary objects for easier dict subclassing\n* UserList     wrapper around list objects for easier list subclassing\n* UserString   wrapper around string objects for easier string subclassing",
+   "uses": 2
+  },
+  "collections.Counter": {
+   "kind": "class",
+   "src": "python3.10 · collections/__init__.py:L514",
+   "sig": "class Counter(dict)\nCounter(iterable=None, /, **kwds)",
+   "doc": "Dict subclass for counting hashable items.  Sometimes called a bag\nor multiset.  Elements are stored as dictionary keys and their counts\nare stored as dictionary values.\n\n>>> c = Counter('abcdeabcdabcaba')  # count elements from a string\n\n>>> c.most_common(3)                # three most common elements\n[('a', 5), ('b', 4), ('c', 3)]\n>>> sorted(c)                       # list all unique elements\n['a', 'b', 'c', 'd', 'e']\n>>> ''.join(sorted(c.elements()))   # list elements with repetitions\n'aaaaabbbbcccdde'\n>>> sum(c.values())                 # total of all counts\n15\n\n>>> c['a']                          # count of letter 'a'\n5\n>>> for elem in 'shazam':           # update counts from an iterable\n...     c[elem] += 1                # by adding 1 to each element's count\n>>> c['a']                          # now there are seven 'a'\n7\n>>> del c['b']                      # remove all 'b'\n>>> c['b']                          # now there are zero 'b'\n0\n\n>>> d = Counter('simsalabim')       # make another counter\n>>> c.update(d)                     # add in the second counter\n>>> c['a']                          # now there are nine 'a'\n9 …",
+   "uses": 1
+  },
+  "flydsl": {
+   "kind": "module",
+   "src": "flydsl 0.5.5 · flydsl/__init__.py",
+   "uses": 6
+  },
+  "flydsl.compiler": {
+   "kind": "module",
+   "src": "flydsl 0.5.5 · flydsl/compiler/__init__.py",
+   "uses": 23
+  },
+  "flydsl.compiler.compile": {
+   "kind": "var",
+   "src": "flydsl 0.5.5 · flydsl/compiler/jit_function.py:L1575",
+   "code": "compile = CompileCallable()",
+   "doc": "(CompileCallable) Subscriptable compile callable.\n\nUsage::\n\n    flyc.compile(launch, *args)                          # no hints\n    flyc.compile[{\"fast_fp_math\": True}](launch, *args)  # with hints\n    flyc.compile[hints](launch)                          # deferred\n    flyc.compile(launch, *args, compile_only=True)       # never launches",
+   "uses": 1
+  },
+  "flydsl.compiler.jit": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/compiler/jit_function.py:L1371",
+   "sig": "jit(func=None) -> JitFunction",
+   "code": "def jit(func: Optional[Callable] = None) -> JitFunction:\n    if func is None:\n        return lambda f: JitFunction(f)\n    return JitFunction(func)",
+   "doc": "JIT decorator for host launcher functions.",
+   "uses": 9
+  },
+  "flydsl.compiler.kernel": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/compiler/kernel_function.py:L648",
+   "sig": "kernel(func=None, *, name=None, known_block_size=None) -> KernelFunction",
+   "code": "def kernel(\n    func: Optional[Callable] = None,\n    *,\n    name: Optional[str] = None,\n    known_block_size=None,\n) -> KernelFunction:\n    if func is None:\n        return lambda f: KernelFunction(f, name=name, known_block_size=known_block_size)\n    return KernelFunction(func, name=name, known_block_size=known_block_size)",
+   "doc": "Decorator for GPU kernel functions.\n\nUsage:\n    @kernel\n    def my_kernel(a: Tensor, b: Tensor):\n        # kernel body\n        ...\n\n    # With explicit kernel name (visible in profiler):\n    @kernel(name=\"gemm_m16n128k128_bf16\")\n    def my_kernel(a: Tensor):\n        ...\n\n    # With an explicit block size contract (normally inferred at launch):\n    @kernel(known_block_size=[512, 1, 1])\n    def my_kernel(a: Tensor):\n        ...\n\nThe decorated function can be called inside a @jit function to\ncapture a pending kernel call. ``.launch(config)`` emits the specialized\nkernel definition and launch op together.\n\nArgs:\n    func: Function to decorate\n    name: Optional kernel name override; shown in profiler instead of the\n          Python function name. Tile/dtype info can be embedded here.\n    known_block_size: Optional list of [x, y, z] block dimensions. Sets\n          the ``known_block_size`` attribute on the GPU function, which the\n          AMDGPU backend uses to derive ``max_flat_workgroup_size``.\n          When omitted, static integer launch dimensions are inferred\n          automatically. Explicit values remain useful as a contract for\n          dynamic launch dimensions. …",
+   "uses": 9
+  },
+  "flydsl.expr": {
+   "kind": "module",
+   "src": "flydsl 0.5.5 · flydsl/expr/__init__.py",
+   "uses": 681
+  },
+  "flydsl.expr.AddressSpace": {
+   "kind": "class",
+   "src": "flydsl 0.5.5 · flydsl/_mlir/dialects/_fly_enum_gen.py:L9",
+   "sig": "class AddressSpace(IntEnum)",
+   "doc": "allowed 32-bit signless integer cases: 0, 1, 2, 3",
+   "uses": 5
+  },
+  "flydsl.expr.AddressSpace.Global": {
+   "kind": "attr",
+   "src": "flydsl 0.5.5 · flydsl/_mlir/dialects/_fly_enum_gen.py:L13",
+   "code": "Global = 1",
+   "uses": 5
+  },
+  "flydsl.expr.Array": {
+   "kind": "class",
+   "src": "flydsl 0.5.5 · flydsl/expr/typing.py:L2310",
+   "sig": "class Array",
+   "uses": 17
+  },
+  "flydsl.expr.AtomicOrdering": {
+   "kind": "class",
+   "src": "flydsl 0.5.5 · flydsl/expr/enum.py:L17",
+   "sig": "class AtomicOrdering(Enum)",
+   "doc": "Atomic orderings from the LLVM memory model.",
+   "uses": 30
+  },
+  "flydsl.expr.AtomicOrdering.AcqRel": {
+   "kind": "attr",
+   "src": "flydsl 0.5.5 · flydsl/expr/enum.py:L25",
+   "code": "AcqRel = \"acq_rel\"",
+   "uses": 6
+  },
+  "flydsl.expr.AtomicOrdering.Acquire": {
+   "kind": "attr",
+   "src": "flydsl 0.5.5 · flydsl/expr/enum.py:L23",
+   "code": "Acquire = \"acquire\"",
+   "uses": 10
+  },
+  "flydsl.expr.AtomicOrdering.Monotonic": {
+   "kind": "attr",
+   "src": "flydsl 0.5.5 · flydsl/expr/enum.py:L22",
+   "code": "Monotonic = \"monotonic\"",
+   "uses": 6
+  },
+  "flydsl.expr.AtomicOrdering.Release": {
+   "kind": "attr",
+   "src": "flydsl 0.5.5 · flydsl/expr/enum.py:L24",
+   "code": "Release = \"release\"",
+   "uses": 8
+  },
+  "flydsl.expr.BFloat16": {
+   "kind": "class",
+   "src": "flydsl 0.5.5 · flydsl/expr/numeric.py:L878",
+   "sig": "class BFloat16(Float, metaclass=NumericMeta, width=16, ir_type=T.bf16)",
+   "uses": 30
+  },
+  "flydsl.expr.Float32": {
+   "kind": "class",
+   "src": "flydsl 0.5.5 · flydsl/expr/numeric.py:L888",
+   "sig": "class Float32(Float, metaclass=NumericMeta, width=32, ir_type=T.f32)",
+   "uses": 129
+  },
+  "flydsl.expr.Float32.ir_type": {},
+  "flydsl.expr.Float8E4M3FN": {
+   "kind": "class",
+   "src": "flydsl 0.5.5 · flydsl/expr/numeric.py:L907",
+   "sig": "class Float8E4M3FN(Float, metaclass=NumericMeta, width=8, ir_type=T.f8E4M3FN)",
+   "uses": 19
+  },
+  "flydsl.expr.Int32": {
+   "kind": "class",
+   "src": "flydsl 0.5.5 · flydsl/expr/numeric.py:L835",
+   "sig": "class Int32(Integer, metaclass=NumericMeta, width=32, signed=True, ir_type=T.i32)",
+   "uses": 257
+  },
+  "flydsl.expr.Int32.ir_type": {},
+  "flydsl.expr.Int64": {
+   "kind": "class",
+   "src": "flydsl 0.5.5 · flydsl/expr/numeric.py:L839",
+   "sig": "class Int64(Integer, metaclass=NumericMeta, width=64, signed=True, ir_type=T.i64)",
+   "uses": 10
+  },
+  "flydsl.expr.PointerType": {
+   "kind": "class",
+   "src": "flydsl 0.5.5 · flydsl/_mlir/_mlir_libs/_mlirDialectsFly.pyi:L292",
+   "sig": "class PointerType(flydsl._mlir._mlir_libs._mlir.ir.Type)\nPointerType(cast_from_type) -> None",
+   "uses": 5
+  },
+  "flydsl.expr.PointerType.get": {
+   "kind": "method",
+   "src": "flydsl 0.5.5 · flydsl/_mlir/_mlir_libs/_mlirDialectsFly.pyi:L304",
+   "sig": "get(elem_ty, address_space=None, alignment=None, *, context=None) -> PointerType",
+   "doc": "Create a PointerType. address_space accepts an int (Fly_AddressSpace case) or a target-specific MLIR Attribute (e.g. `#fly_rocdl.buffer_desc`).",
+   "uses": 5
+  },
+  "flydsl.expr.SharedAllocator": {
+   "kind": "class",
+   "src": "flydsl 0.5.5 · flydsl/expr/gpu.py:L158",
+   "sig": "class SharedAllocator(Arena)\nSharedAllocator(base_alignment=Arena.DEFAULT_BASE_ALIGNMENT, *, static=True)",
+   "doc": "LDS allocator with static / dynamic placement modes.\n\n``static=True`` (default): each ``allocate(T)`` emits a separate\n``fly.make_ptr`` per logical leaf / union. Like `__shared__` in C/C++.\n\n``static=False``: ``allocate(T)`` hands out compile-time offsets into a\nsingle ``fly.get_dyn_shared`` base pointer, and all sub-pointers GEP off\nthe same LDS global. Like `extern __shared__` in C/C++.",
+   "uses": 8
+  },
+  "flydsl.expr.Stream": {
+   "kind": "class",
+   "src": "flydsl 0.5.5 · flydsl/expr/typing.py:L1467",
+   "sig": "class Stream\nStream(value=None)",
+   "doc": "Opaque async queue handle for kernel launch.\n\n``None`` is the default queue; an :class:`int` is a raw pointer. Any other\nvalue is interpreted by the active device runtime\n(:mod:`flydsl.runtime.device_runtime`).",
+   "uses": 9
+  },
+  "flydsl.expr.Uint32": {
+   "kind": "class",
+   "src": "flydsl 0.5.5 · flydsl/expr/numeric.py:L856",
+   "sig": "class Uint32(Integer, metaclass=NumericMeta, width=32, signed=False, ir_type=T.i32)",
+   "uses": 1
+  },
+  "flydsl.expr.UniversalCopy": {
+   "kind": "var",
+   "src": "flydsl 0.5.5 · flydsl/expr/primitive.py:L207",
+   "code": "UniversalCopy = lambda bit_size: CopyOpUniversalCopyType.get(bit_size)",
+   "uses": 2
+  },
+  "flydsl.expr.Vector": {
+   "kind": "class",
+   "src": "flydsl 0.5.5 · flydsl/expr/typing.py:L1651",
+   "sig": "class Vector(ArithValue)\nVector(value, shape=None, dtype=None)",
+   "doc": "Thread-local register vector with value semantics.\n\nWraps a flat ``vector<NxTy>`` ir.Value with shape and dtype metadata.\nArithmetic operators are inherited from ArithValue; scalar operands\nare auto-broadcast via ``_coerce_other``.",
+   "uses": 17
+  },
+  "flydsl.expr.Vector.filled": {
+   "kind": "method",
+   "src": "flydsl 0.5.5 · flydsl/expr/typing.py:L2264",
+   "sig": "filled(shape, fill_value, dtype) -> 'Vector'",
+   "code": "@classmethod\n@dsl_loc_tracing\ndef filled(cls, shape, fill_value, dtype: Type[Numeric]) -> \"Vector\":\n    shape = cls._canonical_shape(shape)\n    n = cls._numel_from_shape(shape)\n    if isinstance(fill_value, (int, float, bool)):\n        fill_value = dtype(fill_value)\n    elif isinstance(fill_value, Numeric):\n        fill_value = fill_value.to(dtype)\n    else:\n        raise ValueError(f\"expected numeric fill_value, got {type(fill_value)}\")\n    vec_ty = cls.make_type(n, dtype)\n    val = vector.broadcast(vec_ty, fill_value.ir_value())\n    return cls(val, shape, dtype)",
+   "uses": 9
+  },
+  "flydsl.expr.Vector.from_elements": {
+   "kind": "method",
+   "src": "flydsl 0.5.5 · flydsl/expr/typing.py:L2214",
+   "sig": "from_elements(elements, dtype=None) -> 'Vector'",
+   "uses": 1
+  },
+  "flydsl.expr.atomic_add": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/llvm.py:L297",
+   "sig": "atomic_add(ptr, value, *, syncscope=None, ordering=AtomicOrdering.Monotonic)",
+   "code": "@dsl_loc_tracing\ndef atomic_add(\n    ptr: Pointer,\n    value,\n    *,\n    syncscope: SyncScope | str | None = None,\n    ordering: AtomicOrdering = AtomicOrdering.Monotonic,\n):\n    return _emit_atomic_rmw(_llvm.AtomicBinOp.add, ptr, value, syncscope, ordering)",
+   "doc": "Atomically add ``value`` and return the previous value.\n\nArgs:\n    ptr: Destination ``fly.ptr`` or MLIR ``!llvm.ptr``.\n    value: Value to add. Raw Python numbers are converted to the pointer's\n        element type when it is available.\n    syncscope: LLVM scope or target-specific synchronization scope. ``None``\n        selects LLVM's system scope; target-specific scopes include\n        ``fx.rocdl.SyncScope.Agent`` and ``fx.rocdl.SyncScope.Workgroup``.\n    ordering: An ``fx.AtomicOrdering`` value. LLVM requires ``Monotonic``\n        or a stronger ordering for ``atomicrmw`` operations.\n\nReturns:\n    The value stored at ``ptr`` before the addition, represented using the\n    same DSL scalar or vector type as ``value``.\n\nRaises:\n    TypeError: If the pointer, value type, or ordering is unsupported.",
+   "uses": 18
+  },
+  "flydsl.expr.block_idx": {
+   "kind": "var",
+   "src": "flydsl 0.5.5 · flydsl/expr/gpu.py:L134",
+   "code": "block_idx = Tuple3D(gpu.block_id)",
+   "uses": 9
+  },
+  "flydsl.expr.block_idx.x": {
+   "kind": "dynamic attr",
+   "src": "flydsl 0.5.5 · flydsl/expr/typing.py:L1513",
+   "sig": "__getattr__(name)",
+   "code": "def __getattr__(self, name):\n    if name in (\"x\", \"y\", \"z\"):\n        from .meta import capture_user_location\n\n        return self.dtype(self.factory(name, loc=capture_user_location()))\n    raise AttributeError(name)",
+   "uses": 9
+  },
+  "flydsl.expr.const_expr": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/primitive.py:L332",
+   "sig": "const_expr(x)",
+   "code": "def const_expr(x):\n    return x",
+   "uses": 14
+  },
+  "flydsl.expr.copy": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/primitive.py:L1146",
+   "sig": "copy(copy_atom, src, dst, *, pred=None, **kwargs)",
+   "code": "@dsl_loc_tracing\ndef copy(copy_atom, src, dst, *, pred=None, **kwargs):\n    return fly.copy(copy_atom.set_value(kwargs) if kwargs else copy_atom, src, dst, pred=pred)",
+   "op": "fly.copy",
+   "via": "flydsl 0.5.5 · flydsl/_mlir/dialects/_fly_ops_gen.py:L847",
+   "uses": 2
+  },
+  "flydsl.expr.fma": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/math.py:L411",
+   "sig": "fma(a, b, c, *, fastmath=None, **kwargs)",
+   "code": "@dsl_loc_tracing\n@dsl_math_wrap_result\ndef fma(a, b, c, *, fastmath=None, **kwargs):\n    return math.fma(as_ir_value(a), as_ir_value(b), as_ir_value(c), fastmath=fastmath, **kwargs)",
+   "op": "math.fma",
+   "via": "flydsl 0.5.5 · flydsl/_mlir/dialects/_math_ops_gen.py:L1822",
+   "doc": "The `fma` operation takes three operands and returns one result, each of\nthese is required to be the same type. Operands must be of floating point type\n(i.e., scalar, tensor or vector).\n\nExample:\n\n```mlir\n// Scalar fused multiply-add: d = a*b + c\n%d = math.fma %a, %b, %c : f64\n\n// With an explicit IEEE-754 rounding mode.\n%e = math.fma %a, %b, %c to_nearest_even : f64\n```\n\nThe semantics of the operation correspond to those of the `llvm.fma`\n[intrinsic](https://llvm.org/docs/LangRef.html#llvm-fma-intrinsic). When\nno rounding mode is set, lowering to LLVM is guaranteed to produce the\n`llvm.fma.*` intrinsic. When a rounding mode is set, the LLVM lowering\ninstead produces `llvm.experimental.constrained.fma`.",
+   "uses": 5
+  },
+  "flydsl.expr.gemm": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/primitive.py:L1151",
+   "sig": "gemm(mma_atom, d, a, b, c, *, traversal_order=None, traversal_layout=None, atom_callback=None, **kwargs)",
+   "doc": "Multiply register tiles, fully unrolling their static M/N/K dimensions.\n\n``a`` and ``b`` accept a Tensor or a nonempty list/tuple of Tensors whose first value is the\nprimary tensor. Auxiliary Tensors are sliced at the same tile coordinate.\nFor scaled MMA, use ``gemm(mma, d, [a, scale_a], [b, scale_b], c)``. Scale\nfragments have shape ``(1, M[, K])`` for A and ``(1, N[, K])`` for B.\n\nWith ``atom_callback``, Python expands the GEMM and calls ``atom_callback(atom, (m, n, k))`` for\neach atom call. It receives the original MMA atom (including updated state) and static integer\ntile coordinates, and must return the MmaAtom for that call.",
+   "uses": 1
+  },
+  "flydsl.expr.get_iter": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/primitive.py:L652",
+   "sig": "get_iter(memref)",
+   "code": "@dsl_loc_tracing\ndef get_iter(memref):\n    return fly.get_iter(memref)",
+   "op": "fly.get_iter",
+   "via": "flydsl 0.5.5 · flydsl/_mlir/dialects/_fly_ops_gen.py:L1653",
+   "uses": 9
+  },
+  "flydsl.expr.gpu": {
+   "kind": "module",
+   "src": "flydsl 0.5.5 · flydsl/expr/gpu.py",
+   "doc": "GPU intrinsics and address space helpers.\n\nProvides thread/block indexing (``thread_idx``, ``block_idx``),\nsynchronization (``barrier``), and shared memory address space\n(``smem_space``/``lds_space``) for kernel authoring.\n\nUsage::\n\n    import flydsl.expr as fx\n\n    tid = fx.thread_idx.x\n    bid = fx.block_idx.x\n    fx.gpu.barrier()",
+   "uses": 34
+  },
+  "flydsl.expr.gpu.barrier": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/gpu.py:L74",
+   "sig": "barrier(*args, **kwargs)",
+   "code": "@dsl_loc_tracing\ndef barrier(*args, **kwargs):\n    return gpu.barrier(*args, **kwargs)",
+   "op": "gpu.barrier",
+   "via": "flydsl 0.5.5 · flydsl/_mlir/dialects/_gpu_ops_gen.py:L461",
+   "doc": "The `barrier` op synchronizes work items within the specified execution\nscope. By default, the scope is `workgroup`, synchronizing all work items\nin a workgroup.\n\n```mlir\n// Synchronize all work items in the workgroup, making all prior\n// memory accesses visible.\ngpu.barrier\n```\n\nwaits until all work items in the workgroup have reached the operation\nand all memory accesses made by these work items prior to the op are\nvisible to all work items in the workgroup. Data hazards between work items\naccessing the same memory can be avoided by synchronizing work items\nin-between these accesses.\n\nThe `scope` attribute controls the execution scope of the barrier:\n\n```mlir\n// Synchronize within a subgroup (warp/wavefront).\ngpu.barrier scope <subgroup>\n// Synchronize within a cluster.\ngpu.barrier scope <cluster>\n```\n\nA `named` barrier allows synchronizing a specific subset of subgroups\nthat have been associated with a named barrier handle. Named barriers\nrequire workgroup scope.\n\n```mlir\n// Initialize a named barrier for 4 participating members.\n%nb = gpu.initialize_named_barrier %c4 : i32 -> !gpu.named_barrier\n// Wait on the named barrier.\ngpu.barrier named(%nb : !gpu.named_barrier)\n``` …",
+   "uses": 31
+  },
+  "flydsl.expr.gpu.ir": {
+   "kind": "module",
+   "src": "flydsl 0.5.5 · flydsl/_mlir/ir.py",
+   "uses": 1
+  },
+  "flydsl.expr.gpu.ir.ArrayAttr": {
+   "kind": "class",
+   "src": "flydsl 0.5.5 · flydsl/_mlir/_mlir_libs/_mlir/ir.pyi:L2025",
+   "sig": "class ArrayAttr(Attribute)\nArrayAttr(cast_from_attr) -> None",
+   "uses": 1
+  },
+  "flydsl.expr.gpu.ir.ArrayAttr.get": {
+   "kind": "method",
+   "src": "flydsl 0.5.5 · flydsl/_mlir/_mlir_libs/_mlir/ir.pyi:L2043",
+   "sig": "get(attributes, context=None) -> ArrayAttr",
+   "doc": "Gets a uniqued Array attribute",
+   "uses": 1
+  },
+  "flydsl.expr.gpu.lds_space": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/gpu.py:L142",
+   "sig": "smem_space(int=False)",
+   "code": "def smem_space(int=False):\n    a = gpu.AddressSpace.Workgroup\n    if int:\n        return _int(a)\n    return ir.Attribute.parse(f\"#gpu.address_space<{a}>\")",
+   "doc": "Return the GPU shared memory (LDS/workgroup) address space.\n\nArgs:\n    int: If True, return the integer value; otherwise return an\n         MLIR ``#gpu.address_space<workgroup>`` attribute.",
+   "uses": 1
+  },
+  "flydsl.expr.inttoptr": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/primitive.py:L1262",
+   "sig": "inttoptr(result_type, src)",
+   "code": "@dsl_loc_tracing\ndef inttoptr(result_type, src):\n    from .typing import as_ir_value, is_generic_address_space\n\n    if is_generic_address_space(result_type.address_space, AddressSpace.Register):\n        raise ValueError(\"inttoptr is not supported for register address space\")\n    return fly.inttoptr(result_type, as_ir_value(src))",
+   "doc": "Interpret an integer address *src* as a pointer of *result_type*.\n\nRequirement: ptr.address_space != Register",
+   "uses": 10
+  },
+  "flydsl.expr.make_copy_atom": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/primitive.py:L1053",
+   "sig": "make_copy_atom(copy_op_type, elem_type)",
+   "op": "fly.make_copy_atom",
+   "via": "flydsl 0.5.5 · flydsl/_mlir/dialects/_fly_ops_gen.py:L2652",
+   "uses": 2
+  },
+  "flydsl.expr.make_layout": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/primitive.py:L471",
+   "sig": "make_layout(shape, stride)",
+   "code": "@dsl_loc_tracing\ndef make_layout(shape, stride):\n    if not _is_int_tuple_value(shape):\n        shape = make_int_tuple(shape)\n    if not _is_int_tuple_value(stride):\n        stride = make_int_tuple(stride)\n    _check_profile(is_profile_congruent, shape, stride)\n    return fly.make_layout(shape, stride=stride)",
+   "doc": "Pair a *shape* with a *stride* to describe how logical coords map to memory.\n\nAccepts Python tuples directly (auto-converted). The mapping is:\n`index = sum(coord_i * stride_i)`.\n\nExamples:\n    make_layout((4, 8), (1, 4))      -> ((4, 8), (1, 4))\n    make_layout((4, 8), (8, 1))      -> ((4, 8), (8, 1))",
+   "uses": 2
+  },
+  "flydsl.expr.make_mma_atom": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/primitive.py:L1047",
+   "sig": "make_mma_atom(mma_op_type)",
+   "code": "@dsl_loc_tracing\ndef make_mma_atom(mma_op_type):\n    mma_atom_ty = MmaAtomType.get(mma_op=mma_op_type)\n    return fly.make_mma_atom(mma_atom_ty)",
+   "op": "fly.make_mma_atom",
+   "via": "flydsl 0.5.5 · flydsl/_mlir/dialects/_fly_ops_gen.py:L2957",
+   "uses": 1
+  },
+  "flydsl.expr.make_rmem_tensor": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/derived.py:L89",
+   "sig": "make_rmem_tensor(shape_or_layout, dtype)",
+   "code": "@dsl_loc_tracing\ndef make_rmem_tensor(shape_or_layout, dtype):\n    if not (isinstance(dtype, type) and issubclass(dtype, Numeric)):\n        raise TypeError(f\"dtype must be a Numeric subclass, but got {dtype!r}\")\n\n    if not isinstance(shape_or_layout, Layout):\n        layout = make_ordered_layout(shape_or_layout, 0)\n    else:\n        layout = shape_or_layout\n\n    tensorTy = fly.MemRefType.get(dtype.ir_type, layout.type, fly.AddressSpace.Register)\n    return memref_alloca(tensorTy, layout=layout)",
+   "doc": "Creates a tensor in register memory with the specified layout/shape and data type.\n\nIf shape_or_layout is a shape, it is converted to a layout with column-major ordering.\n\nExamples:\n    tensor = make_rmem_tensor(8, fx.Float32)\n    tensor = make_rmem_tensor(make_layout(4, 1), fx.Float16)",
+   "uses": 5
+  },
+  "flydsl.expr.make_view": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/primitive.py:L556",
+   "sig": "make_view(iter, layout)",
+   "code": "@dsl_loc_tracing\n@coerce_int_tuple_args(\"iter\", permissive=True)\ndef make_view(iter, layout):\n    return fly.make_view(iter, layout)",
+   "op": "fly.make_view",
+   "via": "flydsl 0.5.5 · flydsl/_mlir/dialects/_fly_ops_gen.py:L3326",
+   "uses": 2
+  },
+  "flydsl.expr.math": {
+   "kind": "module",
+   "src": "flydsl 0.5.5 · flydsl/expr/math.py",
+   "doc": "Math dialect API — thin DSL wrappers over the MLIR ``math`` dialect.\n\nUsage:\n    import flydsl.expr as fx\n\n    y = fx.exp(x)\n    y = fx.sqrt(x, fastmath=\"fast\")\n    y = fx.fma(a, b, c)\n    pred = fx.isnan(x)",
+   "uses": 1
+  },
+  "flydsl.expr.math.as_ir_value": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/typing.py:L197",
+   "sig": "as_ir_value(value, *, keep_static=False)",
+   "doc": "Convert any DslType value into a raw ``ir.Value``\n\nThis is the *canonical* \"DSL -> ir.Value\" converter. Body code that\nneeds to feed an MLIR builder should call this explicitly per argument.\n\nBehavior summary:\n  - ``None``                                    -> ``None``\n  - ``ir.Value``                                -> returned unchanged\n  - ``Numeric`` holding a Python literal, when\n    ``keep_static=True``                        -> its Python payload\n    ``keep_static=False``                       -> promoted via ``as_numeric(value).ir_value()``\n  - ``bool`` / ``int`` / ``float``, when\n    ``keep_static=True``                        -> returned unchanged\n    ``keep_static=False``                       -> promoted via ``as_numeric(value).ir_value()``\n  - ``tuple`` / ``list``                        -> recursed, shape preserved\n  - object with ``__extract_to_ir_values__``    -> single value extracted; multi-value returns a list\n  - object with ``ir_value()``                  -> called as a fallback\n  - anything else                               -> returned unchanged",
+   "uses": 4
+  },
+  "flydsl.expr.memory_fence": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/llvm.py:L729",
+   "sig": "memory_fence(*, syncscope=None, ordering=AtomicOrdering.SeqCst)",
+   "code": "@dsl_loc_tracing\ndef memory_fence(\n    *,\n    syncscope=None,\n    ordering=AtomicOrdering.SeqCst,\n):\n    _llvm.fence(_atomic_ordering(ordering), syncscope=syncscope or None)",
+   "doc": "Emit an LLVM memory fence for ``syncscope`` and ``ordering``.\n\nA fence orders other accesses rather than carrying a value of its own, so\n``ordering`` must be ``Acquire`` or stronger.\n\nArgs:\n    syncscope: LLVM scope or target-specific synchronization scope. ``None``\n        selects LLVM's system scope; target-specific scopes may narrow the\n        participating agents.\n    ordering: An ``fx.AtomicOrdering`` value. LLVM fences require\n        ``Acquire``, ``Release``, ``AcqRel``, or ``SeqCst``.\n\nRaises:\n    TypeError: If ``ordering`` is not a supported atomic-ordering value.",
+   "uses": 12
+  },
+  "flydsl.expr.min": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/arith.py:L258",
+   "sig": "min(*operands, fastmath=None, **kwargs)",
+   "code": "@dsl_loc_tracing\ndef min(*operands, fastmath=None, **kwargs):\n    return _extreme(False, operands, fastmath=fastmath, **kwargs)",
+   "doc": "Return the type-promoted minimum of one or more numeric operands.\n\nFloating-point operands use NaN-propagating ``arith.minimumf``. Signed and\nunsigned integers use ``arith.minsi`` and ``arith.minui`` respectively.",
+   "uses": 8
+  },
+  "flydsl.expr.ptrtoint": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/primitive.py:L1276",
+   "sig": "ptrtoint(ptr)",
+   "code": "@dsl_loc_tracing\n@dsl_wrap_result\ndef ptrtoint(ptr):\n    from .typing import is_generic_address_space\n\n    if is_generic_address_space(ptr.address_space, AddressSpace.Register):\n        raise ValueError(\"ptrtoint is not supported for register address space\")\n    return fly.ptrtoint(ptr)",
+   "doc": "Get the raw integer address underlying *ptr*.\n\nRequirement: ptr.address_space != Register\n\nExamples:\n    addr = ptrtoint(global_ptr)",
+   "uses": 8
+  },
+  "flydsl.expr.range_constexpr": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/primitive.py:L336",
+   "sig": "range_constexpr(*args)",
+   "code": "def range_constexpr(*args):\n    return builtins.range(*args)",
+   "uses": 111
+  },
+  "flydsl.expr.rocdl": {
+   "kind": "module",
+   "src": "flydsl 0.5.5 · flydsl/expr/rocdl/__init__.py",
+   "doc": "ROCDL dialect extension for ROCm/AMD GPU programming.\n\nThis module provides access to ROCm-specific GPU operations including:\n- Thread/block/grid identifiers and dimensions\n- Synchronization primitives (barriers, wait operations)\n- Matrix multiplication acceleration (MFMA, WMMA, SMFMAC)\n- Data movement and shuffle operations\n- Atomic operations\n- Type conversion operations\n- Buffer-backed tensor creation (make_buffer_tensor)\n- Copy atom types (BufferCopy)",
+   "uses": 25
+  },
+  "flydsl.expr.rocdl.BufferCopy": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/rocdl/universal.py:L83",
+   "sig": "BufferCopy(bit_size, cache_modifier=0)",
+   "code": "def BufferCopy(bit_size, cache_modifier=0):\n    return CopyOpCDNA3BufferCopyType.get(bit_size, cache_modifier)",
+   "doc": "Create a CDNA3 buffer copy atom (cache_modifier: 0=cached, 2=nt).\n\nCurrent atom state:\n- `soffset` (`i32`), default zero",
+   "uses": 3
+  },
+  "flydsl.expr.rocdl.SyncScope": {
+   "kind": "class",
+   "src": "flydsl 0.5.5 · flydsl/expr/rocdl/enum.py:L17",
+   "sig": "class SyncScope",
+   "doc": "AMDGPU-specific sync scopes.\n\nEach field is the literal LLVM sync-scope string for the AMDGPU memory\nmodel.",
+   "uses": 6
+  },
+  "flydsl.expr.rocdl.SyncScope.Agent": {
+   "kind": "attr",
+   "src": "flydsl 0.5.5 · flydsl/expr/rocdl/enum.py:L24",
+   "code": "Agent = \"agent\"",
+   "uses": 5
+  },
+  "flydsl.expr.rocdl.SyncScope.Workgroup": {
+   "kind": "attr",
+   "src": "flydsl 0.5.5 · flydsl/expr/rocdl/enum.py:L25",
+   "code": "Workgroup = \"workgroup\"",
+   "uses": 1
+  },
+  "flydsl.expr.rocdl.WMMA": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/rocdl/universal.py:L176",
+   "sig": "WMMA(m, n, k, elem_ty_ab, elem_ty_acc=None, **kwargs)",
+   "doc": "Create an arch-appropriate WMMA atom.\n\nSupported kwargs:\n    elem_ty_b: optional B operand type for mixed-type instructions; defaults\n        to ``elem_ty_ab``. RDNA4 accepts every FP8(E4M3FN)/BF8(E5M2)\n        combination.\n    sign_a  (bool, default False): treat A operand as signed (iu8/iu4 only).\n    sign_b  (bool, default False): treat B operand as signed (iu8/iu4 only).\n    clamp   (bool, default False): saturate integer accumulator (iu8/iu4 only).\n    mod_c   (int,  default 0):     I16 C-operand modifier (gfx1250 only).\nForwarded to the arch-specific WMMA atom (MmaOpGFX11_WMMAType on gfx11,\nMmaOpGFX120X_WMMAType on gfx120x, MmaOpGFX1250_WMMAType on gfx1250).\n``verify()`` still rejects sign_a/sign_b/clamp on floating-point paths\n(fp16/bf16/fp8), where the intrinsic has no such operands. On gfx120,\ninteger forms are IU4 16x16x16 and 16x16x32, and IU8 16x16x16, all with\ni32 accumulator. Future WMMA ops for new architectures should extend\nkwargs here rather than growing the positional signature.",
+   "uses": 1
+  },
+  "flydsl.expr.rocdl.cvt_f32_fp8": {
+   "kind": "MLIR op",
+   "src": "flydsl 0.5.5 · flydsl/_mlir/dialects/_rocdl_ops_gen.py:L2401",
+   "op": "rocdl.cvt.f32.fp8",
+   "sig": "cvt_f32_fp8(res, src_a, byte_sel) -> _ods_ir.OpResult",
+   "doc": "Convert 8-bit fp8 value from the `byteSel`th bit of `srcA` to fp32.\n\nExample:\n```mlir\n// Convert fp8 byte 0 to f32.\n%0 = rocdl.cvt.f32.fp8 %src[0] : f32\n```",
+   "uses": 1
+  },
+  "flydsl.expr.rocdl.cvt_pk_fp8_f32": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/rocdl/__init__.py:L702",
+   "sig": "cvt_pk_fp8_f32(res, src_a, src_b, old, word_sel, **kw)",
+   "code": "@dsl_loc_tracing\ndef cvt_pk_fp8_f32(res, src_a, src_b, old, word_sel, **kw):\n    from ..._mlir.dialects.rocdl import cvt_pk_fp8_f32 as _op\n\n    return _op(\n        res=res,\n        src_a=_to_ir(src_a),\n        src_b=_to_ir(src_b),\n        old=_to_ir(old),\n        word_sel=word_sel,\n        **kw,\n    )",
+   "op": "rocdl.cvt.pk.fp8.f32",
+   "via": "flydsl 0.5.5 · flydsl/_mlir/dialects/_rocdl_ops_gen.py:L2695",
+   "doc": "Convert `srcA` and `srcB` to fp8 and store into the low/high word of\n`old`, preserving the other word.\n\nExample:\n```mlir\n// Pack two f32 values into fp8 in the low word of old.\n%0 = rocdl.cvt.pk.fp8.f32 %a, %b -> %old[false] : i32\n```",
+   "uses": 2
+  },
+  "flydsl.expr.rocdl.exp2": {
+   "kind": "MLIR op",
+   "src": "flydsl 0.5.5 · flydsl/_mlir/dialects/_rocdl_ops_gen.py:L171",
+   "op": "rocdl.exp2",
+   "sig": "exp2(res, arg) -> _ods_ir.OpResult",
+   "doc": "Note: In the general case, prefer the conventional `arith`, `math`, or `llvm` ops over this.\nUse this ROCDL-specific operation only when you fully understand its implication and\nwhen it is strictly necessary. This op is usually chosen when a small loss in precision is\nacceptable in exchange for higher execution speed.\n\nExample:\n```mlir\n%0 = rocdl.exp2 %a f32 -> f32\n```",
+   "uses": 1
+  },
+  "flydsl.expr.rocdl.make_buffer_tensor": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/rocdl/universal.py:L290",
+   "sig": "make_buffer_tensor(tensor, max_size=True, *, num_records_bytes=None) -> Tensor",
+   "doc": "Construct a new buffer-resource-backed tensor from a global-pointer\ntensor, for hardware OOB-checked loads / stores and buffer_copy atoms\n(CDNA buffer copy); layout is unchanged. For the gfx1250 TDM DMA use\n:func:`flydsl.expr.rocdl.cdna5.make_tiled_tdm_atom` instead — TDM needs a raw\nVA, not a buffer resource.\n\n``max_size=True`` (default) leaves RDNA bounds checking disabled and sets\nthe descriptor size to ``0xFFFFFFFF``. Pass ``num_records_bytes`` to enable\nchecking against an explicit byte count. Otherwise, with\n``max_size=False``, the byte count is derived at runtime from\n``cosize(layout) * elem_bytes`` and checking is enabled.",
+   "uses": 1
+  },
+  "flydsl.expr.rocdl.perm_b32": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/rocdl/__init__.py:L786",
+   "sig": "perm_b32(src_hi, src_lo, sel, **kw)",
+   "code": "@dsl_loc_tracing\ndef perm_b32(src_hi, src_lo, sel, **kw):\n    from ..._mlir.dialects import llvm as _llvm\n    from ..typing import T\n\n    return _llvm.call_intrinsic(\n        T.i32,\n        \"llvm.amdgcn.perm\",\n        [_to_ir(src_hi), _to_ir(src_lo), _to_ir(sel)],\n        [],\n        [],\n        **kw,\n    )",
+   "doc": "Wrapper for ``llvm.amdgcn.perm`` returning one i32 lane value.",
+   "uses": 1
+  },
+  "flydsl.expr.rocdl.rcp": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/rocdl/__init__.py:L779",
+   "sig": "rcp(res, arg, **kw)",
+   "code": "@dsl_loc_tracing\ndef rcp(res, arg, **kw):\n    from ..._mlir.dialects.rocdl import rcp as _op\n\n    return _op(res=res, arg=_to_ir(arg), **kw)",
+   "op": "rocdl.rcp",
+   "via": "flydsl 0.5.5 · flydsl/_mlir/dialects/_rocdl_ops_gen.py:L267",
+   "doc": "Note: In the general case, prefer the conventional `arith`, `math`, or `llvm` ops over this.\nUse this ROCDL-specific operation only when you fully understand its implication and\nwhen it is strictly necessary. This op is usually chosen when a small loss in precision is\nacceptable in exchange for higher execution speed.\n\nExample:\n```mlir\n%0 = rocdl.rcp %a f32 -> f32\n```",
+   "uses": 1
+  },
+  "flydsl.expr.rocdl.s_sleep": {
+   "kind": "MLIR op",
+   "src": "flydsl 0.5.5 · flydsl/_mlir/dialects/_rocdl_ops_gen.py:L16556",
+   "op": "rocdl.s.sleep",
+   "sig": "s_sleep(count) -> SSleepOp",
+   "doc": "Sleep for a number of clock cycles.\n\nExample:\n```mlir\n// Sleep for a minimum duration.\nrocdl.s.sleep 0\n```",
+   "uses": 2
+  },
+  "flydsl.expr.rocdl.sched_barrier": {
+   "kind": "def",
+   "src": "flydsl 0.5.5 · flydsl/expr/rocdl/__init__.py:L153",
+   "sig": "sched_barrier(mask, **kw)",
+   "code": "@dsl_loc_tracing\ndef sched_barrier(mask, **kw):\n    return _ods_sched_barrier(_mask_to_attr(mask), **kw)",
+   "uses": 6
+  },
+  "flydsl.expr.struct": {
+   "kind": "class",
+   "src": "flydsl 0.5.5 · flydsl/expr/struct.py:L647",
+   "sig": "class struct(metaclass=CompositeMeta, policy=CompositeKind.Product, display='Struct')",
+   "uses": 8
+  },
+  "flydsl.expr.thread_idx": {
+   "kind": "var",
+   "src": "flydsl 0.5.5 · flydsl/expr/gpu.py:L133",
+   "code": "thread_idx = Tuple3D(gpu.thread_id)",
+   "uses": 9
+  },
+  "flydsl.expr.thread_idx.x": {
+   "see": "flydsl.expr.block_idx.x"
+  },
+  "functools": {
+   "kind": "module",
+   "src": "python3.10 · functools.py",
+   "doc": "functools.py - Tools for working with functions and callable objects",
+   "uses": 9
+  },
+  "functools.cache": {
+   "kind": "def",
+   "src": "python3.10 · functools.py:L651",
+   "sig": "cache(user_function, /)",
+   "code": "def cache(user_function, /):\n    return lru_cache(maxsize=None)(user_function)",
+   "doc": "Simple lightweight unbounded cache.  Sometimes called \"memoize\".",
+   "uses": 8
+  },
+  "glob": {
+   "kind": "module",
+   "src": "python3.10 · glob.py",
+   "doc": "Filename globbing utility.",
+   "uses": 3
+  },
+  "glob.glob": {
+   "kind": "def",
+   "src": "python3.10 · glob.py:L13",
+   "sig": "glob(pathname, *, root_dir=None, dir_fd=None, recursive=False)",
+   "code": "def glob(pathname, *, root_dir=None, dir_fd=None, recursive=False):\n    return list(iglob(pathname, root_dir=root_dir, dir_fd=dir_fd, recursive=recursive))",
+   "doc": "Return a list of paths matching a pathname pattern.\n\nThe pattern may contain simple shell-style wildcards a la\nfnmatch. However, unlike fnmatch, filenames starting with a\ndot are special cases that are not matched by '*' and '?'\npatterns.\n\nIf recursive is true, the pattern '**' will match any files and\nzero or more directories and subdirectories.",
+   "uses": 2
+  },
+  "importlib": {
+   "kind": "module",
+   "src": "python3.10 · importlib/__init__.py",
+   "doc": "A pure Python implementation of import.",
+   "uses": 1
+  },
+  "importlib.metadata": {
+   "kind": "module",
+   "src": "python3.10 · importlib/metadata/__init__.py",
+   "uses": 1
+  },
+  "importlib.metadata.version": {
+   "kind": "def",
+   "src": "python3.10 · importlib/metadata/__init__.py:L989",
+   "sig": "version(distribution_name)",
+   "code": "def version(distribution_name):\n    return distribution(distribution_name).version",
+   "doc": "Get the version string for the named package.\n\n:param distribution_name: The name of the distribution package to query.\n:return: The version string for the package as defined in the package's\n    \"Version\" metadata key.",
+   "uses": 2
+  },
+  "json": {
+   "kind": "module",
+   "src": "python3.10 · json/__init__.py",
+   "doc": "JSON (JavaScript Object Notation) <https://json.org> is a subset of\nJavaScript syntax (ECMA-262 3rd edition) used as a lightweight data\ninterchange format.\n\n:mod:`json` exposes an API familiar to users of the standard library\n:mod:`marshal` and :mod:`pickle` modules.  It is derived from a\nversion of the externally maintained simplejson library.\n\nEncoding basic Python object hierarchies::\n\n    >>> import json\n    >>> json.dumps(['foo', {'bar': ('baz', None, 1.0, 2)}])\n    '[\"foo\", {\"bar\": [\"baz\", null, 1.0, 2]}]'\n    >>> print(json.dumps(\"\\\"foo\\bar\"))\n    \"\\\"foo\\bar\"\n    >>> print(json.dumps('\\u1234'))\n    \"\\u1234\"\n    >>> print(json.dumps('\\\\'))\n    \"\\\\\"\n    >>> print(json.dumps({\"c\": 0, \"b\": 0, \"a\": 0}, sort_keys=True))\n    {\"a\": 0, \"b\": 0, \"c\": 0}\n    >>> from io import StringIO\n    >>> io = StringIO()\n    >>> json.dump(['streaming API'], io)\n    >>> io.getvalue()\n    '[\"streaming API\"]'\n\nCompact encoding::\n\n    >>> import json\n    >>> mydict = {'4': 5, '6': 7}\n    >>> json.dumps([1,2,3,mydict], separators=(',', ':'))\n    '[1,2,3,{\"4\":5,\"6\":7}]'\n\nPretty printing:: …",
+   "uses": 6
+  },
+  "json.dumps": {
+   "kind": "def",
+   "src": "python3.10 · json/__init__.py:L183",
+   "sig": "dumps(obj, *, skipkeys=False, ensure_ascii=True, check_circular=True, allow_nan=True, cls=None, indent=None, separators=None, default=None, sort_keys=False, **kw)",
+   "code": "def dumps(obj, *, skipkeys=False, ensure_ascii=True, check_circular=True,\n        allow_nan=True, cls=None, indent=None, separators=None,\n        default=None, sort_keys=False, **kw):\n    # cached encoder\n    if (not skipkeys and ensure_ascii and\n        check_circular and allow_nan and\n        cls is None and indent is None and separators is None and\n        default is None and not sort_keys and not kw):\n        return _default_encoder.encode(obj)\n    if cls is None:\n        cls = JSONEncoder\n    return cls(\n        skipkeys=skipkeys, ensure_ascii=ensure_ascii,\n        check_circular=check_circular, allow_nan=allow_nan, indent=indent,\n        separators=separators, default=default, sort_keys=sort_keys,\n        **kw).encode(obj)",
+   "doc": "Serialize ``obj`` to a JSON formatted ``str``.\n\nIf ``skipkeys`` is true then ``dict`` keys that are not basic types\n(``str``, ``int``, ``float``, ``bool``, ``None``) will be skipped\ninstead of raising a ``TypeError``.\n\nIf ``ensure_ascii`` is false, then the return value can contain non-ASCII\ncharacters if they appear in strings contained in ``obj``. Otherwise, all\nsuch characters are escaped in JSON strings.\n\nIf ``check_circular`` is false, then the circular reference check\nfor container types will be skipped and a circular reference will\nresult in an ``RecursionError`` (or worse).\n\nIf ``allow_nan`` is false, then it will be a ``ValueError`` to\nserialize out of range ``float`` values (``nan``, ``inf``, ``-inf``) in\nstrict compliance of the JSON specification, instead of using the\nJavaScript equivalents (``NaN``, ``Infinity``, ``-Infinity``).\n\nIf ``indent`` is a non-negative integer, then JSON array elements and\nobject members will be pretty-printed with that indent level. An indent\nlevel of 0 will only insert newlines. ``None`` is the most compact\nrepresentation. …",
+   "uses": 3
+  },
+  "json.loads": {
+   "kind": "def",
+   "src": "python3.10 · json/__init__.py:L299",
+   "sig": "loads(s, *, cls=None, object_hook=None, parse_float=None, parse_int=None, parse_constant=None, object_pairs_hook=None, **kw)",
+   "doc": "Deserialize ``s`` (a ``str``, ``bytes`` or ``bytearray`` instance\ncontaining a JSON document) to a Python object.\n\n``object_hook`` is an optional function that will be called with the\nresult of any object literal decode (a ``dict``). The return value of\n``object_hook`` will be used instead of the ``dict``. This feature\ncan be used to implement custom decoders (e.g. JSON-RPC class hinting).\n\n``object_pairs_hook`` is an optional function that will be called with the\nresult of any object literal decoded with an ordered list of pairs.  The\nreturn value of ``object_pairs_hook`` will be used instead of the ``dict``.\nThis feature can be used to implement custom decoders.  If ``object_hook``\nis also defined, the ``object_pairs_hook`` takes priority.\n\n``parse_float``, if specified, will be called with the string\nof every JSON float to be decoded. By default this is equivalent to\nfloat(num_str). This can be used to use another datatype or parser\nfor JSON floats (e.g. decimal.Decimal). …",
+   "uses": 1
+  },
+  "math": {},
+  "math.ceil": {},
+  "os": {
+   "kind": "module",
+   "src": "python3.10 · os.py",
+   "doc": "OS routines for NT or Posix depending on what system we're on.\n\nThis exports:\n  - all functions from posix or nt, e.g. unlink, stat, etc.\n  - os.path is either posixpath or ntpath\n  - os.name is either 'posix' or 'nt'\n  - os.curdir is a string representing the current directory (always '.')\n  - os.pardir is a string representing the parent directory (always '..')\n  - os.sep is the (or a most common) pathname separator ('/' or '\\\\')\n  - os.extsep is the extension separator (always '.')\n  - os.altsep is the alternate pathname separator (None or '/')\n  - os.pathsep is the component separator used in $PATH etc\n  - os.linesep is the line separator in text files ('\\r' or '\\n' or '\\r\\n')\n  - os.defpath is the default search path for executables\n  - os.devnull is the file path of the null device ('/dev/null', etc.)\n\nPrograms that import and use 'os' stand a better chance of being\nportable between different platforms.  Of course, they must then\nonly use functions that are defined by all platforms (e.g., unlink\nand opendir), and leave all pathname manipulation to os.path\n(e.g., split and join).",
+   "uses": 17
+  },
+  "os.environ": {
+   "kind": "var",
+   "src": "python3.10 · os.py:L768",
+   "code": "environ = _createenviron()",
+   "doc": "unicode environ",
+   "uses": 4
+  },
+  "os.environ.get": {},
+  "os.makedirs": {
+   "kind": "def",
+   "src": "python3.10 · os.py:L200",
+   "sig": "makedirs(name, mode=511, exist_ok=False)",
+   "doc": "makedirs(name [, mode=0o777][, exist_ok=False])\n\nSuper-mkdir; create a leaf directory and all intermediate ones.  Works like\nmkdir, except that any intermediate path segment (not just the rightmost)\nwill be created if it does not exist. If the target directory already\nexists, raise an OSError if exist_ok is False. Otherwise no exception is\nraised.  This is recursive.",
+   "uses": 1
+  },
+  "os.path": {
+   "kind": "module",
+   "src": "python3.10 · ntpath.py",
+   "doc": "Common pathname manipulations, WindowsNT/95 version.\n\nInstead of importing this module directly, import os and refer to this\nmodule as os.path.",
+   "uses": 9
+  },
+  "os.path.abspath": {
+   "kind": "def",
+   "src": "python3.10 · ntpath.py:L495",
+   "sig": "_abspath_fallback(path)",
+   "code": "def _abspath_fallback(path):\n\n    path = os.fspath(path)\n    if not isabs(path):\n        if isinstance(path, bytes):\n            cwd = os.getcwdb()\n        else:\n            cwd = os.getcwd()\n        path = join(cwd, path)\n    return normpath(path)",
+   "doc": "Return the absolute version of a path as a fallback function in case\n`nt._getfullpathname` is not available or raises OSError. See bpo-31047 for\nmore.",
+   "uses": 3
+  },
+  "os.path.basename": {
+   "kind": "def",
+   "src": "python3.10 · ntpath.py:L240",
+   "sig": "basename(p)",
+   "code": "def basename(p):\n    return split(p)[1]",
+   "doc": "Returns the final component of a pathname",
+   "uses": 1
+  },
+  "os.path.dirname": {
+   "kind": "def",
+   "src": "python3.10 · ntpath.py:L247",
+   "sig": "dirname(p)",
+   "code": "def dirname(p):\n    return split(p)[0]",
+   "doc": "Returns the directory component of a pathname",
+   "uses": 3
+  },
+  "os.path.join": {
+   "kind": "def",
+   "src": "python3.10 · ntpath.py:L103",
+   "sig": "join(path, *paths)",
+   "uses": 2
+  },
+  "re": {
+   "kind": "module",
+   "src": "python3.10 · re.py",
+   "doc": "Support for regular expressions (RE).\n\nThis module provides regular expression matching operations similar to\nthose found in Perl.  It supports both 8-bit and Unicode strings; both\nthe pattern and the strings being processed can contain null bytes and\ncharacters outside the US ASCII range.\n\nRegular expressions can contain both special and ordinary characters.\nMost ordinary characters, like \"A\", \"a\", or \"0\", are the simplest\nregular expressions; they simply match themselves.  You can\nconcatenate ordinary characters, so last matches the string 'last'. …",
+   "uses": 3
+  },
+  "re.findall": {
+   "kind": "def",
+   "src": "python3.10 · re.py:L232",
+   "sig": "findall(pattern, string, flags=0)",
+   "code": "def findall(pattern, string, flags=0):\n    return _compile(pattern, flags).findall(string)",
+   "doc": "Return a list of all non-overlapping matches in the string.\n\nIf one or more capturing groups are present in the pattern, return\na list of groups; this will be a list of tuples if the pattern\nhas more than one group.\n\nEmpty matches are included in the result.",
+   "uses": 1
+  },
+  "re.match": {
+   "kind": "def",
+   "src": "python3.10 · re.py:L187",
+   "sig": "match(pattern, string, flags=0)",
+   "code": "def match(pattern, string, flags=0):\n    return _compile(pattern, flags).match(string)",
+   "doc": "Try to apply the pattern at the start of the string, returning\na Match object, or None if no match was found.",
+   "uses": 1
+  },
+  "shutil": {
+   "kind": "module",
+   "src": "python3.10 · shutil.py",
+   "doc": "Utility functions for copying and archiving files and directory trees.\n\nXXX The functions here don't copy the resource fork or other metadata on Mac.",
+   "uses": 4
+  },
+  "shutil.copy": {
+   "kind": "def",
+   "src": "python3.10 · shutil.py:L403",
+   "sig": "copy(src, dst, *, follow_symlinks=True)",
+   "code": "def copy(src, dst, *, follow_symlinks=True):\n    if os.path.isdir(dst):\n        dst = os.path.join(dst, os.path.basename(src))\n    copyfile(src, dst, follow_symlinks=follow_symlinks)\n    copymode(src, dst, follow_symlinks=follow_symlinks)\n    return dst",
+   "doc": "Copy data and mode bits (\"cp src dst\"). Return the file's destination.\n\nThe destination may be a directory.\n\nIf follow_symlinks is false, symlinks won't be followed. This\nresembles GNU's \"cp -P src dst\".\n\nIf source and destination are the same file, a SameFileError will be\nraised.",
+   "uses": 1
+  },
+  "shutil.rmtree": {
+   "kind": "def",
+   "src": "python3.10 · shutil.py:L688",
+   "sig": "rmtree(path, ignore_errors=False, onerror=None)",
+   "doc": "Recursively delete a directory tree.\n\nIf ignore_errors is set, errors are ignored; otherwise, if onerror\nis set, it is called to handle the error with arguments (func,\npath, exc_info) where func is platform and implementation dependent;\npath is the argument to that function that caused it to fail; and\nexc_info is a tuple returned by sys.exc_info().  If ignore_errors\nis false and onerror is None, an exception is raised.",
+   "uses": 2
+  },
+  "statistics": {
+   "kind": "module",
+   "src": "python3.10 · statistics.py",
+   "doc": "Basic statistics module.\n\nThis module provides functions for calculating statistics of data, including\naverages, variance, and standard deviation.\n\nCalculating averages\n--------------------\n\n==================  ==================================================\nFunction            Description\n==================  ==================================================\nmean                Arithmetic mean (average) of data.\nfmean               Fast, floating point arithmetic mean.\ngeometric_mean      Geometric mean of data.\nharmonic_mean       Harmonic mean of data.\nmedian              Median (middle value) of data.\nmedian_low          Low median of data.\nmedian_high         High median of data.\nmedian_grouped      Median, or 50th percentile, of grouped data.\nmode                Mode (most common value) of data.\nmultimode           List of modes (most common values of data).\nquantiles           Divide data into intervals with equal probability.\n==================  ==================================================\n\nCalculate the arithmetic mean (\"the average\") of data:\n\n>>> mean([-1.0, 2.5, 3.25, 5.75])\n2.625\n\n\nCalculate the standard median of discrete data:\n\n>>> median([2, 3, 4, 5])\n3.5 …",
+   "uses": 3
+  },
+  "statistics.mean": {
+   "kind": "def",
+   "src": "python3.10 · statistics.py:L308",
+   "sig": "mean(data)",
+   "code": "def mean(data):\n    if iter(data) is data:\n        data = list(data)\n    n = len(data)\n    if n < 1:\n        raise StatisticsError('mean requires at least one data point')\n    T, total, count = _sum(data)\n    assert count == n\n    return _convert(total / n, T)",
+   "doc": "Return the sample arithmetic mean of data.\n\n>>> mean([1, 2, 3, 4, 4])\n2.8\n\n>>> from fractions import Fraction as F\n>>> mean([F(3, 7), F(1, 21), F(5, 3), F(1, 3)])\nFraction(13, 21)\n\n>>> from decimal import Decimal as D\n>>> mean([D(\"0.5\"), D(\"0.75\"), D(\"0.625\"), D(\"0.375\")])\nDecimal('0.5625')\n\nIf ``data`` is empty, StatisticsError will be raised.",
+   "uses": 1
+  },
+  "statistics.median": {
+   "kind": "def",
+   "src": "python3.10 · statistics.py:L436",
+   "sig": "median(data)",
+   "code": "def median(data):\n    data = sorted(data)\n    n = len(data)\n    if n == 0:\n        raise StatisticsError(\"no median for empty data\")\n    if n % 2 == 1:\n        return data[n // 2]\n    else:\n        i = n // 2\n        return (data[i - 1] + data[i]) / 2",
+   "doc": "Return the median (middle value) of numeric data.\n\nWhen the number of data points is odd, return the middle data point.\nWhen the number of data points is even, the median is interpolated by\ntaking the average of the two middle values:\n\n>>> median([1, 3, 5])\n3\n>>> median([1, 3, 5, 7])\n4.0",
+   "uses": 1
+  },
+  "subprocess": {
+   "kind": "module",
+   "src": "python3.10 · subprocess.py",
+   "doc": "Subprocesses with accessible I/O streams\n\nThis module allows you to spawn processes, connect to their\ninput/output/error pipes, and obtain their return codes.\n\nFor a complete description of this module see the Python documentation.\n\nMain API\n========\nrun(...): Runs a command, waits for it to complete, then returns a\n          CompletedProcess instance.\nPopen(...): A class for flexibly executing a command in a new process\n\nConstants\n---------\nDEVNULL: Special value that indicates that os.devnull should be used\nPIPE:    Special value that indicates a pipe should be created\nSTDOUT:  Special value that indicates that stderr should go to stdout\n\n\nOlder API\n=========\ncall(...): Runs a command, waits for it to complete, then returns\n    the return code.\ncheck_call(...): Same as call() but raises CalledProcessError()\n    if return code is not 0\ncheck_output(...): Same as check_call() but returns the contents of\n    stdout instead of a return code\ngetoutput(...): Runs a command in the shell, waits for it to complete,\n    then returns the output\ngetstatusoutput(...): Runs a command in the shell, waits for it to complete,\n    then returns a (exitcode, output) tuple",
+   "uses": 2
+  },
+  "subprocess.run": {
+   "kind": "def",
+   "src": "python3.10 · subprocess.py:L461",
+   "sig": "run(*popenargs, input=None, capture_output=False, timeout=None, check=False, **kwargs)",
+   "doc": "Run command with arguments and return a CompletedProcess instance.\n\nThe returned instance will have attributes args, returncode, stdout and\nstderr. By default, stdout and stderr are not captured, and those attributes\nwill be None. Pass stdout=PIPE and/or stderr=PIPE in order to capture them,\nor pass capture_output=True to capture both.\n\nIf check is True and the exit code was non-zero, it raises a\nCalledProcessError. The CalledProcessError object will have the return code\nin the returncode attribute, and output & stderr attributes if those streams\nwere captured.\n\nIf timeout is given, and the process takes too long, a TimeoutExpired\nexception will be raised.\n\nThere is an optional argument \"input\", allowing you to\npass bytes or a string to the subprocess's stdin.  If you use this argument\nyou may not also use the Popen constructor's \"stdin\" argument, as\nit will be used internally. …",
+   "uses": 1
+  },
+  "sys": {},
+  "sys.argv": {},
+  "sys.executable": {},
+  "sys.path": {},
+  "sys.path.insert": {},
+  "time": {},
+  "time.perf_counter": {},
+  "time.time": {},
+  "torch": {
+   "kind": "module",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/__init__.py",
+   "doc": "The torch package contains data structures for multi-dimensional\ntensors and defines mathematical operations over these tensors.\nAdditionally, it provides many utilities for efficient serialization of\nTensors and arbitrary types, and other useful utilities.\n\nIt has a CUDA counterpart, that enables you to run your tensor computations\non an NVIDIA GPU with compute capability >= 3.0.",
+   "uses": 186
+  },
+  "torch.Generator": {
+   "kind": "class",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/__init__.pyi:L1686",
+   "sig": "class Generator\nGenerator(device=None) -> None",
+   "uses": 4
+  },
+  "torch.__version__": {
+   "kind": "var",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/torch_version.py:L66",
+   "code": "__version__ = TorchVersion(internal_version)",
+   "doc": "(TorchVersion) A string with magic powers to compare to both Version and iterables!\nPrior to 1.10.0 torch.__version__ was stored as a str and so many did\ncomparisons against torch.__version__ as if it were a str. In order to not\nbreak them we have TorchVersion which masquerades as a str while also\nhaving the ability to compare against both packaging.version.Version as\nwell as tuples of values, eg. (1, 2, 1)\nExamples:\n    Comparing a TorchVersion object to a Version object\n        TorchVersion('1.10.0a') > Version('1.10.0a')\n    Comparing a TorchVersion object to a Tuple object\n        TorchVersion('1.10.0a') > (1, 2)    # 1.2\n        TorchVersion('1.10.0a') > (1, 2, 1) # 1.2.1\n    Comparing a TorchVersion object against a string\n        TorchVersion('1.10.0a') > '1.2'\n        TorchVersion('1.10.0a') > '1.2.1'",
+   "uses": 1
+  },
+  "torch.arange": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L6518",
+   "sig": "arange(start, end, step=1, *, out=None, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "arange(start=0, end, step=1, *, out=None, dtype=None, layout=torch.strided, device=None, requires_grad=False) -> Tensor\n\nReturns a 1-D tensor of size :math:`\\left\\lceil \\frac{\\text{end} - \\text{start}}{\\text{step}} \\right\\rceil`\nwith values from the interval ``[start, end)`` taken with common difference\n:attr:`step` beginning from `start`.\n\nNote: When using floating-point dtypes (especially reduced precision types like ``bfloat16``),\nthe results may be affected by floating-point rounding behavior. Some values in the sequence\nmight not be exactly representable in certain floating-point formats, which can lead to\nrepeated values or unexpected rounding. For precise sequences, it is recommended to use\ninteger dtypes instead of floating-point dtypes.\n\nNote that non-integer :attr:`step` is subject to floating point rounding errors when\ncomparing against :attr:`end`; to avoid inconsistency, we advise subtracting a small epsilon from :attr:`end`\nin such cases.\n\n.. math::\n    \\text{out}_{{i+1}} = \\text{out}_{i} + \\text{step} …",
+   "uses": 3
+  },
+  "torch.bfloat16": {
+   "kind": "var",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/__init__.pyi:L225",
+   "code": "bfloat16: dtype = ...",
+   "uses": 19
+  },
+  "torch.bucketize": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L8818",
+   "sig": "bucketize(self, boundaries, *, out_int32=False, right=False) -> Tensor",
+   "doc": "bucketize(input, boundaries, *, out_int32=False, right=False, out=None) -> Tensor\n\nReturns the indices of the buckets to which each value in the :attr:`input` belongs, where the\nboundaries of the buckets are set by :attr:`boundaries`. Return a new tensor with the same size\nas :attr:`input`. If :attr:`right` is False (default), then the left boundary is open. Note that\nthis behavior is opposite the behavior of\n`numpy.digitize <https://numpy.org/doc/stable/reference/generated/numpy.digitize.html>`_.\nMore formally, the returned index satisfies the following rules:\n\n.. list-table::\n   :widths: 15 85\n   :header-rows: 1\n\n   * - :attr:`right`\n     - *returned index satisfies*\n   * - False\n     - ``boundaries[i-1] < input[m][n]...[l][x] <= boundaries[i]``\n   * - True\n     - ``boundaries[i-1] <= input[m][n]...[l][x] < boundaries[i]``\n\nArgs:\n    input (Tensor or Scalar): N-D tensor or a Scalar containing the search value(s).\n    boundaries (Tensor): 1-D tensor, must contain a strictly increasing sequence, or the return value is undefined. …",
+   "uses": 2
+  },
+  "torch.cuda": {
+   "kind": "module",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/cuda/__init__.py",
+   "doc": "This package adds support for CUDA tensor types.\n\nIt implements the same function as CPU tensors, but they utilize\nGPUs for computation.\n\nIt is lazily initialized, so you can always import it, and use\n:func:`is_available()` to determine if your system supports CUDA.\n\n:ref:`cuda-semantics` has more details about working with CUDA.",
+   "uses": 18
+  },
+  "torch.cuda.CUDAGraph": {
+   "kind": "class",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/cuda/graphs.py:L68",
+   "sig": "class CUDAGraph(torch._C._CUDAGraph)",
+   "doc": "Wrapper around a CUDA graph.\n\nArguments:\n    keep_graph (bool, optional): If ``keep_graph=False``, the\n        cudaGraphExec_t will be instantiated on GPU at the end of\n        ``capture_end`` and the underlying cudaGraph_t will be\n        destroyed. Users who want to query or otherwise modify the\n        underlying cudaGraph_t before instantiation can set\n        ``keep_graph=True`` and access it via ``raw_cuda_graph`` after\n        ``capture_end``. Note that the cudaGraphExec_t will not be\n        instantiated at the end of ``capture_end`` in this\n        case. Instead, it will be instantiated via an explicit called\n        to ``instantiate`` or automatically on the first call to\n        ``replay`` if ``instantiate`` was not already called. Calling\n        ``instantiate`` manually before ``replay`` is recommended to\n        prevent increased latency on the first call to ``replay``. It\n        is allowed to modify the raw cudaGraph_t after first calling\n        ``instantiate``, but the user must call ``instantiate`` again\n        manually to make sure the instantiated graph has these\n        changes. Pytorch has no means of tracking these changes. …",
+   "uses": 1
+  },
+  "torch.cuda.Event": {
+   "kind": "class",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/cuda/streams.py:L143",
+   "sig": "class Event(torch._C._CudaEventBase)",
+   "doc": "Wrapper around a CUDA event.\n\nCUDA events are synchronization markers that can be used to monitor the\ndevice's progress, to accurately measure timing, and to synchronize CUDA\nstreams.\n\nThe underlying CUDA events are lazily initialized when the event is first\nrecorded or exported to another process. After creation, only streams on the\nsame device may record the event. However, streams on any device can wait on\nthe event. …",
+   "uses": 2
+  },
+  "torch.cuda.Stream": {
+   "kind": "class",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/cuda/streams.py:L14",
+   "sig": "class Stream(torch._C._CudaStreamBase)",
+   "doc": "Wrapper around a CUDA stream.\n\nA CUDA stream is a linear sequence of execution that belongs to a specific\ndevice, independent from other streams. It supports with statement as a\ncontext manager to ensure the operators within the with block are running\non the corresponding stream.  See :ref:`cuda-semantics` for details.\n\nArgs:\n    device(torch.device or int, optional): a device on which to allocate\n        the stream. If :attr:`device` is ``None`` (default) or a negative\n        integer, this will use the current device.\n    priority(int, optional): priority of the stream, which can be positive, 0, or negative.\n        A lower number indicates a higher priority. By default, the priority is set to 0.\n        If the value falls outside of the allowed priority range, it will automatically be\n        mapped to the nearest valid priority (lowest for large positive numbers or\n        highest for large negative numbers).",
+   "uses": 1
+  },
+  "torch.cuda.current_stream": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/cuda/__init__.py:L1099",
+   "sig": "current_stream(device=None) -> Stream",
+   "code": "def current_stream(device: \"Device\" = None) -> Stream:\n    _lazy_init()\n    streamdata = torch._C._cuda_getCurrentStream(\n        _get_device_index(device, optional=True)\n    )\n    return Stream(\n        stream_id=streamdata[0], device_index=streamdata[1], device_type=streamdata[2]\n    )",
+   "doc": "Return the currently selected :class:`Stream` for a given device.\n\nArgs:\n    device (torch.device or int, optional): selected device. Returns\n        the currently selected :class:`Stream` for the current device, given\n        by :func:`~torch.cuda.current_device`, if :attr:`device` is ``None``\n        (default).",
+   "uses": 3
+  },
+  "torch.cuda.empty_cache": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/cuda/memory.py:L212",
+   "sig": "empty_cache() -> None",
+   "code": "def empty_cache() -> None:\n    if is_initialized():\n        torch._C._cuda_emptyCache()",
+   "doc": "Release all unoccupied cached memory currently held by the caching\nallocator so that those can be used in other GPU application and visible in\n`nvidia-smi`.\n\n.. note::\n    :func:`~torch.cuda.empty_cache` doesn't increase the amount of GPU\n    memory available for PyTorch. However, it may help reduce fragmentation\n    of GPU memory in certain cases. See :ref:`cuda-memory-management` for\n    more details about GPU memory management.",
+   "uses": 1
+  },
+  "torch.cuda.get_device_name": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/cuda/__init__.py:L570",
+   "sig": "get_device_name(device=None) -> str",
+   "code": "def get_device_name(device: \"Device\" = None) -> str:\n    return get_device_properties(device).name",
+   "doc": "Get the name of a device.\n\nArgs:\n    device (torch.device or int or str, optional): device for which to return the\n        name. This function is a no-op if this argument is a negative\n        integer. It uses the current device, given by :func:`~torch.cuda.current_device`,\n        if :attr:`device` is ``None`` (default).\n\nReturns:\n    str: the name of the device",
+   "uses": 1
+  },
+  "torch.cuda.graph": {
+   "kind": "class",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/cuda/graphs.py:L184",
+   "sig": "class graph\ngraph(cuda_graph, pool=None, stream=None, capture_error_mode='global')",
+   "doc": "Context-manager that captures CUDA work into a :class:`torch.cuda.CUDAGraph` object for later replay.\n\nSee :ref:`CUDA Graphs <cuda-graph-semantics>` for a general introduction,\ndetailed use, and constraints.\n\nArguments:\n    cuda_graph (torch.cuda.CUDAGraph): Graph object used for capture.\n    pool (optional): Opaque token (returned by a call to :func:`~torch.cuda.graph_pool_handle()` or\n        :meth:`other_Graph_instance.pool()<torch.cuda.CUDAGraph.pool>`) hinting this graph's capture\n        may share memory from the specified pool. See :ref:`Graph memory management<graph-memory-management>`.\n    stream (torch.cuda.Stream, optional): If supplied, will be set as the current stream in the context.\n        If not supplied, ``graph`` sets its own internal side stream as the current stream in the context.\n    capture_error_mode (str, optional): specifies the cudaStreamCaptureMode for the graph capture stream.\n        Can be \"global\", \"thread_local\" or \"relaxed\". During cuda graph capture, some actions, such as cudaMalloc,\n        may be unsafe. \"global\" will error on actions in other threads, \"thread_local\" will only error for\n        actions in the current thread, and \"relaxed\" will …",
+   "uses": 1
+  },
+  "torch.cuda.stream": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/cuda/__init__.py:L690",
+   "sig": "stream(stream) -> StreamContext",
+   "code": "def stream(stream: Optional[\"torch.cuda.Stream\"]) -> StreamContext:\n    return StreamContext(stream)",
+   "doc": "Wrap around the Context-manager StreamContext that selects a given stream.\n\nArguments:\n    stream (Stream): selected stream. This manager is a no-op if it's\n        ``None``.\n.. note::\n    In eager mode stream is of type Stream class while in JIT it is\n    an object of the custom class ``torch.classes.cuda.Stream``.",
+   "uses": 1
+  },
+  "torch.cuda.synchronize": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/cuda/__init__.py:L1073",
+   "sig": "synchronize(device=None) -> None",
+   "code": "def synchronize(device: \"Device\" = None) -> None:\n    _lazy_init()\n    with torch.cuda.device(device):\n        return torch._C._cuda_synchronize()",
+   "doc": "Wait for all kernels in all streams on a CUDA device to complete.\n\nArgs:\n    device (torch.device or int, optional): device for which to synchronize.\n        It uses the current device, given by :func:`~torch.cuda.current_device`,\n        if :attr:`device` is ``None`` (default).",
+   "uses": 7
+  },
+  "torch.empty": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L11919",
+   "sig": "empty(*size, names, memory_format=None, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "empty(*size, *, out=None, dtype=None, layout=torch.strided, device=None, requires_grad=False, pin_memory=False, memory_format=torch.contiguous_format) -> Tensor\n\nReturns a tensor filled with uninitialized data. The shape of the tensor is\ndefined by the variable argument :attr:`size`.\n\n.. note::\n    If :func:`torch.use_deterministic_algorithms()` and\n    :attr:`torch.utils.deterministic.fill_uninitialized_memory` are both set to\n    ``True``, the output tensor is initialized to prevent any possible\n    nondeterministic behavior from using the data as an input to an operation.\n    Floating point and complex tensors are filled with NaN, and integer tensors\n    are filled with the maximum value.\n\nArgs:\n    size (int...): a sequence of integers defining the shape of the output tensor.\n        Can be a variable number of arguments or a collection like a list or tuple. …",
+   "uses": 24
+  },
+  "torch.empty_like": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L11971",
+   "sig": "empty_like(input, *, memory_format=None, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "empty_like(input, *, dtype=None, layout=None, device=None, requires_grad=False, memory_format=torch.preserve_format) -> Tensor\n\nReturns an uninitialized tensor with the same size as :attr:`input`.\n``torch.empty_like(input)`` is equivalent to\n``torch.empty(input.size(), dtype=input.dtype, layout=input.layout, device=input.device)``.\n\n.. note::\n    If :func:`torch.use_deterministic_algorithms()` and\n    :attr:`torch.utils.deterministic.fill_uninitialized_memory` are both set to\n    ``True``, the output tensor is initialized to prevent any possible\n    nondeterministic behavior from using the data as an input to an operation.\n    Floating point and complex tensors are filled with NaN, and integer tensors\n    are filled with the maximum value.\n\n    When ``torch.preserve_format`` is used:\n    If the input tensor is dense (i.e., non-overlapping strided),\n    its memory format (including strides) is retained.\n    Otherwise (e.g., a non-dense view like a stepped slice),\n    the output is converted to the dense format.\n\nArgs:\n    input (Tensor): the size of :attr:`input` will determine size of the output tensor. …",
+   "uses": 1
+  },
+  "torch.equal": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L12224",
+   "sig": "equal(input, other) -> _bool",
+   "doc": "equal(input, other) -> bool\n\n``True`` if two tensors have the same size and elements, ``False`` otherwise.\n\n.. note::\n\n    Tensors containing NaNs are never equal to each other. Additionally, this function does not\n    differentiate between the data types of the tensors during comparison. For more thorough tensor checks,\n    use :meth:`torch.testing.assert_close`.\n\nExample::\n\n    >>> torch.equal(torch.tensor([1, 2]), torch.tensor([1, 2]))\n    True\n    >>> torch.equal(torch.tensor([3, torch.nan]), torch.tensor([3, torch.nan]))\n    False\n    >>> torch.equal(torch.tensor([1, 2, 3], dtype=torch.int32), torch.tensor([1, 2, 3], dtype=torch.float32))\n    True",
+   "uses": 2
+  },
+  "torch.exp2": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L12291",
+   "sig": "exp2(input, *, out=None) -> Tensor",
+   "doc": "exp2(input, *, out=None) -> Tensor\n\nAlias for :func:`torch.special.exp2`.",
+   "uses": 3
+  },
+  "torch.float32": {
+   "kind": "var",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/__init__.pyi:L220",
+   "code": "float32: dtype = ...",
+   "uses": 8
+  },
+  "torch.float64": {
+   "kind": "var",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/__init__.pyi:L222",
+   "code": "float64: dtype = ...",
+   "uses": 1
+  },
+  "torch.float8_e4m3fn": {
+   "kind": "var",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/__init__.pyi:L226",
+   "code": "float8_e4m3fn: dtype = ...",
+   "uses": 7
+  },
+  "torch.floor": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L13026",
+   "sig": "floor(input, *, out=None) -> Tensor",
+   "doc": "floor(input, *, out=None) -> Tensor\n\nReturns a new tensor with the floor of the elements of :attr:`input`,\nthe largest integer less than or equal to each element.\n\nFor integer inputs, follows the array-api convention of returning a\ncopy of the input tensor.\n\n.. math::\n    \\text{out}_{i} = \\left\\lfloor \\text{input}_{i} \\right\\rfloor\n\nArgs:\n    input (Tensor): the input tensor.\n\nKeyword args:\n    out (Tensor, optional): the output tensor.\n\nExample::\n\n    >>> a = torch.randn(4)\n    >>> a\n    tensor([-0.8166,  1.5308, -0.2530, -0.2091])\n    >>> torch.floor(a)\n    tensor([-1.,  1., -1., -1.])",
+   "uses": 2
+  },
+  "torch.full_like": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L13667",
+   "sig": "full_like(input, fill_value, *, memory_format=None, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "full_like(input, fill_value, \\*, dtype=None, layout=torch.strided, device=None, requires_grad=False, memory_format=torch.preserve_format) -> Tensor\n\nReturns a tensor with the same size as :attr:`input` filled with :attr:`fill_value`.\n``torch.full_like(input, fill_value)`` is equivalent to\n``torch.full(input.size(), fill_value, dtype=input.dtype, layout=input.layout, device=input.device)``.\n\nArgs:\n    input (Tensor): the size of :attr:`input` will determine size of the output tensor.\n    fill_value: the number to fill the output tensor with. …",
+   "uses": 1
+  },
+  "torch.int16": {
+   "kind": "var",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/__init__.pyi:L238",
+   "code": "int16: dtype = ...",
+   "uses": 1
+  },
+  "torch.int32": {
+   "kind": "var",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/__init__.pyi:L240",
+   "code": "int32: dtype = ...",
+   "uses": 25
+  },
+  "torch.int64": {
+   "kind": "var",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/__init__.pyi:L242",
+   "code": "int64: dtype = ...",
+   "uses": 1
+  },
+  "torch.isfinite": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L17039",
+   "sig": "isfinite(input) -> Tensor",
+   "doc": "isfinite(input) -> Tensor\n\nReturns a new tensor with boolean elements representing if each element is `finite` or not.\n\nReal values are finite when they are not NaN, negative infinity, or infinity.\nComplex values are finite when both their real and imaginary parts are finite.\n\nArgs:\n    input (Tensor): the input tensor.\n\nReturns:\n    A boolean tensor that is True where :attr:`input` is finite and False elsewhere\n\nExample::\n\n    >>> torch.isfinite(torch.tensor([1, float('inf'), 2, float('-inf'), float('nan')]))\n    tensor([True,  False,  True,  False,  False])",
+   "uses": 1
+  },
+  "torch.ldexp": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L17664",
+   "sig": "ldexp(input, other, *, out=None) -> Tensor",
+   "doc": "ldexp(input, other, *, out=None) -> Tensor\n\nMultiplies :attr:`input` by 2 ** :attr:`other`.\n\n.. math::\n    \\text{{out}}_i = \\text{{input}}_i * 2^\\text{{other}}_i\n\n\nTypically this function is used to construct floating point numbers by multiplying\nmantissas in :attr:`input` with integral powers of two created from the exponents\nin :attr:`other`.\n\nArgs:\n    input (Tensor): the input tensor.\n    other (Tensor): a tensor of exponents, typically integers.\n\nKeyword args:\n    out (Tensor, optional): the output tensor.\n\nExample::\n\n    >>> torch.ldexp(torch.tensor([1.]), torch.tensor([1]))\n    tensor([2.])\n    >>> torch.ldexp(torch.tensor([1.0]), torch.tensor([1, 2, 3, 4]))\n    tensor([ 2.,  4.,  8., 16.])",
+   "uses": 1
+  },
+  "torch.log2": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L18317",
+   "sig": "log2(input, *, out=None) -> Tensor",
+   "doc": "log2(input: Tensor, *, out: Optional[Tensor]) -> Tensor\n\nReturns a new tensor with the logarithm to the base 2 of the elements\nof :attr:`input`.\n\n.. math::\n    y_{i} = \\log_{2} (x_{i})\n\n\nArgs:\n    input (Tensor): the input tensor.\n\nKeyword args:\n    out (Tensor, optional): the output tensor.\n\nExample::\n\n    >>> a = torch.rand(5)\n    >>> a\n    tensor([ 0.8419,  0.8003,  0.9971,  0.5287,  0.0490])\n\n\n    >>> torch.log2(a)\n    tensor([-0.2483, -0.3213, -0.0042, -0.9196, -4.3504])",
+   "uses": 2
+  },
+  "torch.nn": {
+   "kind": "module",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/nn/__init__.py",
+   "uses": 5
+  },
+  "torch.nn.functional": {
+   "kind": "module",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/nn/functional.py",
+   "doc": "Functional interface.",
+   "uses": 5
+  },
+  "torch.nn.functional.silu": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/nn/functional.py:L2349",
+   "sig": "silu(input, inplace=False) -> Tensor",
+   "code": "def silu(input: Tensor, inplace: bool = False) -> Tensor:\n    if has_torch_function_unary(input):\n        return handle_torch_function(silu, (input,), input, inplace=inplace)\n    if inplace:\n        return torch._C._nn.silu_(input)\n    return torch._C._nn.silu(input)",
+   "doc": "Apply the Sigmoid Linear Unit (SiLU) function, element-wise.\n\nThe SiLU function is also known as the swish function.\n\n.. math::\n    \\text{silu}(x) = x * \\sigma(x), \\text{where } \\sigma(x) \\text{ is the logistic sigmoid.}\n\n.. note::\n    See `Gaussian Error Linear Units (GELUs) <https://arxiv.org/abs/1606.08415>`_\n    where the SiLU (Sigmoid Linear Unit) was originally coined, and see\n    `Sigmoid-Weighted Linear Units for Neural Network Function Approximation\n    in Reinforcement Learning <https://arxiv.org/abs/1702.03118>`_ and `Swish:\n    a Self-Gated Activation Function <https://arxiv.org/abs/1710.05941v1>`_\n    where the SiLU was experimented with later.\n\nSee :class:`~torch.nn.SiLU` for more details.",
+   "uses": 5
+  },
+  "torch.no_grad": {
+   "kind": "class",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/autograd/grad_mode.py:L21",
+   "sig": "class no_grad(_NoParamDecoratorContextManager)\nno_grad() -> None",
+   "doc": "Context-manager that disables gradient calculation.\n\nDisabling gradient calculation is useful for inference, when you are sure\nthat you will not call :meth:`Tensor.backward()`. It will reduce memory\nconsumption for computations that would otherwise have `requires_grad=True`.\n\nIn this mode, the result of every computation will have\n`requires_grad=False`, even when the inputs have `requires_grad=True`.\nThere is an exception! All factory functions, or functions that create\na new Tensor and take a requires_grad kwarg, will NOT be affected by\nthis mode.\n\nThis context manager is thread local; it will not affect computation\nin other threads.\n\nAlso functions as a decorator.\n\n.. note::\n    No-grad is one of several mechanisms that can enable or\n    disable gradients locally see :ref:`locally-disable-grad-doc` for\n    more information on how they compare.\n\n.. note::\n    This API does not apply to :ref:`forward-mode AD <forward-mode-ad>`.\n    If you want to disable forward AD for a computation, you can unpack\n    your dual tensors. …",
+   "uses": 1
+  },
+  "torch.ones_like": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L23060",
+   "sig": "ones_like(input, *, memory_format=None, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "ones_like(input, *, dtype=None, layout=None, device=None, requires_grad=False, memory_format=torch.preserve_format) -> Tensor\n\nReturns a tensor filled with the scalar value `1`, with the same size as\n:attr:`input`. ``torch.ones_like(input)`` is equivalent to\n``torch.ones(input.size(), dtype=input.dtype, layout=input.layout, device=input.device)``.\n\n.. warning::\n    As of 0.4, this function does not support an :attr:`out` keyword. As an alternative,\n    the old ``torch.ones_like(input, out=output)`` is equivalent to\n    ``torch.ones(input.size(), out=output)``.\n\nArgs:\n    input (Tensor): the size of :attr:`input` will determine size of the output tensor. …",
+   "uses": 2
+  },
+  "torch.rand": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L24828",
+   "sig": "rand(*size, names, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "rand(*size, *, generator=None, out=None, dtype=None, layout=torch.strided, device=None, requires_grad=False, pin_memory=False) -> Tensor\n\nReturns a tensor filled with random numbers from a uniform distribution\non the interval :math:`[0, 1)`\n\nThe shape of the tensor is defined by the variable argument :attr:`size`.\n\nArgs:\n    size (int...): a sequence of integers defining the shape of the output tensor.\n        Can be a variable number of arguments or a collection like a list or tuple. …",
+   "uses": 3
+  },
+  "torch.randint": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L25206",
+   "sig": "randint(low, high, size, *, out=None, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "randint(low=0, high, size, \\*, generator=None, out=None, dtype=None, layout=torch.strided, device=None, requires_grad=False) -> Tensor\n\nReturns a tensor filled with random integers generated uniformly\nbetween :attr:`low` (inclusive) and :attr:`high` (exclusive).\n\nThe shape of the tensor is defined by the variable argument :attr:`size`.\n\n.. note::\n    With the global dtype default (``torch.float32``), this function returns\n    a tensor with dtype ``torch.int64``.\n\nArgs:\n    low (int, optional): Lowest integer to be drawn from the distribution. Default: 0.\n    high (int): One above the highest integer to be drawn from the distribution.\n    size (tuple): a tuple defining the shape of the output tensor. …",
+   "uses": 4
+  },
+  "torch.randn": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L25874",
+   "sig": "randn(*size, names, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "randn(*size, *, generator=None, out=None, dtype=None, layout=torch.strided, device=None, requires_grad=False, pin_memory=False) -> Tensor\n\n\nReturns a tensor filled with random numbers from a normal distribution\nwith mean `0` and variance `1` (also called the standard normal\ndistribution).\n\n.. math::\n    \\text{out}_{i} \\sim \\mathcal{N}(0, 1)\n\nFor complex dtypes, the tensor is i.i.d. sampled from a `complex normal distribution`_ with zero mean and\nunit variance as\n\n.. math::\n    \\text{out}_{i} \\sim \\mathcal{CN}(0, 1)\n\nThis is equivalent to separately sampling the real :math:`(\\operatorname{Re})` and imaginary\n:math:`(\\operatorname{Im})` part of :math:`\\text{out}_i` as\n\n.. math::\n    \\operatorname{Re}(\\text{out}_{i}) \\sim \\mathcal{N}(0, \\frac{1}{2}),\\quad\n    \\operatorname{Im}(\\text{out}_{i}) \\sim \\mathcal{N}(0, \\frac{1}{2})\n\nThe shape of the tensor is defined by the variable argument :attr:`size`.\n\n\nArgs:\n    size (int...): a sequence of integers defining the shape of the output tensor.\n        Can be a variable number of arguments or a collection like a list or tuple. …",
+   "uses": 9
+  },
+  "torch.roll": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L26829",
+   "sig": "roll(input, shifts, dims=()) -> Tensor",
+   "doc": "roll(input, shifts, dims=None) -> Tensor\n\nRoll the tensor :attr:`input` along the given dimension(s). Elements that are\nshifted beyond the last position are re-introduced at the first position. If\n:attr:`dims` is `None`, the tensor will be flattened before rolling and then\nrestored to the original shape.\n\nArgs:\n    input (Tensor): the input tensor.\n    shifts (int or tuple of ints): The number of places by which the elements\n        of the tensor are shifted. If shifts is a tuple, dims must be a tuple of\n        the same size, and each dimension will be rolled by the corresponding\n        value\n    dims (int or tuple of ints): Axis along which to roll\n\nExample:: …",
+   "uses": 1
+  },
+  "torch.softmax": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L27883",
+   "sig": "softmax(input, dim, *, dtype=None) -> Tensor",
+   "doc": "softmax(input, dim, *, dtype=None) -> Tensor\n\nAlias for :func:`torch.nn.functional.softmax`.",
+   "uses": 3
+  },
+  "torch.stack": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L29105",
+   "sig": "stack(tensors, dim=0, *, out=None) -> Tensor",
+   "doc": "stack(tensors, dim=0, *, out=None) -> Tensor\n\nConcatenates a sequence of tensors along a new dimension.\n\nAll tensors need to be of the same size.\n\n.. seealso::\n\n    :func:`torch.cat` concatenates the given sequence along an existing dimension.\n\nArguments:\n    tensors (sequence of Tensors): sequence of tensors to concatenate\n    dim (int, optional): dimension to insert. Has to be between 0 and the number\n        of dimensions of concatenated tensors (inclusive). Default: 0\n\nKeyword args:\n    out (Tensor, optional): the output tensor.\n\nExample::\n\n    >>> x = torch.randn(2, 3)\n    >>> x\n    tensor([[ 0.3367,  0.1288,  0.2345],\n            [ 0.2303, -1.1229, -0.1863]])\n    >>> torch.stack((x, x)) # same as torch.stack((x, x), dim=0)\n    tensor([[[ 0.3367,  0.1288,  0.2345],\n             [ 0.2303, -1.1229, -0.1863]],\n\n            [[ 0.3367,  0.1288,  0.2345],\n             [ 0.2303, -1.1229, -0.1863]]])\n    >>> torch.stack((x, x)).size()\n    torch.Size([2, 2, 3])\n    >>> torch.stack((x, x), dim=1)\n    tensor([[[ 0.3367,  0.1288,  0.2345],\n             [ 0.3367,  0.1288,  0.2345]], …",
+   "uses": 2
+  },
+  "torch.tensor": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L30575",
+   "sig": "tensor(data, dtype=None, device=None, requires_grad=False, pin_memory=False) -> Tensor",
+   "doc": "tensor(data, *, dtype=None, device=None, requires_grad=False, pin_memory=False) -> Tensor\n\nConstructs a tensor with no autograd history (also known as a \"leaf tensor\", see :doc:`/notes/autograd`) by copying :attr:`data`.\n\n.. warning::\n\n    When working with tensors prefer using :func:`torch.Tensor.clone`,\n    :func:`torch.Tensor.detach`, and :func:`torch.Tensor.requires_grad_` for\n    readability. Letting `t` be a tensor, ``torch.tensor(t)`` is equivalent to\n    ``t.detach().clone()``, and ``torch.tensor(t, requires_grad=True)``\n    is equivalent to ``t.detach().clone().requires_grad_(True)``.\n\n.. seealso::\n\n    :func:`torch.as_tensor` preserves autograd history and avoids copies where possible.\n    :func:`torch.from_numpy` creates a tensor that shares storage with a NumPy array.\n\nArgs:\n    data (array_like): Initial data for the tensor. Can be a list, tuple,\n        NumPy ``ndarray``, scalar, and other types. …",
+   "uses": 3
+  },
+  "torch.uint8": {
+   "kind": "var",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/__init__.pyi:L233",
+   "code": "uint8: dtype = ...",
+   "uses": 14
+  },
+  "torch.where": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L33212",
+   "sig": "where(condition, self, other) -> Tensor",
+   "doc": "where(condition, input, other, *, out=None) -> Tensor\n\nReturn a tensor of elements selected from either :attr:`input` or :attr:`other`, depending on :attr:`condition`.\n\nThe operation is defined as:\n\n.. math::\n    \\text{out}_i = \\begin{cases}\n        \\text{input}_i & \\text{if } \\text{condition}_i \\\\\n        \\text{other}_i & \\text{otherwise} \\\\\n    \\end{cases}\n\n.. note::\n    The tensors :attr:`condition`, :attr:`input`, :attr:`other` must be :ref:`broadcastable <broadcasting-semantics>`.\n\nArguments:\n    condition (BoolTensor): When True (nonzero), yield input, otherwise yield other\n    input (Tensor or Scalar): value (if :attr:`input` is a scalar) or values selected at indices\n                          where :attr:`condition` is ``True``\n    other (Tensor or Scalar): value (if :attr:`other` is a scalar) or values selected at indices\n                          where :attr:`condition` is ``False``\n\nKeyword args:\n    out (Tensor, optional): the output tensor.\n\nReturns:\n    Tensor: A tensor of shape equal to the broadcasted shape of :attr:`condition`, :attr:`input`, :attr:`other`\n\nExample:: …",
+   "uses": 2
+  },
+  "torch.zeros": {
+   "kind": "def",
+   "src": "torch 2.9.1+rocm7.2.0.lw.git7e1940d4 · torch/_C/_VariableFunctions.pyi:L33456",
+   "sig": "zeros(*size, names, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False) -> Tensor",
+   "doc": "zeros(*size, *, out=None, dtype=None, layout=torch.strided, device=None, requires_grad=False) -> Tensor\n\nReturns a tensor filled with the scalar value `0`, with the shape defined\nby the variable argument :attr:`size`.\n\nArgs:\n    size (int...): a sequence of integers defining the shape of the output tensor.\n        Can be a variable number of arguments or a collection like a list or tuple.\n\nKeyword args:\n    out (Tensor, optional): the output tensor.\n    dtype (:class:`torch.dtype`, optional): the desired data type of returned tensor.\n        Default: if ``None``, uses a global default (see :func:`torch.set_default_dtype`).\n    layout (:class:`torch.layout`, optional): the desired layout of returned Tensor.\n        Default: ``torch.strided``.\n    device (:class:`torch.device`, optional): the desired device of returned tensor.\n        Default: if ``None``, uses the current device for the default tensor type\n        (see :func:`torch.set_default_device`). :attr:`device` will be the CPU\n        for CPU tensor types and the current CUDA device for CUDA tensor types.\n    requires_grad (bool, optional): If autograd should record operations on the\n        returned tensor. Default: ``False` …",
+   "uses": 6
+  },
+  "vllm": {
+   "kind": "module",
+   "src": "vllm@74269ba · vllm/__init__.py",
+   "uses": 2
+  },
+  "vllm.model_executor": {
+   "kind": "module",
+   "src": "vllm@74269ba · vllm/model_executor/__init__.py",
+   "uses": 2
+  },
+  "vllm.model_executor.layers": {
+   "kind": "module",
+   "src": "vllm@74269ba · vllm/model_executor/layers/__init__.py",
+   "uses": 2
+  },
+  "vllm.model_executor.layers.fused_moe": {
+   "kind": "module",
+   "src": "vllm@74269ba · vllm/model_executor/layers/fused_moe/__init__.py",
+   "uses": 2
+  },
+  "vllm.model_executor.layers.fused_moe.moe_align_block_size": {
+   "kind": "module",
+   "src": "vllm@74269ba · vllm/model_executor/layers/fused_moe/moe_align_block_size.py",
+   "uses": 2
+  },
+  "vllm.model_executor.layers.fused_moe.moe_align_block_size.moe_align_block_size": {
+   "kind": "def",
+   "src": "vllm@74269ba · vllm/model_executor/layers/fused_moe/moe_align_block_size.py:L55",
+   "sig": "moe_align_block_size(topk_ids, block_size, num_experts, expert_map=None, pad_sorted_ids=False, ignore_invalid_experts=False, return_scatter_idx=False) -> tuple[torch.Tensor, torch.Tensor, torch…",
+   "doc": "Aligns the token distribution across experts to be compatible with block\nsize for matrix multiplication.\n\nNote: In the case of expert_parallel, moe_align_block_size initially\nconsiders all experts as valid and aligns all tokens appropriately.\nBefore the function returns it marks the experts_ids that are not in\nthe current GPU rank as -1 so the MoE matmuls could skip those blocks.\nThis requires the num_experts input arg to be the num global experts. …",
+   "uses": 4
+  }
+ }
+}

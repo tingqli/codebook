@@ -1,0 +1,1 @@
+<p>计时：先直接跑两遍（编译、热身），再把全部调用录进一个 CUDA graph；replay 一次估时，定每个 trial 的 replay 次数（至少 --trial-ms，最多 1000 次），每个 trial 用 CUDA event 计时。返回每次调用的 µs 列表。graph 里每次调用用不同的路由与权重组，权重组多时（--weight-sets 16）权重是冷的。</p>

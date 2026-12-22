@@ -1,0 +1,1 @@
+<p>BM 行 × 256 B 的 hq 切成 16 B 的片：PIECES = BM·16，每线程 PPT = PIECES / 256 片（64 行块 4 片）。片 pc = p·256 + tid → 行 pc / 16、列片 pc % 16；先把这一行的 sid 读出来（填充行读第 0 行），再读 16 B。全部读发完才写 LDS，让它们同时在路上；随后一个只排 LDS 的屏障。w2 的读在这之前已经发出（<a class="line-jump" data-jump="w4a8_moe_rdna4.py::1115">L1115</a>）。</p>

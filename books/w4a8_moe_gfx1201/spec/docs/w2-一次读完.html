@@ -1,0 +1,1 @@
+<p>每个 wave 负责 CW 列 = TW 个 16 行 tile（w2 的行）：<code>nblk = c0/16 + t</code>，c0 = g·CG + wave·CW。全部 NKC × TW 个 16 B 读先发出去，再算 delta 的 dword（<a class="line-jump" data-jump="w4a8_moe_rdna4.py::delta_words">delta_words</a>，w2 每行一个 dword），GEMM 开始前它们都已在路上。权重读可带 cache hint（WCM，M ≥ 2048 用 MALL_NT）。</p>

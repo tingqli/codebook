@@ -1,0 +1,1 @@
+<p>fp32 参考：反量化的权重（<a class="line-jump" data-jump="w4a8_moe_rdna4.py::dequant_prepared">dequant_prepared</a>，在 w_std = 0.05 时没有被冲掉的组），激活不量化，SiLU-and-mul 与求和都在 fp32，<code>index_add_</code> 累加到 token。它衡量的是 W4A8 本身的误差（0.040–0.046）。</p>

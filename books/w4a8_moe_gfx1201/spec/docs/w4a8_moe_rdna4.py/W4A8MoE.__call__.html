@@ -1,0 +1,15 @@
+<p>slot 行多于 128（M > 16）的路径。一次调用在当前 stream 上发 3 个或更多 launch，所有中间张量都新分配（PyTorch 的 caching allocator，录 CUDA graph 时固定下来）：</p><pre class="algo" title="\Call{W4A8MoE}{$x$, topk_weights, topk_ids}：大 M 路径（主机）">
+\State $c \gets$ \Call{config}{$M$, top-k} \Comment{行块 BM、down 的 BMD / CWD、是否 LDS、cache hint}
+\State 分配 \code{xq}、\code{xs}、\code{ctr}[NG·M]（\code{ctr} 由 quant 清零）
+\If{$KS = \lceil numel / 2048 \rceil \le 128$ 且 BMD = BM}
+\State \Call{w4a8_quant}{}：前 KS 个 WG 排序，其余量化 \Comment{一次 launch}
+\Else
+\State vLLM \code{moe_align_block_size}，再 \Call{w4a8_quant}{} 只量化 \Comment{本书的配置不走这里}
+\EndIf
+\State gate_up：\Call{w4a8_gate_up_lds}{} 若 c.lds，否则 \Call{w4a8_gate_up}{} \Comment{→ hq、hs}
+\If{c.ldsd}
+\For{列组 $g = 0$ \textbf{to} $NG - 1$} \Call{w4a8_down_lds}{$g$}（dbuf：$g$ 为奇数的在 side2 上）
+\Else
+\State \Call{w4a8_down}{} 一次 launch，grid = blocks × NG
+\EndIf
+</pre><p>几处细节：</p><ul><li>排序能放进 quant 的 launch，前提是 KS ≤ <a class="line-jump" data-jump="w4a8_moe_rdna4.py::63">SORT_WG_MAX</a> = 128（≤ 262,144 个 slot）且 gate_up 与 down 用同一个行块；否则回到 vLLM 的 <code>moe_align_block_size</code>（<a class="line-jump" data-jump="w4a8_moe_rdna4.py::1795">L1795</a>），每种行块各排一次。</li><li>vLLM 的排序要两个 kernel（M = 128：2.4 + 1.3 µs；M = 8192：22.9 + 12.2 µs）；放进 quant 的 launch 后，launch 时间与只量化相同（M = 128：2.2 对 2.3 µs），一次调用快 6–30 µs。改用 side stream 并行排序反而危险：带第二条 stream 的 CUDA graph 会走 HIP 的分段执行器，某些进程里每个 kernel 之间多出约 15 µs。</li><li>dbuf（<a class="line-jump" data-jump="w4a8_moe_rdna4.py::1826">L1826</a>）：side2 先等当前 stream，launch g 在 stream g % 2 上、写 slot 缓冲的半边 g % 2；最后当前 stream 等 side2，并对 side2 用过的张量 <code>record_stream</code>，免得 allocator 提前回收。</li><li><code>self.last</code> 留下中间张量给 <a class="line-jump" data-jump="test_w4a8_moe.py::1">test_w4a8_moe.py</a> 检查（xq/xs、hq/hs、排序结果）。</li><li><a class="line-jump" data-jump="w4a8_moe_rdna4.py::run">run</a>：第一次调用 <code>flyc.compile</code>（编译并执行），之后直接调缓存在 launcher 上的 CompiledFunction，跳过 FlyDSL 的 trace 与参数检查。</li></ul>
