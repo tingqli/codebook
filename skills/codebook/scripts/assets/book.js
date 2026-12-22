@@ -1,31 +1,8 @@
-  const VAR_META = __VAR_META_JSON__;
-  const LOCAL_DEFS = __LOCAL_DEFS_JSON__;
-  const LAYOUT_SVGS = __LAYOUT_SVGS_JSON__;
-  const FUNC_DOCS = __FUNC_DOCS_JSON__;
-  const FUNC_REFS = __FUNC_REFS_JSON__;
-  const SHORT_NOTES = __SHORT_NOTES_JSON__;
-  const NOTE_BY_LOC = __NOTE_BY_LOC_JSON__;
-  const MOD_DOCS = __MOD_DOCS_JSON__;
-  const LY_INFO = __LY_INFO_JSON__;
-  // What the book imports from outside it, by import path (spec ext_docs): kind, src, sig, doc,
-  // code, op, via, zh
-  const EXT_DOCS = __EXT_DOCS_JSON__;
-  // Thread-value layouts by name (spec tv_layouts): cute + tile and / or linear bases, title, style
-  const TV_LAYOUTS = __TV_LAYOUTS_JSON__;
-  // The files (in chapter order): rel, slug, lines, funcs, notes, ly (layout bars), mod, ch
-  const FILES = __FILES_JSON__;
-  // The guided tree (spec roadmap): top ids, nodes by id {rel, line, start, end, title, parent,
-  // kids, ref, card, go: [rel, line] of the place a click goes to}
-  const TREE = __TREE_JSON__;
-  // The helpers' list (spec helpers): at, name, note
-  const HELPERS = __HELPERS_JSON__;
-  // The symbols formulas and algorithms write as \v{id} (spec symbols): id -> {tex, space (hbm /
-  // lds / vgpr / sgpr / const / host / proc), type, shape, desc, code}
-  const SYMS = __SYMBOLS_JSON__;
-  // Conversations saved into the book with 写入电子书 (spec qa_threads): id, loc, at (where it was
-  // asked), title, ctx, messages [{role, text, urls}], created, updated
-  const QA_THREADS = __QA_THREADS_JSON__;
-  const SPACES = { hbm: "HBM", sysmem: "主机内存", mmio: "MMIO 门铃", lds: "LDS", vgpr: "VGPR 寄存器", sgpr: "SGPR 标量", const: "常量", host: "主机", proc: "过程" };
+(async () => {
+  // where book.js came from: its directory holds katex/ (a single-file page: "", KaTeX is inline);
+  // read before the first await, while this script is document.currentScript
+  const ASSETS = document.currentScript && document.currentScript.src
+    ? document.currentScript.src.split(/[?#]/)[0].replace(/[^/]*$/, "") : "";
   const root = document.documentElement;
   // the theme follows the OS setting, live (light pages dim around big code cells: initCodeDim)
   const darkOs = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
@@ -55,6 +32,110 @@
       apply();
     });
   })();
+  // ===== The book's data =====
+  // A page of `render --book` (the site) fetches it from data/ next to it: boot.json when it opens
+  // (revalidated every time), a file's fragment when the file is first shown, refs.json / ext.json
+  // when a list of uses or an external name's full doc is first opened. A single-file page
+  // (render --out) carries the same JSON in <script type="application/json"> blocks: #cb-boot,
+  // #cb-refs, #cb-ext and one [data-cb-file="<slug>"] per file.
+  const FORMAT = 1;
+  const viewsEl = document.getElementById("file-views");
+  async function getJson(url, opts) {
+    const r = await fetch(url, opts);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  }
+  // a message in place of the code, with a 重试 button: resolves when it is clicked
+  function pageMessage(msg, retry) {
+    viewsEl.innerHTML = `<div class="cb-page-msg"><p></p>${retry ? '<button type="button">重试</button>' : ""}</div>`;
+    viewsEl.querySelector("p").textContent = msg;
+    return new Promise(res => {
+      const b = viewsEl.querySelector("button");
+      if (b) b.onclick = () => { viewsEl.innerHTML = ""; res(); };
+    });
+  }
+  async function loadBoot() {
+    const el = document.getElementById("cb-boot");
+    if (el) return JSON.parse(el.textContent);
+    for (;;) {
+      try {
+        return await getJson("data/boot.json", { cache: "no-cache" });
+      } catch (err) {
+        await pageMessage(`读取这本书的数据（data/boot.json）失败：${err.message}`, true);
+      }
+    }
+  }
+  const BOOK = await loadBoot();
+  if (BOOK.format !== FORMAT) {
+    pageMessage("页面脚本与这本书的数据版本不一致（书刚更新过）：请强制刷新页面（Ctrl + Shift + R）。", false);
+    return;
+  }
+  // a JSON file loaded once, on first use (embedded: the block of that id)
+  const lazyJson = {};
+  function loadOnce(id, url) {
+    return lazyJson[id] || (lazyJson[id] = (async () => {
+      const el = document.getElementById(id);
+      return el ? JSON.parse(el.textContent) : getJson(url);
+    })().catch(err => { delete lazyJson[id]; throw err; }));
+  }
+  // every use of a def / an external name: key -> [[rel, line, line text]] (counts: REF_COUNT)
+  const loadRefs = () => loadOnce("cb-refs", `data/refs.json?v=${BOOK.refs_v}`);
+  // the external names in full (EXT_DOCS: their tips): zh, zh_full, sig, doc, via, code
+  const loadExt = () => loadOnce("cb-ext", `data/ext.json?v=${BOOK.ext_v}`);
+  // KaTeX, for the first file with formulas or algorithms (a single-file page has it inline)
+  let katexP = null;
+  function loadKatex() {
+    if (window.katex || !ASSETS) return Promise.resolve();
+    return katexP || (katexP = Promise.all([
+      ["link", { rel: "stylesheet", href: ASSETS + "katex/katex.min.css" }],
+      ["script", { src: ASSETS + "katex/katex.min.js" }],
+    ].map(([tag, attrs]) => new Promise(res => {
+      const el = Object.assign(document.createElement(tag), attrs);
+      el.onload = el.onerror = res;
+      document.head.appendChild(el);
+    }))));
+  }
+  const VAR_META = BOOK.var_meta;
+  const LAYOUT_SVGS = BOOK.layout_svgs;
+  const FUNC_DOCS = BOOK.func_docs;
+  const SHORT_NOTES = BOOK.short_notes;
+  const NOTE_BY_LOC = BOOK.note_by_loc;
+  const MOD_DOCS = BOOK.mod_docs;
+  const LY_INFO = BOOK.ly_info;
+  // What the book imports from outside it, by import path (spec ext_docs), for the tips: kind,
+  // src, sig, op, zh, doc (its first paragraph), code (its first lines, without doc and zh)
+  const EXT_DOCS = BOOK.ext;
+  // how many uses each def / external name ("x::" + path) has (the lists: loadRefs)
+  const REF_COUNT = BOOK.ref_counts;
+  // Thread-value layouts by name (spec tv_layouts): cute + tile and / or linear bases, title, style
+  const TV_LAYOUTS = BOOK.tv_layouts;
+  // The files (in chapter order): rel, slug, lines, funcs, notes, ly (layout bars), mod, ch, v
+  // (its fragment's version), math (it needs KaTeX)
+  const FILES = BOOK.files;
+  // The guided tree (spec roadmap): top ids, nodes by id {rel, line, start, end, title, parent,
+  // kids, ref, card, go: [rel, line] of the place a click goes to}
+  const TREE = BOOK.tree;
+  // The helpers' list (spec helpers): at, name, note (HTML; without it: the def's summary)
+  const HELPERS = BOOK.helpers;
+  const helperNote = hp => (hp.note !== undefined ? hp.note : (FUNC_DOCS[hp.at] || {}).summary || "");
+  // The symbols formulas and algorithms write as \v{id} (spec symbols): id -> {tex, space (hbm /
+  // lds / vgpr / sgpr / const / host / proc), type, shape, desc, code}
+  const SYMS = BOOK.symbols;
+  // Conversations saved into the book with 写入电子书 (spec qa_threads): id, loc, at (where it was
+  // asked), title, ctx, messages [{role, text, urls}], created, updated
+  const QA_THREADS = BOOK.qa_threads;
+  // the locals of the files built so far: "rel::line::name" -> [type, value, comment, scope]
+  const LOCAL_DEFS = {};
+  const SPACES = { hbm: "HBM", sysmem: "主机内存", mmio: "MMIO 门铃", lds: "LDS", vgpr: "VGPR 寄存器", sgpr: "SGPR 标量", const: "常量", host: "主机", proc: "过程" };
+  // the sidebar from the book (the page may be a cached copy from before an update)
+  document.title = BOOK.title;
+  for (const [sel, text] of [[".book-badge", BOOK.badge], [".sidebar-title", BOOK.title], [".sidebar-sub", BOOK.subtitle]]) {
+    const el = document.querySelector(sel);
+    if (el) el.textContent = text;
+  }
+  document.getElementById("toc-ch").innerHTML = BOOK.toc_tree;
+  document.getElementById("toc-fl").innerHTML = BOOK.toc_files;
+  document.getElementById("tab-fl").textContent = `📄 ${FILES.length} 个文件`;
   const tabCh = document.getElementById("tab-ch"), tabFl = document.getElementById("tab-fl"), tabQa = document.getElementById("tab-qa");
   const tocCh = document.getElementById("toc-ch"), tocFl = document.getElementById("toc-fl"), tocQa = document.getElementById("toc-qa");
   const TABS = [[tabCh, tocCh], [tabFl, tocFl], [tabQa, tocQa]].filter(([t, n]) => t && n);
@@ -146,30 +227,56 @@
     const v = window.visualViewport;
     return v ? [v.width, v.height] : [window.innerWidth, window.innerHeight];
   }
-  // ===== Files: one on the page at a time, built from its <script type="text/x-cb-file"> on first use =====
+  // ===== Files: one on the page at a time, built from its fragment on first use =====
   const FILE_META = {};
   for (const f of FILES) FILE_META[f.rel] = f;
   const FILE_BY_SLUG = {};
   for (const f of FILES) FILE_BY_SLUG[f.slug] = f.rel;
   let SOURCES = null;
   const srcLineCache = {};
-  // the source lines of a file (the page carries every file verbatim, see cb-sources)
+  // the source lines of a file: a single-file page carries every file verbatim (cb-sources); a
+  // site page has those of the files built (every line is a row of the view, folded or not)
   function sourceLines(rel) {
+    if (srcLineCache[rel]) return srcLineCache[rel];
     if (!SOURCES) {
-      try { SOURCES = JSON.parse(document.getElementById("cb-sources").textContent); } catch (_) { SOURCES = {}; }
+      const el = document.getElementById("cb-sources");
+      try { SOURCES = el ? JSON.parse(el.textContent) : {}; } catch (_) { SOURCES = {}; }
     }
-    if (SOURCES[rel] === undefined) return null;
-    return srcLineCache[rel] || (srcLineCache[rel] = SOURCES[rel].split("\n"));
+    if (SOURCES[rel] !== undefined) return (srcLineCache[rel] = SOURCES[rel].split("\n"));
+    if (!views[rel]) return null;
+    return (srcLineCache[rel] = Array.from(views[rel].querySelectorAll(".code-line > .lc"), el => (el.textContent === "\u00a0" ? "" : el.textContent)));
   }
-  const viewsEl = document.getElementById("file-views");
-  const views = {};
+  const views = {}, building = {};
   let curRel = "";
+  // a file's view (a promise): its fragment fetched (or embedded) and built once; null if it fails
   function fileView(rel) {
+    if (views[rel]) return Promise.resolve(views[rel]);
+    return building[rel] || (building[rel] = buildView(rel).finally(() => { delete building[rel]; }));
+  }
+  async function buildView(rel) {
+    const meta = FILE_META[rel];
+    if (!meta) return null;
+    let frag;
+    const el = document.querySelector(`script[data-cb-file="${CSS.escape(meta.slug)}"]`);
+    const math = meta.math ? loadKatex() : null;
+    if (el) frag = JSON.parse(el.textContent);
+    else {
+      document.body.classList.add("cb-loading");
+      try {
+        frag = await getJson(`data/files/${meta.slug}.json?v=${meta.v}`);
+      } catch (err) {
+        showToast(`读取 ${rel} 失败（${err.message}），请再点一次重试`, true);
+        return null;
+      } finally {
+        if (!Object.keys(building).some(r => r !== rel)) document.body.classList.remove("cb-loading");
+      }
+      if (frag.v !== meta.v) showToast("这本书刚更新过：请刷新页面，读到前后一致的版本", true);
+    }
+    if (math) await math;
     if (views[rel]) return views[rel];
-    const blob = Array.from(document.querySelectorAll('script[type="text/x-cb-file"]')).find(s => s.dataset.rel === rel);
-    if (!blob) return null;
+    addLocalDefs(frag.local_defs || {});
     const tpl = document.createElement("template");
-    tpl.innerHTML = blob.textContent;
+    tpl.innerHTML = frag.html;
     const sec = tpl.content.firstElementChild;
     viewsEl.appendChild(sec);
     views[rel] = sec;
@@ -177,9 +284,17 @@
     if (bnRangeObs) bnRangeObs.observe(sec.querySelector(".src-body"));
     return sec;
   }
-  // Show file rel (keepScroll: the caller scrolls) -> its section
-  function showFile(rel, keepScroll) {
-    const sec = fileView(rel);
+  // Navigations wait for a file's view; one started later wins (a slow fragment does not take the
+  // page back to where an earlier click went)
+  let navSeq = 0;
+  async function viewFor(rel) {
+    const seq = ++navSeq;
+    const sec = await fileView(rel);
+    return sec && seq === navSeq ? sec : null;
+  }
+  // Put the built view of rel on the page (keepScroll: the caller scrolls) -> its section
+  function switchTo(rel, keepScroll) {
+    const sec = views[rel];
     if (!sec) return null;
     if (curRel !== rel) {
       if (curRel && views[curRel]) views[curRel].classList.remove("active");
@@ -193,6 +308,10 @@
       if (!keepScroll) window.scrollTo({ top: 0, behavior: "instant" });
     }
     return sec;
+  }
+  // Show file rel -> its section (null: it failed, or another navigation came after)
+  async function showFile(rel, keepScroll) {
+    return (await viewFor(rel)) ? switchTo(rel, keepScroll) : null;
   }
   // a folded body (def / class / imports) open or closed, its capsule following
   function setFold(f, open) {
@@ -257,12 +376,16 @@
     }
   }
   const LOCAL_BY_FILE = {};
-  for (const k of Object.keys(LOCAL_DEFS)) {
-    const parts = k.split("::");
-    if (parts.length === 3) {
-      const [rel, ln, nm] = parts;
-      const m = (LOCAL_BY_FILE[rel] = LOCAL_BY_FILE[rel] || {});
-      if (!m[nm]) m[nm] = `${rel}::${ln}`;
+  // a built file's locals: LOCAL_DEFS, and by file and name the first def place of each
+  function addLocalDefs(defs) {
+    for (const [k, v] of Object.entries(defs)) {
+      LOCAL_DEFS[k] = v;
+      const parts = k.split("::");
+      if (parts.length === 3) {
+        const [rel, ln, nm] = parts;
+        const m = (LOCAL_BY_FILE[rel] = LOCAL_BY_FILE[rel] || {});
+        if (!m[nm]) m[nm] = `${rel}::${ln}`;
+      }
     }
   }
   const VAR_DEF_GLOBAL = {};
@@ -570,7 +693,7 @@
     });
     // a def's design card: how many uses its 🔍 lists
     sec.querySelectorAll(".doc-refs[data-f]").forEach(el => {
-      const n = (FUNC_REFS[el.dataset.f] || []).length;
+      const n = REF_COUNT[el.dataset.f] || 0;
       el.textContent = `🔍 ${n}`;
       el.title = `全部 ${n} 处引用 / 调用位置`;
     });
@@ -661,7 +784,7 @@
       h += `<div class="ft-params">` + info.params.map(([pn, pt, pd]) => `<div class="ft-param-row"><span class="ft-pname">${escHtml(pn)}</span><span class="ft-ptype">${escHtml(pt)}</span><span class="ft-pdesc">${escHtml(pd)}</span></div>`).join("") + `</div>`;
     }
     if (info.ret) h += `<div class="ft-ret">→ 返回: ${escHtml(info.ret)}</div>`;
-    const refCnt = (FUNC_REFS[fkey] || []).length;
+    const refCnt = REF_COUNT[fkey] || 0;
     if (isDefTok) {
       h += `<div class="vt-jump-hint" style="color:#d2a8ff;">🔍 ${tapWord()}查看全部 ${refCnt} 处引用/调用位置` + (SHORT_NOTES["d::" + fkey] ? ` · 悬浮/点击行尾精注胶囊展开` : "") + `</div>`;
     } else {
@@ -710,8 +833,8 @@
       const lines = info.code.split("\n");
       h += `<div class="xt-code">${escHtml(lines.slice(0, 8).join("\n") + (lines.length > 8 ? "\n…" : ""))}</div>`;
     }
-    const n = (FUNC_REFS["x::" + key] || []).length;
-    h += `<div class="vt-jump-hint">🔍 ${tapWord()}查看完整说明` + (info.code ? "、源码" : "") + `与本书中 ${n} 处使用</div>`;
+    const n = REF_COUNT["x::" + key] || 0;
+    h += `<div class="vt-jump-hint">🔍 ${tapWord()}查看完整说明` + (info.code || info.has_code ? "、源码" : "") + `与本书中 ${n} 处使用</div>`;
     tip.innerHTML = h; tip.style.display = "block"; placeTip(tok);
     return true;
   }
@@ -795,19 +918,32 @@
     refsPop.style.display = "none";
     refsOriginEl = null;
   }
-  function openRefsPop(fkey, anchorEl, clickEvt) {
-    const info = FUNC_DOCS[fkey];
-    const refs = FUNC_REFS[fkey] || [];
-    refsOriginEl = anchorEl;
+  let refsSeq = 0;
+  async function openRefsPop(fkey, anchorEl, clickEvt) {
+    const seq = ++refsSeq;
     const extKey = fkey.startsWith("x::") ? fkey.slice(3) : null;
-    const ext = extKey === null ? null : EXT_DOCS[extKey] || {};
+    let allRefs, allExt;
+    try {
+      [allRefs, allExt] = await Promise.all([loadRefs(), extKey === null ? null : loadExt()]);
+    } catch (err) {
+      showToast(`读取引用列表失败（${err.message}），请再点一次重试`, true);
+      return;
+    }
+    if (seq !== refsSeq) return;
+    const info = FUNC_DOCS[fkey];
+    const refs = allRefs[fkey] || [];
+    refsOriginEl = anchorEl;
+    const ext = extKey === null ? null : allExt[extKey] || EXT_DOCS[extKey] || {};
     const title = ext ? extKey : info ? info.qname : fkey;
     let extHtml = "";
     if (ext) {
+      // the Chinese in full (its paragraphs), the English docstring folded under it
+      const zh = ext.zh_full || ext.zh;
+      const en = ext.doc ? `<div class="xt-doc">${escHtml(ext.doc)}</div>` : "";
       extHtml = `<div class="xt-detail">` + extHead(extKey, ext)
-        + (ext.zh ? `<div class="vt-desc">${escHtml(ext.zh)}</div>` : "")
+        + (zh ? String(zh).split(/\n\s*\n/).map(p => `<div class="vt-desc">${escHtml(p.trim())}</div>`).join("") : "")
         + (ext.sig ? `<div class="xt-sig">${escHtml(ext.sig)}</div>` : "")
-        + (ext.doc ? `<div class="xt-doc">${escHtml(ext.doc)}</div>` : "")
+        + (en && zh ? `<details class="xt-en"><summary>英文原文</summary>${en}</details>` : en)
         + (ext.via ? `<div class="xt-src">↑ 说明取自它所调用的 ${escHtml(ext.via)}</div>` : "")
         + (ext.code ? `<div class="xt-code">${escHtml(ext.code)}</div>` : "") + `</div>`;
     }
@@ -843,9 +979,9 @@
     const cbtn = document.getElementById("refs-close");
     if (cbtn) cbtn.onclick = closeRefsPop;
     const dbtn = document.getElementById("refs-open-deep");
-    if (dbtn) dbtn.onclick = () => {
+    if (dbtn) dbtn.onclick = async () => {
       closeRefsPop();
-      showFile(fkey.split("::")[0], true);
+      if (!(await showFile(fkey.split("::")[0], true))) return;
       const pill = document.querySelector(`.note-pill[data-note="${CSS.escape("d::" + fkey)}"]`);
       if (pill) {
         revealLine(pill);
@@ -882,10 +1018,10 @@
     jumpHistory.push({ rel: curRel, y: window.scrollY, lineId: curLine ? curLine.id : null });
     updateBackBtn();
   }
-  function jumpToTarget(targetKey, originEl) {
+  async function jumpToTarget(targetKey, originEl) {
     if (!targetKey || !targetKey.includes("::")) return;
     const [rel, ln] = targetKey.split("::");
-    if (!fileView(rel)) return;
+    if (!(await viewFor(rel))) return;
     const lineEl = document.getElementById(`L-${fileSlug(rel)}-${ln}`);
     if (!lineEl) return;
     if (originEl && originEl.closest && originEl.closest(".code-line") === lineEl) {
@@ -894,7 +1030,7 @@
     }
     const same = rel === curRel;
     pushHistory(originEl);
-    showFile(rel, true);
+    switchTo(rel, true);
     revealLine(lineEl);
     // a jump to a folded def shows its body
     openFoldOf(targetKey, views[rel]);
@@ -904,12 +1040,12 @@
     lineEl.scrollIntoView({ behavior: same ? "smooth" : "instant", block: "center" });
     flashLine(lineEl);
   }
-  function jumpBack() {
+  async function jumpBack() {
     if (!jumpHistory.length) return;
     const prev = jumpHistory.pop();
     updateBackBtn();
     const same = prev.rel === curRel;
-    if (prev.rel) showFile(prev.rel, true);
+    if (prev.rel && !(await showFile(prev.rel, true))) return;
     if (prev.lineId) {
       const el = document.getElementById(prev.lineId);
       if (el) {
@@ -2791,12 +2927,13 @@
     if (!ts.length && tabQa.classList.contains("active")) showTab(tabCh);
   }
   // go where a conversation was asked (its folds and folded doc open) and open it
-  function goThread(id, fromEl) {
+  async function goThread(id, fromEl) {
     const t = thrById(id);
     if (!t || !t.at) return;
+    const built = await viewFor(t.at.rel);
     const same = t.at.rel === curRel;
-    pushHistory(fromEl);
-    const sec = showFile(t.at.rel, true);
+    if (built) pushHistory(fromEl);
+    const sec = built && switchTo(t.at.rel, true);
     const h = sec && threadHost(sec, t);
     if (h && h[0]) {
       const card = h[0].closest(".doc-card");
@@ -3524,13 +3661,14 @@
     const pill = sec && sec.querySelector(`.fold-pill[data-fkey="${CSS.escape(key)}"]`);
     if (pill) setFold(document.getElementById(pill.dataset.fold), true);
   }
-  function goNode(nid, fromEl) {
+  async function goNode(nid, fromEl) {
     const n = TREE.nodes[nid];
     if (!n || !n.go || !n.go.length) return;
     const [rel, line] = n.go;
+    if (!(await viewFor(rel))) return;
     const same = rel === curRel;
     pushHistory(fromEl);
-    const sec = showFile(rel, true);
+    const sec = switchTo(rel, true);
     if (!sec) return;
     const cid = canonCard(nid);
     let el = cid ? sec.querySelector(`.doc-row[data-node="${CSS.escape(cid)}"]`) : null;
@@ -3546,13 +3684,14 @@
     const li = document.querySelector(`#toc-ch .rm-node[data-node="${CSS.escape(nid)}"]`);
     if (li && li.classList.contains("has-kids")) li.classList.add("open");
   }
-  function goHelper(i, fromEl) {
+  async function goHelper(i, fromEl) {
     const h = HELPERS[i];
     if (!h) return;
     const [rel, ln] = h.at.split("::");
+    if (!(await viewFor(rel))) return;
     const same = rel === curRel;
     pushHistory(fromEl);
-    const sec = showFile(rel, true);
+    const sec = switchTo(rel, true);
     const lineEl = document.getElementById(`L-${fileSlug(rel)}-${ln}`);
     if (!sec || !lineEl) return;
     revealLine(lineEl);
@@ -3695,7 +3834,7 @@
       const hp = HELPERS[+el.dataset.gotoHelper];
       if (!hp) return false;
       h = `<div class="vt-head"><span class="vt-name">${escHtml(hp.name)}</span><span class="vt-badge vt-shape">${escHtml(hp.at.replace("::", ":L"))}</span></div>`
-        + `<div class="vt-desc nav-note">${hp.note}</div>`
+        + `<div class="vt-desc nav-note">${helperNote(hp)}</div>`
         + `<div class="vt-jump-hint">↵ ${tapWord()}跳到它的代码（展开）</div>`;
     } else if (el.classList.contains("fold-pill")) {
       const lines = (el.querySelector(".fold-n") || el).textContent.replace(/[^\d]/g, "");
@@ -3706,7 +3845,7 @@
         const fd = FUNC_DOCS[el.dataset.fkey];
         h = `<div class="vt-head"><span class="vt-name">${escHtml(hp ? hp.name : fd ? fd.qname : el.dataset.fkey)}</span><span class="vt-badge">⋯ ${lines} 行</span>`
           + (hp ? `<span class="vt-badge vt-shape">🧰 辅助函数</span>` : "") + `</div>`
-          + (hp ? `<div class="vt-desc nav-note">${hp.note}</div>` : fd ? `<div class="vt-desc">${escHtml(fd.summary)}</div>` : "");
+          + (hp ? `<div class="vt-desc nav-note">${helperNote(hp)}</div>` : fd ? `<div class="vt-desc">${escHtml(fd.summary)}</div>` : "");
       }
       h += `<div class="vt-jump-hint">${el.classList.contains("open") ? "点击收起" : "点击展开函数体"}</div>`;
     } else {
@@ -3777,18 +3916,18 @@
 
   // Where the book opens: a #node / #L-file-line / #file link, else where the reader left it,
   // else the first place of the guided tree
-  function startBook() {
+  async function startBook() {
     if ("scrollRestoration" in history) history.scrollRestoration = "manual";
     let placed = false;
     const hash = decodeURIComponent((location.hash || "").slice(1));
     if (hash && TREE.nodes[hash]) {
-      goNode(hash);
+      await goNode(hash);
       placed = true;
     } else if (hash) {
       const m = hash.match(/^L-(.+)-(\d+)$/);
       const rel = m ? FILE_BY_SLUG[m[1]] : FILE_BY_SLUG[hash];
       if (rel) {
-        showFile(rel, true);
+        await showFile(rel, true);
         const el = m && document.getElementById(hash);
         if (el) {
           revealLine(el);
@@ -3802,7 +3941,7 @@
       let st = null;
       try { st = JSON.parse(localStorage.getItem(bookKey) || "null"); } catch (_) {}
       if (st && st.rel && FILE_META[st.rel]) {
-        showFile(st.rel, true);
+        await showFile(st.rel, true);
         const el = st.anchorId && document.getElementById(st.anchorId);
         if (el) {
           revealLine(el);
@@ -3815,8 +3954,8 @@
     }
     if (!placed) {
       const first = TREE.top.find(id => TREE.nodes[id].go && TREE.nodes[id].go.length);
-      if (first) goNode(first);
-      else if (FILES.length) showFile(FILES[0].rel);
+      if (first) await goNode(first);
+      else if (FILES.length) await showFile(FILES[0].rel);
     }
     requestAnimationFrame(() => {
       restoring = false;
@@ -3824,3 +3963,4 @@
     });
   }
   startBook();
+})();

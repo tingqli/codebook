@@ -6,9 +6,11 @@ build the GitHub Pages index.
 
 Subcommands:
   inventory <target> [--out FILE] [--follow-imports]
-  render    --book <dir> --out <book.html> [--strict]
+  render    --book <dir> [--site _site] [--strict]            (into the site: _site/books/<name>/)
+  render    --book <dir> --out <book.html> [--strict]         (one self-contained page)
   render    --src <target>|--from-html <book.html> --spec <spec.json> --out <book.html> [--strict]
   check     --book <dir> [--file <rel>] [--all]
+  site      [--books-dir books] [--out _site] [--strict]
   externals --src <target>|--from-html <book.html> --spec <spec.json> --root [LABEL=]DIR ... [--package P]
   access    --spec <spec.json> --dump <FlyDSL IR dump dir> ... [--src-root DIR]
   serve     [books_dir] [--port 8080]     (default books/; pick a book on the index page)
@@ -27,7 +29,7 @@ from cb_access import cmd_access
 from cb_ast import cmd_inventory
 from cb_check import cmd_check
 from cb_ext import cmd_externals
-from cb_render import cmd_index, cmd_render
+from cb_render import cmd_index, cmd_render, cmd_site
 from cb_serve import cmd_serve
 
 
@@ -41,12 +43,13 @@ def main():
     p_inv.add_argument("--follow-imports", action="store_true", help="Follow local relative imports from an entry file")
     p_inv.set_defaults(func=cmd_inventory)
 
-    p_ren = sub.add_parser("render", help="Render a self-contained HTML codebook from spec.json")
+    p_ren = sub.add_parser("render", help="Render a book: into the site (--book; _site/books/<name>/) or as one self-contained HTML (--out)")
     p_ren.add_argument("--book", help="Book directory: spec/ (or spec.json) with its sources in src/")
+    p_ren.add_argument("--site", help="With --book and no --out: the site directory (default: _site/ next to books/)")
     p_ren.add_argument("--src", help="Source directory or entry .py file")
     p_ren.add_argument("--from-html", help="Fallback: extract embedded sources from an existing codebook .html when --src is unavailable")
     p_ren.add_argument("--spec", help="Path to spec.json (without --book)")
-    p_ren.add_argument("--out", help="Output .html path")
+    p_ren.add_argument("--out", help="Output .html path (one self-contained page)")
     p_ren.add_argument("--follow-imports", action="store_true")
     p_ren.add_argument("--strict", action="store_true", help="Fail if any file or inline note anchor is missed (--book with spec/: if check finds an error)")
     p_ren.set_defaults(func=cmd_render)
@@ -56,6 +59,13 @@ def main():
     p_chk.add_argument("--file", help="Every item of this source file (its path under src/)")
     p_chk.add_argument("--all", action="store_true", help="Every item (default: counts and the first 5 per check)")
     p_chk.set_defaults(func=cmd_check)
+
+    p_site = sub.add_parser("site", help="Build the whole site (what GitHub Pages serves): every book, index.html, assets/")
+    p_site.add_argument("--books-dir", default="books", help="Directory of books/<name>/ (default: books)")
+    p_site.add_argument("--out", default="_site", help="Site directory (default: _site)")
+    p_site.add_argument("--title", default="codebook", help="Landing page title")
+    p_site.add_argument("--strict", action="store_true", help="Fail if check finds an error in a book with spec/")
+    p_site.set_defaults(func=cmd_site)
 
     p_ext = sub.add_parser("externals", help="Write the tips of the names the book imports from outside it into spec.json (ext_docs)")
     p_ext.add_argument("--src", help="Source directory of the book")

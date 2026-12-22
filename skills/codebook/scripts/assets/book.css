@@ -118,6 +118,13 @@
   .src-cell { border: 1px solid var(--border); border-radius: 10px; margin: 0 0 12px; background: var(--bg-code); color: var(--text-code); overflow: hidden; box-shadow: var(--shadow); }
   .file-view { display: none; }
   .file-view.active { display: block; }
+  /* a file's fragment on its way (book.js buildView): a placeholder until the first file is on the page */
+  body.cb-loading { cursor: progress; }
+  body.cb-loading #file-views:not(:has(.file-view.active))::before { content: "加载中…"; display: block; padding: 40px 24px; color: var(--text-muted); font-size: 14px; }
+  .cb-page-msg { padding: 40px 24px; color: var(--text-muted); font-size: 14px; }
+  .cb-page-msg button { margin-top: 10px; padding: 4px 14px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--accent); cursor: pointer; }
+  /* an external name opened: its English docstring folded under the Chinese */
+  details.xt-en > summary { cursor: pointer; font-size: 12px; color: var(--text-muted); margin: 6px 0 2px; }
   /* Light theme: #cb-veil darkens the page around the code as it fills the screen (book.js initCodeDim); the code stays above it */
   .src-cell { position: relative; z-index: 2; border-color: #262c36; }
   #cb-veil { position: fixed; inset: 0; z-index: 1; display: none; pointer-events: none; background: var(--bg-code); opacity: 0; }

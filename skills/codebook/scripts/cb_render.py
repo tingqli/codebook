@@ -8,9 +8,12 @@ import html
 import json
 import os
 import pathlib
+import platform
 import re
+import shutil
 import subprocess
 import tempfile
+import types
 
 from cb_ast import (
     DEF_LINE_RE,
@@ -32,14 +35,96 @@ from cb_layout import collect_layout
 from cb_spec import book_sources, is_split, load_spec
 
 ASSETS_DIR = pathlib.Path(__file__).resolve().parent / "assets"
+# the data format book.js reads (boot.json "format"); a page and data of different formats stop
+BOOK_FORMAT = 1
+# what a site page loads from assets/ (book.js finds katex/ next to itself)
+SITE_ASSETS = ("book.css", "tvlayout.js", "book.js")
 
 
-def load_html_template() -> str:
-    shell = (ASSETS_DIR / "book.html").read_text(encoding="utf-8")
-    css = (ASSETS_DIR / "book.css").read_text(encoding="utf-8")
-    # tvlayout.js (layout pictures, window.TVL) runs before book.js
-    js = (ASSETS_DIR / "tvlayout.js").read_text(encoding="utf-8") + "\n" + (ASSETS_DIR / "book.js").read_text(encoding="utf-8")
-    return shell.replace("__BOOK_CSS__", css).replace("__BOOK_JS__", js)
+def _version(obj) -> str:
+    """A short content hash of JSON data (the ?v= of its URL, a fragment's v)."""
+    return hashlib.sha1(json.dumps(obj, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+
+
+def _json(obj) -> str:
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+
+
+def _embed(obj) -> str:
+    """JSON for a <script type="application/json"> block: nothing in it closes the script."""
+    return _json(obj).replace("</", "<\\/").replace("<!--", "\\u003c!--")
+
+
+def _ext_tip(e: dict) -> dict:
+    """What the tip of an external name shows (book.js showExtTip): the full entry goes to ext.json."""
+    t = {k: e[k] for k in ("kind", "op", "src", "sig", "zh") if k in e}
+    if e.get("doc"):
+        t["doc"] = re.split(r"\n\s*\n", e["doc"], maxsplit=1)[0].strip()[:400]
+    if e.get("code"):
+        if e.get("doc") or e.get("zh"):
+            t["has_code"] = True
+        else:
+            t["code"] = "\n".join(e["code"].split("\n")[:9])
+    return t
+
+
+def copy_assets(site: pathlib.Path):
+    """site/assets/: book.css, tvlayout.js, book.js and KaTeX (its CSS naming the woff2 fonts only,
+    the files there are)."""
+    dst = site / "assets"
+    if dst.exists():
+        shutil.rmtree(dst)
+    (dst / "katex" / "fonts").mkdir(parents=True)
+    for name in SITE_ASSETS:
+        shutil.copy2(ASSETS_DIR / name, dst / name)
+    k = ASSETS_DIR / "katex"
+    for name in ("katex.min.js", "LICENSE", "VERSION"):
+        shutil.copy2(k / name, dst / "katex" / name)
+    css = re.sub(
+        r'(src:url\(fonts/KaTeX_[\w-]+\.woff2\) format\("woff2"\))(?:,url\([^)]*\) format\("[^"]*"\))*',
+        r"\1",
+        (k / "katex.min.css").read_text(encoding="utf-8"),
+    )
+    (dst / "katex" / "katex.min.css").write_text(css, encoding="utf-8")
+    for f in (k / "fonts").glob("*.woff2"):
+        shutil.copy2(f, dst / "katex" / "fonts" / f.name)
+
+
+def _write_site_book(out: pathlib.Path, page_values: dict, boot: dict, frags: dict, refs: dict, ext: dict, book_dir, covered):
+    """A book of the site in out/ (books/<name>/, emptied first): the page shell, data/, and the
+    book's src/ and spec/ (for the noscript links and AIs reading the site)."""
+    if out.exists():
+        shutil.rmtree(out)
+    (out / "data" / "files").mkdir(parents=True)
+    for f in boot["files"]:
+        (out / "data" / "files" / f"{f['slug']}.json").write_text(_json(frags[f["rel"]]), encoding="utf-8")
+    (out / "data" / "refs.json").write_text(_json(refs), encoding="utf-8")
+    (out / "data" / "ext.json").write_text(_json(ext), encoding="utf-8")
+    (out / "data" / "boot.json").write_text(_json(boot), encoding="utf-8")
+    links = []
+    if book_dir is not None:
+        for part in ("src", "spec"):
+            if (pathlib.Path(book_dir) / part).is_dir():
+                shutil.copytree(pathlib.Path(book_dir) / part, out / part)
+        if (out / "spec" / "book.json").is_file():
+            links.append("spec/book.json")
+        if (out / "src").is_dir():
+            links += [f"src/{f}" for f in covered]
+    v = {name: hashlib.sha1((ASSETS_DIR / name).read_bytes()).hexdigest()[:10] for name in SITE_ASSETS}
+    values = dict(page_values)
+    values["__HEAD__"] = f'<link rel="stylesheet" href="../../assets/book.css?v={v["book.css"]}" />' + "".join(
+        f'\n<link rel="alternate" type="{"application/json" if p.endswith(".json") else "text/plain"}" href="{html.escape(p)}" />'
+        for p in links[:1]
+    )
+    values["__BODY_END__"] = (
+        "<noscript><p>这本书要用 JavaScript 显示。它的源码与注释是普通文件：</p><ul>"
+        + "".join(f'<li><a href="{html.escape(p)}">{html.escape(p)}</a></li>' for p in links)
+        + "</ul></noscript>\n"
+        + f'<script src="../../assets/tvlayout.js?v={v["tvlayout.js"]}"></script>\n'
+        + f'<script src="../../assets/book.js?v={v["book.js"]}"></script>'
+    )
+    page = re.sub(r"__[A-Z][A-Z_]*__", lambda m: values.get(m.group(0), m.group(0)), (ASSETS_DIR / "book.html").read_text(encoding="utf-8"))
+    (out / f"{out.name}_book.html").write_text(page, encoding="utf-8")
 
 
 def _plain(html_s: str, limit: int = 0) -> str:
@@ -114,31 +199,51 @@ def _triple_close(line: str, q: str) -> int:
     return -1
 
 
+def render_book(book: pathlib.Path, out=None, site=None, strict=False):
+    """Render books/<name>/ (spec/ or the old spec.json; sources from src/, an old book without it:
+    those in its HTML) to one self-contained page (out) or into the site (site/books/<name>/; the
+    site's assets/ are copy_assets'). Returns the spec it rendered."""
+    book = pathlib.Path(book)
+    if strict and is_split(book):
+        from cb_check import check_book, print_report
+
+        if print_report(book, check_book(book)):
+            raise SystemExit("STRICT FAIL: check found errors")
+    spec = load_spec(book)
+    tmp_ctx = None
+    if (book / "src").is_dir():
+        src_root, all_rels = book_sources(book)
+    else:
+        tmp_ctx = tempfile.TemporaryDirectory(prefix="codebook_src_")
+        src_root = pathlib.Path(tmp_ctx.name)
+        all_rels = extract_sources_from_html(book / f"{book.name}_book.html", src_root)
+    args = types.SimpleNamespace(
+        strict=strict, out=out, book=str(book), site_out=None if out else str(pathlib.Path(site) / "books" / book.name)
+    )
+    try:
+        _render_with_root(args, src_root, all_rels, spec)
+    finally:
+        if tmp_ctx is not None:
+            tmp_ctx.cleanup()
+    return spec
+
+
+def default_site(book: pathlib.Path) -> pathlib.Path:
+    """_site/ next to the books/ directory a book is in."""
+    return pathlib.Path(book).resolve().parent.parent / "_site"
+
+
 def cmd_render(args):
     tmp_ctx = None
     if getattr(args, "book", None):
-        # a book directory: spec/ (or the old spec.json) and the sources in src/ (an old book
-        # without src/: those embedded in its HTML)
+        # a book directory: one page with --out, else into the site (--site, default _site/ next
+        # to books/)
         book = pathlib.Path(args.book)
+        site = None
         if not args.out:
-            raise SystemExit("render --book needs --out <book.html>")
-        if args.strict and is_split(book):
-            from cb_check import check_book, print_report
-
-            if print_report(book, check_book(book)):
-                raise SystemExit("STRICT FAIL: check found errors")
-        spec = load_spec(book)
-        if (book / "src").is_dir():
-            src_root, all_rels = book_sources(book)
-        else:
-            tmp_ctx = tempfile.TemporaryDirectory(prefix="codebook_src_")
-            src_root = pathlib.Path(tmp_ctx.name)
-            all_rels = extract_sources_from_html(book / f"{book.name}_book.html", src_root)
-        try:
-            _render_with_root(args, src_root, all_rels, spec)
-        finally:
-            if tmp_ctx is not None:
-                tmp_ctx.cleanup()
+            site = pathlib.Path(args.site) if args.site else default_site(book)
+            copy_assets(site)
+        render_book(book, args.out, site, args.strict)
         return
     if not args.spec or not args.out:
         raise SystemExit("render requires --book <dir>, or --spec <spec.json> and --out <book.html>")
@@ -935,11 +1040,6 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str], spec=No
     def fill(text):
         return re.sub(r"\x00([^\x00]+)\x00", lambda m: _compile_note_refs(deferred[m.group(1)]), text)
 
-    blobs = "".join(
-        f'<script type="text/x-cb-file" data-rel="{html.escape(f)}">' + fill(views[f]).replace("</script", "<\\/script") + "</script>\n"
-        for f in covered
-    )
-
     # Sidebar: the guided tree (roadmap, then the helpers) and the files by chapter, as the rows of
     # a VS Code explorer: --d is a row's depth (its indent), and every node starts closed but a lone
     # root, which shows its children as a workspace folder shows its entries
@@ -1018,55 +1118,107 @@ def _render_with_root(args, src_root: pathlib.Path, all_rels: list[str], spec=No
         for k, v in ovr.items():
             merged_vars[f"{rel}::{k}"] = list(v)
 
-    sources = json.dumps({f: file_text[f] for f in covered}, ensure_ascii=False).replace("</", "<\\/")
-    values = {
+    # ---- The page's data (book.js): boot (all the tables a page needs when it opens), a fragment
+    # per file (its view's HTML, its locals), refs (every use, with its line's text) and ext (the
+    # external names in full; boot has their tips)
+    file_math = dict.fromkeys(covered, False)  # KaTeX for formulas / algorithms in its docs or block notes
+    for n in nodes:
+        loc = first_loc(n) if n["doc"] else None
+        if loc and loc[0] in file_math and MATH_RE.search(n["doc"]):
+            file_math[loc[0]] = True
+    for rel, by_line in bnotes.items():
+        if rel in file_math and any(MATH_RE.search(it[4] or "") for its in by_line.values() for it in its):
+            file_math[rel] = True
+    local_by_file = {}
+    for k, v in local_defs.items():
+        local_by_file.setdefault(k.split("::", 1)[0], {})[k] = v
+    frags = {}
+    for m in file_meta:
+        f = m["rel"]
+        frag = {"html": fill(views[f]), "local_defs": local_by_file.get(f, {}), "math": file_math[f]}
+        m["v"] = frag["v"] = _version(frag)
+        m["math"] = file_math[f]
+        frags[f] = frag
+    file_lines = {}
+    for lst in func_refs.values():
+        for r in lst:
+            if len(r) == 2:  # an external name's use: the line's text too
+                ls = file_lines.get(r[0]) or file_lines.setdefault(r[0], file_text.get(r[0], "").splitlines())
+                r.append(ls[r[1] - 1].strip()[:110] if 0 < r[1] <= len(ls) else "")
+    ext_full = {k: {f: v for f, v in e.items() if f != "uses"} for k, e in sorted(ext_used.items()) if e}
+    boot = {
+        "format": BOOK_FORMAT,
+        "python": platform.python_version(),  # ast.unparse output depends on it
+        "title": title,
+        "badge": badge,
+        "subtitle": subtitle,
+        "toc_tree": toc_tree,
+        "toc_files": "".join(toc_files),
+        "files": file_meta,
+        "tree": {"top": top_ids, "nodes": tree_meta},
+        # a helper's note that is its def's summary is left out (book.js: helperNote)
+        "helpers": [
+            {k: v for k, v in h.items() if not (k == "note" and v == (func_docs.get(h["at"]) or {}).get("summary"))}
+            for h in helper_meta
+        ],
+        "func_docs": func_docs,
+        "var_meta": merged_vars,
+        "symbols": spec.get("symbols") or {},
+        "tv_layouts": tv_layouts,
+        "layout_svgs": layout_svgs,
+        "short_notes": short_notes,
+        "note_by_loc": note_by_loc,
+        "mod_docs": mod_docs,
+        "ly_info": {k: {"color": v["color"]} for k, v in ly_info.items()},
+        "ext": {k: _ext_tip(e) for k, e in ext_full.items()},
+        "ref_counts": {k: len(v) for k, v in func_refs.items()},
+        "qa_threads": spec.get("qa_threads") or [],
+        "refs_v": _version(func_refs),
+        "ext_v": _version(ext_full),
+    }
+    page_values = {
         "__TITLE__": html.escape(title),
         "__BADGE__": html.escape(badge),
         "__SUBTITLE__": html.escape(subtitle),
-        "__TOC_TREE__": toc_tree,
-        "__TOC_FILES__": "".join(toc_files),
         "__FILE_COUNT__": str(len(covered)),
-        "__VAR_META_JSON__": json.dumps(merged_vars, ensure_ascii=False),
-        "__LOCAL_DEFS_JSON__": json.dumps(local_defs, ensure_ascii=False),
-        "__LAYOUT_SVGS_JSON__": json.dumps(layout_svgs, ensure_ascii=False),
-        "__TV_LAYOUTS_JSON__": json.dumps(tv_layouts, ensure_ascii=False),
-        "__FUNC_DOCS_JSON__": json.dumps(func_docs, ensure_ascii=False),
-        "__FUNC_REFS_JSON__": json.dumps(func_refs, ensure_ascii=False),
-        "__SHORT_NOTES_JSON__": json.dumps(short_notes, ensure_ascii=False),
-        "__NOTE_BY_LOC_JSON__": json.dumps(note_by_loc, ensure_ascii=False),
-        "__MOD_DOCS_JSON__": json.dumps(mod_docs, ensure_ascii=False),
-        "__LY_INFO_JSON__": json.dumps({k: {"color": v["color"]} for k, v in ly_info.items()}),
-        "__EXT_DOCS_JSON__": json.dumps(
-            {k: {f: v for f, v in e.items() if f != "uses"} for k, e in sorted(ext_used.items()) if e},
-            ensure_ascii=False,
-        ),
-        "__FILES_JSON__": json.dumps(file_meta, ensure_ascii=False),
-        "__TREE_JSON__": json.dumps({"top": top_ids, "nodes": tree_meta}, ensure_ascii=False),
-        "__HELPERS_JSON__": json.dumps(helper_meta, ensure_ascii=False),
-        "__FILE_BLOBS__": blobs,
-        "__SOURCES_JSON__": sources,
-        "__SYMBOLS_JSON__": json.dumps(spec.get("symbols") or {}, ensure_ascii=False),
-        # conversations saved with 写入电子书 (serve api/thread): reader and Copilot text, so no "<" at all
-        "__QA_THREADS_JSON__": json.dumps(spec.get("qa_threads") or [], ensure_ascii=False).replace("<", "\\u003c"),
     }
-    # KaTeX only for a book whose docs or block notes write formulas or algorithms
-    uses_math = any(
-        MATH_RE.search(t or "")
-        for t in [n["doc"] for n in nodes] + [it[4] for by_line in bnotes.values() for its in by_line.values() for it in its]
-    )
-    values["__KATEX_CSS__"], values["__KATEX_JS__"] = _katex_assets() if uses_math else ("", "")
-    # one pass over the template: a value (code, docs) that spells a placeholder stays as is;
-    # JSON inside the page's script must not close it
-    values = {k: v.replace("</script", "<\\/script") if k.endswith("_JSON__") else v for k, v in values.items()}
-    page = re.sub(r"__[A-Z][A-Z_]*__", lambda m: values.get(m.group(0), m.group(0)), load_html_template())
-
-    out_path = pathlib.Path(args.out)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(page, encoding="utf-8")
+    site_out = getattr(args, "site_out", None)
+    if site_out:
+        out_path = pathlib.Path(site_out)
+        _write_site_book(out_path, page_values, boot, frags, func_refs, ext_full, getattr(args, "book", None), covered)
+        size = sum(p.stat().st_size for p in (out_path / "data").rglob("*") if p.is_file())
+        where = f"{out_path}/ (data {size / 1024:.1f} KiB, boot {(out_path / 'data' / 'boot.json').stat().st_size / 1024:.1f} KiB)"
+    else:
+        # KaTeX only for a book whose docs or block notes write formulas or algorithms
+        uses_math = any(
+            MATH_RE.search(t or "")
+            for t in [n["doc"] for n in nodes] + [it[4] for by_line in bnotes.values() for its in by_line.values() for it in its]
+        )
+        katex_css, katex_js = _katex_assets() if uses_math else ("", "")
+        css = (ASSETS_DIR / "book.css").read_text(encoding="utf-8")
+        js = (ASSETS_DIR / "tvlayout.js").read_text(encoding="utf-8") + "\n" + (ASSETS_DIR / "book.js").read_text(encoding="utf-8")
+        page_values["__HEAD__"] = f"<style>\n{css}</style>\n{katex_css}"
+        page_values["__BODY_END__"] = (
+            "".join(
+                f'<script type="application/json" data-cb-file="{m["slug"]}">{_embed(frags[m["rel"]])}</script>\n'
+                for m in file_meta
+            )
+            + f'<script type="application/json" id="cb-boot">{_embed(boot)}</script>\n'
+            + f'<script type="application/json" id="cb-refs">{_embed(func_refs)}</script>\n'
+            + f'<script type="application/json" id="cb-ext">{_embed(ext_full)}</script>\n'
+            # the sources verbatim: Copilot's context, and extract_sources_from_html (serve, --from-html)
+            + f'<script type="application/json" id="cb-sources">{_embed({f: file_text[f] for f in covered})}</script>\n'
+            + katex_js + f"\n<script>\n{js}</script>"
+        )
+        page = re.sub(r"__[A-Z][A-Z_]*__", lambda m: page_values.get(m.group(0), m.group(0)), (ASSETS_DIR / "book.html").read_text(encoding="utf-8"))
+        out_path = pathlib.Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(page, encoding="utf-8")
+        where = f"{out_path} ({out_path.stat().st_size / 1024:.1f} KiB)"
 
     n_folds = sum(len(v) for v in folds.values())
     print(
-        f"Rendered {out_path} ({out_path.stat().st_size / 1024:.1f} KiB) | "
+        f"Rendered {where} | "
         f"Files: {len(covered)}/{len(all_rels)} | Defs: {stats['fdefs']} | "
         f"Call jumps: {stats['fcalls']} | Deep-dives: {len(func_deep_dives)} | "
         f"Var hovers: {stats['vtoks']} ({stats['vsvgs']} SVG) | "
@@ -1190,6 +1342,44 @@ def _github_origin(path: pathlib.Path):
             pass
     head = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     return (m.group(1) if m else ""), head.partition("/")[2], ("" if prefix == "." else prefix), top
+
+
+def cmd_site(args):
+    """The whole site in --out (default _site/): assets/, every book under books/<name>/ (a book
+    with spec/ rendered; an old one, its HTML and spec.json, copied as they are; other HTML
+    articles of a book dir copied too) and index.html."""
+    books_dir = pathlib.Path(args.books_dir)
+    site = pathlib.Path(args.out)
+    site.mkdir(parents=True, exist_ok=True)
+    if (site / "books").exists():
+        shutil.rmtree(site / "books")
+    copy_assets(site)
+    listing = {}
+    for sub in sorted(p for p in books_dir.iterdir() if p.is_dir()):
+        out = site / "books" / sub.name
+        if is_split(sub):
+            spec = render_book(sub, site=site, strict=args.strict)
+            for f in sub.glob("*.html"):
+                shutil.copy2(f, out / f.name)
+            files = _fs_books(site / "books").get(sub.name, {})
+            # the card: the page counts as its data; spec.json, never written, as the index reads it
+            book = f"{sub.name}_book.html"
+            data = sum(p.stat().st_size for p in (out / "data").rglob("*") if p.is_file())
+            files[book] = (data,) + files[book][1:]
+            card = {k: spec.get(k) for k in ("title", "hero_badge", "hero_desc", "chapters", "func_docs", "inline_notes")}
+            raw = json.dumps(card, ensure_ascii=False).encode("utf-8")
+            files["spec.json"] = (len(raw), lambda: "", lambda raw=raw: raw)
+            listing[sub.name] = files
+        elif find_book_html(sub):
+            out.mkdir(parents=True)
+            for f in sub.iterdir():
+                if f.is_file():
+                    shutil.copy2(f, out / f.name)
+            listing[sub.name] = _fs_books(site / "books").get(sub.name, {})
+    page, n = render_index_page(site / "books", site, args.title, None, listing)
+    (site / "index.html").write_text(page, encoding="utf-8")
+    (site / ".nojekyll").write_text("", encoding="utf-8")
+    print(f"Site {site}/: {n} book(s), index.html, assets/")
 
 
 def cmd_index(args):
